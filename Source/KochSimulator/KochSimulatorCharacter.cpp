@@ -13,6 +13,8 @@
 #include "InputMappingContext.h"
 #include "Engine/LocalPlayer.h"
 #include "GameFramework/PlayerController.h"
+#include "TimerManager.h"
+#include "Engine/World.h"
 
 AKochSimulatorCharacter::AKochSimulatorCharacter()
 {
@@ -167,7 +169,7 @@ void AKochSimulatorCharacter::DoWalkStart()
 	if (RunSpeed > 0.0f)
 	{
 		bWalking = true;
-		GetCharacterMovement()->MaxWalkSpeed = RunSpeed * WalkSpeedScale;
+		ApplyMoveSpeeds();
 	}
 }
 
@@ -176,8 +178,32 @@ void AKochSimulatorCharacter::DoWalkEnd()
 	if (RunSpeed > 0.0f)
 	{
 		bWalking = false;
-		GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
+		ApplyMoveSpeeds();
 	}
+}
+
+void AKochSimulatorCharacter::ApplySlow(float Scale, float Duration)
+{
+	if (RunSpeed <= 0.0f)
+	{
+		return; // only locally controlled players capture a run speed
+	}
+	SlowScale = FMath::Clamp(Scale, 0.05f, 1.0f);
+	ApplyMoveSpeeds();
+	GetWorldTimerManager().SetTimer(SlowTimer, this, &AKochSimulatorCharacter::EndSlow, Duration, false);
+}
+
+void AKochSimulatorCharacter::EndSlow()
+{
+	SlowScale = 1.0f;
+	ApplyMoveSpeeds();
+}
+
+void AKochSimulatorCharacter::ApplyMoveSpeeds()
+{
+	UCharacterMovementComponent* Move = GetCharacterMovement();
+	Move->MaxWalkSpeed = RunSpeed * (bWalking ? WalkSpeedScale : 1.0f) * SlowScale;
+	Move->MaxWalkSpeedCrouched = RunSpeed * CrouchSpeedScale * SlowScale;
 }
 
 void AKochSimulatorCharacter::DoCrouchStart()

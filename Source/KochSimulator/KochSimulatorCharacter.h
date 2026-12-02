@@ -129,9 +129,17 @@ public:
 	/** Returns first person camera component **/
 	UCameraComponent* GetFirstPersonCameraComponent() const { return FirstPersonCameraComponent; }
 
+	/** Slows run, walk and crouch to Scale of normal for Duration seconds (enemy abilities such as the meat hook). */
+	void ApplySlow(float Scale, float Duration);
+
 
 private:
 	/** Run speed captured when a local player takes control (cm/s) */
 	float RunSpeed = 0.0f;
 	bool bWalking = false;
+	float SlowScale = 1.0f;
+	FTimerHandle SlowTimer;
+
+	void ApplyMoveSpeeds();
+	void EndSlow();
 };
