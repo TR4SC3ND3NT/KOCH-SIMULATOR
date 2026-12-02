@@ -1,4 +1,5 @@
-"""Draws the kill-feed icons (white silhouettes, CS style, our own art): AK-47, pistol, pump shotgun, SMG, LMG, headshot.
+"""Draws the kill-feed icons (white silhouettes, CS style, our own art): pistol, pump shotgun, SMG, LMG.
+T_KillIcon_AK47/Headshot.png come from a picture supplied by Azamat, so this script no longer writes them by default.
 Usage: python3 Scripts/UI/make_killfeed_icons.py <out_dir>. Geometry in mm, muzzle to the right."""
 import math, sys, os
 from PIL import Image, ImageDraw
@@ -131,9 +132,7 @@ def save(mask, out, w, h):
 
 if __name__ == "__main__":
     out_dir = sys.argv[1]
-    ak47(os.path.join(out_dir, "T_KillIcon_AK47.png"))
     pistol(os.path.join(out_dir, "T_KillIcon_Pistol.png"))
     shotgun(os.path.join(out_dir, "T_KillIcon_Shotgun.png"))
     smg(os.path.join(out_dir, "T_KillIcon_SMG.png"))
     lmg(os.path.join(out_dir, "T_KillIcon_LMG.png"))
-    headshot(os.path.join(out_dir, "T_KillIcon_Headshot.png"))

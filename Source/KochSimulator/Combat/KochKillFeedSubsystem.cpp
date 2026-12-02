@@ -11,6 +11,8 @@
 #include "GameFramework/PlayerState.h"
 #include "KochSimulator.h"
 #include "Engine/Texture2D.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 #define LOCTEXT_NAMESPACE "KochKillFeed"
 
@@ -42,16 +44,24 @@ void UKochKillFeedSubsystem::ReportDeath(AActor* Victim, const FDamageEvent& Dam
 	Kill.KillerName = (Killer && Killer != Victim) ? GetDisplayName(Killer) : FText::GetEmpty(); // CS shows suicides with no killer
 	Kill.bKillerIsPlayer = IsPlayer(Killer);
 
+	const AShooterWeapon* SourceWeapon = Cast<AShooterWeapon>(DamageCauser); // hitscan: the weapon deals the damage
 	if (const AShooterProjectile* Projectile = Cast<AShooterProjectile>(DamageCauser))
 	{
-		if (const AShooterWeapon* Weapon = Projectile->GetSourceWeapon())
-		{
-			Kill.WeaponIcon = Weapon->GetKillFeedIcon();
-		}
+		SourceWeapon = Projectile->GetSourceWeapon();
+	}
+	if (SourceWeapon)
+	{
+		Kill.WeaponIcon = SourceWeapon->GetKillFeedIcon();
 	}
 	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 	{
 		Kill.bHeadshot = static_cast<const FPointDamageEvent&>(DamageEvent).HitInfo.BoneName == HeadshotBone;
+	}
+
+	if (const AKochEnemyCharacter* Enemy = Cast<AKochEnemyCharacter>(Killer);
+		Kill.bHeadshot && Enemy && Enemy != Victim && Enemy->GetHeadshotKillSound())
+	{
+		UGameplayStatics::PlaySound2D(World, Enemy->GetHeadshotKillSound());
 	}
 
 	UE_LOG(LogKochSimulator, Log, TEXT("Kill: %s [%s]%s %s"), *Kill.KillerName.ToString(),
