@@ -15,6 +15,12 @@
 #include "Engine/StaticMeshActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Kismet/GameplayStatics.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/DamageType.h"
+#include "CollisionQueryParams.h"
+#include "KochKillFeedSubsystem.h"
+#include "KochSimulator.h"
+#include "Sound/SoundBase.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -56,6 +62,19 @@ void AShooterWeapon::BeginPlay()
 
 	// attach the meshes to the owner
 	WeaponOwner->AttachWeaponMeshes(this);
+
+	if (ThirdPersonModel)
+	{
+		UStaticMeshComponent* Model = NewObject<UStaticMeshComponent>(this);
+		Model->SetStaticMesh(ThirdPersonModel);
+		Model->SetCollisionProfileName(FName("NoCollision"));
+		Model->SetOwnerNoSee(true);
+		Model->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
+		Model->SetupAttachment(ThirdPersonMesh);
+		Model->SetRelativeTransform(ThirdPersonModelTransform);
+		Model->RegisterComponent();
+		ThirdPersonMesh->SetVisibility(false, false);
+	}
 }
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -189,8 +208,17 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	SpawnParams.Instigator = PawnOwner;
 
 	const FVector AimDir = ProjectileTransform.GetRotation().GetForwardVector();
+	const FVector EyeLocation = PawnOwner->GetPawnViewLocation();
+	const FVector EyeDir = (TargetLocation - EyeLocation).GetSafeNormal();
 	for (int32 Pellet = 0; Pellet < ProjectilesPerShot; ++Pellet)
 	{
+		if (bHitscan)
+		{
+			const bool bSpread = ProjectilesPerShot > 1 && PelletSpread > 0.0f;
+			FireHitscan(EyeLocation, bSpread ? FMath::VRandCone(EyeDir, FMath::DegreesToRadians(PelletSpread)) : EyeDir);
+			continue;
+		}
+
 		FTransform PelletTransform = ProjectileTransform;
 		if (ProjectilesPerShot > 1 && PelletSpread > 0.0f)
 		{
@@ -232,6 +260,44 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	}
 }
 
+void AShooterWeapon::FireHitscan(const FVector& Start, const FVector& Direction)
+{
+	// WorldDynamic = the projectile sphere's object type, so the same things stop a hitscan shot (walls, pawn capsules).
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochHitscan), false, this);
+	Params.AddIgnoredActor(PawnOwner);
+	FHitResult Hit;
+	if (!GetWorld()->LineTraceSingleByChannel(Hit, Start, Start + Direction * HitscanRange, ECC_WorldDynamic, Params))
+	{
+		return;
+	}
+	UE_LOG(LogKochSimulator, Verbose, TEXT("Hitscan %s hit %s (%s) at %.0f cm"), *GetNameSafe(PawnOwner),
+		*GetNameSafe(Hit.GetActor()), *GetNameSafe(Hit.GetComponent()), Hit.Distance);
+
+	const AShooterProjectile* Bullet = ProjectileClass ? ProjectileClass->GetDefaultObject<AShooterProjectile>() : nullptr;
+	ACharacter* Victim = Cast<ACharacter>(Hit.GetActor());
+	if (Victim && Bullet)
+	{
+		float Damage = Bullet->GetHitDamage();
+		// capsule hits carry no bone: a shot line passing through the head counts as a headshot
+		const USkeletalMeshComponent* VictimMesh = Victim->GetMesh();
+		const FName HeadBone = UKochKillFeedSubsystem::HeadshotBone;
+		if (VictimMesh && VictimMesh->DoesSocketExist(HeadBone)
+			&& FMath::PointDistToLine(VictimMesh->GetSocketLocation(HeadBone), Direction, Start) <= HeadshotRadius * Victim->GetActorScale3D().Z)
+		{
+			Hit.BoneName = HeadBone;
+		}
+		if (Hit.BoneName == HeadBone)
+		{
+			Damage *= HeadshotDamageMultiplier;
+		}
+		UGameplayStatics::ApplyPointDamage(Victim, Damage, Direction, Hit, PawnOwner->GetController(), this, Bullet->GetHitDamageType());
+	}
+	else if (UPrimitiveComponent* Component = Hit.GetComponent(); Component && Component->IsSimulatingPhysics())
+	{
+		Component->AddImpulseAtLocation(Direction * 100.0f, Hit.ImpactPoint);
+	}
+}
+
 void AShooterWeapon::StartReload()
 {
 	if (bReloading || CurrentBullets >= MagazineSize)
@@ -239,6 +305,11 @@ void AShooterWeapon::StartReload()
 		return;
 	}
 	bReloading = true;
+
+	if (ReloadSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, ReloadSound, ThirdPersonMesh->GetComponentLocation());
+	}
 
 	// a burst in progress ends; the trigger has to be pulled again after the reload
 	bIsFiring = false;

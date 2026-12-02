@@ -90,6 +90,34 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Sound")
 	TObjectPtr<USoundBase> FireSound;
 
+	/** Optional static model drawn instead of the third-person skeletal mesh (which keeps providing the sockets). */
+	UPROPERTY(EditAnywhere, Category="Mesh")
+	TObjectPtr<UStaticMesh> ThirdPersonModel;
+
+	/** Places ThirdPersonModel relative to the third-person skeletal mesh. */
+	UPROPERTY(EditAnywhere, Category="Mesh")
+	FTransform ThirdPersonModelTransform;
+
+	/** Instant hit (CS style): a trace from the shooter's eyes instead of a flying projectile. Damage comes from ProjectileClass defaults. */
+	UPROPERTY(EditAnywhere, Category="Hitscan")
+	bool bHitscan = false;
+
+	/** Max hit distance of a hitscan shot. */
+	UPROPERTY(EditAnywhere, Category="Hitscan", meta = (ClampMin = 100, Units = "cm", EditCondition = "bHitscan"))
+	float HitscanRange = 20000.0f;
+
+	/** A hitscan shot passing this close to the victim's head bone is a headshot (scaled by the victim). */
+	UPROPERTY(EditAnywhere, Category="Hitscan", meta = (ClampMin = 1, ClampMax = 50, Units = "cm", EditCondition = "bHitscan"))
+	float HeadshotRadius = 14.0f;
+
+	/** Damage multiplier of a hitscan headshot (CS2 AK-47: 4). */
+	UPROPERTY(EditAnywhere, Category="Hitscan", meta = (ClampMin = 1, ClampMax = 10, EditCondition = "bHitscan"))
+	float HeadshotDamageMultiplier = 1.0f;
+
+	/** Played at the weapon when a reload starts (optional; use with a reload montage that has no sounds). */
+	UPROPERTY(EditAnywhere, Category="Sound")
+	TObjectPtr<USoundBase> ReloadSound;
+
 	/** Projectiles per trigger pull (shotgun pellets); each one deals the projectile's full HitDamage. */
 	UPROPERTY(EditAnywhere, Category="Aim", meta = (ClampMin = 1, ClampMax = 16))
 	int32 ProjectilesPerShot = 1;
@@ -211,6 +239,9 @@ protected:
 
 	/** Fire a projectile towards the target location */
 	virtual void FireProjectile(const FVector& TargetLocation);
+
+	/** One instant shot along Direction from the shooter's eyes; applies point damage to a hit character. */
+	void FireHitscan(const FVector& Start, const FVector& Direction);
 
 	/** Refills the magazine at the end of a reload */
 	void FinishReload();

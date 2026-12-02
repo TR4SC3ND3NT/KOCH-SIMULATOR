@@ -122,4 +122,8 @@ public:
 	void SetSourceWeapon(AShooterWeapon* Weapon);
 	AShooterWeapon* GetSourceWeapon() const;
 
+	/** Read from the class defaults by hitscan weapons, so both firing modes deal the same damage. */
+	float GetHitDamage() const { return HitDamage; }
+	TSubclassOf<UDamageType> GetHitDamageType() const { return HitDamageType; }
+
 };
