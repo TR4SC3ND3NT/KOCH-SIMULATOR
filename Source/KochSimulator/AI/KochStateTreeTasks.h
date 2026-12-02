@@ -236,17 +236,24 @@ struct FStateTreeKochPeekInstanceData
 	UPROPERTY(EditAnywhere, Category = Parameter, meta = (ClampMin = 0, Units = "s"))
 	float StopTimeout = 0.12f;
 
-	EKochPeekKind Kind = EKochPeekKind::WideSwing;
 	EKochPeekStep Step = EKochPeekStep::MoveOut;
-	FVector Origin = FVector::ZeroVector;
-	FVector OutPoint = FVector::ZeroVector;
 	float StepTime = 0.0f;
 	float BurstDuration = 0.0f;
+	float DuelTime = 0.0f;
+	float StrafeTime = 0.0f;
+	float StrafeSign = 1.0f;
+	bool bReacted = false;
+	bool bWasOrientingToMovement = false;
+	bool bWasUsingDesiredRotation = false;
 	bool bHasToken = false;
 	bool bFiring = false;
 };
 
-/** One CS-style peek: jiggle, shoulder, wide swing (stop -> react -> burst) or crouch-spray. Succeeds when done. */
+/**
+ * CS2-style duel: strafe, counter-strafe to a stop, short burst (sometimes crouched up close), strafe the other way.
+ * Succeeds after a few seconds so the tree can reposition. The peek weights and distances above are no longer read;
+ * they stay so the saved StateTree asset loads unchanged.
+ */
 USTRUCT(meta = (DisplayName = "Koch CS Peek", Category = "Koch"))
 struct FStateTreeKochPeekTask : public FStateTreeTaskCommonBase
 {

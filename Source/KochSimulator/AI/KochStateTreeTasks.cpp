@@ -8,6 +8,7 @@
 #include "StateTreeExecutionContext.h"
 #include "AIController.h"
 #include "NavigationSystem.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Engine/World.h"
 
 namespace
@@ -18,28 +19,12 @@ namespace
 		return World ? World->GetSubsystem<UKochSquadSubsystem>() : nullptr;
 	}
 
-	/** Snap to the navmesh within a small box (cm); returns the input if there is no navmesh there. */
-	FVector ProjectToNav(const AActor* Context, const FVector& Point)
-	{
-		if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Context->GetWorld()))
-		{
-			FNavLocation Projected;
-			if (Nav->ProjectPointToNavigation(Point, Projected, FVector(50.0, 50.0, 200.0)))
-			{
-				return Projected.Location;
-			}
-		}
-		return Point;
-	}
-
 	/** True when the enemy moves slowly enough for an accurate CS-style shot. */
 	bool IsAccurateSpeed(const AKochEnemyCharacter& Character)
 	{
 		const FKochEnemyTuning& Tuning = Character.GetActiveTuning();
 		return Character.GetVelocity().Size2D() <= Tuning.AccurateSpeedRatio * Tuning.RunSpeed;
 	}
-
-	constexpr float ArriveTolerance = 25.0f; // cm
 
 	/** Unbound Target input -> the player this enemy is aware of. */
 	void ResolveTarget(TObjectPtr<AActor>& Target, const AKochEnemyCharacter* Character)
@@ -238,28 +223,15 @@ void FStateTreeKochShootBurstTask::ExitState(FStateTreeExecutionContext& Context
 
 namespace
 {
-	EKochPeekKind PickPeekKind(const FStateTreeKochPeekInstanceData& Data, float DistToTarget, EKochDifficulty Difficulty)
-	{
-		if (Difficulty == EKochDifficulty::Easy)
-		{
-			return EKochPeekKind::WideSwing; // no baiting on Easy
-		}
-		if (Difficulty == EKochDifficulty::Hard && DistToTarget < Data.CrouchSprayRange && FMath::FRand() < 0.4f)
-		{
-			return EKochPeekKind::CrouchSpray;
-		}
-		const float Total = Data.JiggleWeight + Data.ShoulderWeight + Data.WideSwingWeight;
-		if (Total <= KINDA_SMALL_NUMBER)
-		{
-			return EKochPeekKind::WideSwing;
-		}
-		const float Roll = FMath::FRand() * Total;
-		if (Roll < Data.JiggleWeight)
-		{
-			return EKochPeekKind::Jiggle;
-		}
-		return (Roll < Data.JiggleWeight + Data.ShoulderWeight) ? EKochPeekKind::Shoulder : EKochPeekKind::WideSwing;
-	}
+	constexpr float DuelDuration = 4.0f;        // s of strafe-stop-shoot before the tree may reposition
+	constexpr float StrafeTimeMin = 0.15f;      // s, short AD-AD strafes
+	constexpr float StrafeTimeMax = 0.45f;
+	constexpr float TapBurstMin = 0.11f;        // s, 2 AK rounds at 600 RPM
+	constexpr float TapBurstMax = 0.32f;        // s, 4 rounds
+	constexpr float CrouchChance = 0.35f;       // per burst inside CrouchSprayRange
+	constexpr float RepeatSideChance = 0.2f;    // sometimes strafes the same way again, so he is less predictable
+	constexpr float NoSightTimeout = 0.35f;     // s stopped without seeing the target before strafing again
+	constexpr float StrafeProbe = 80.0f;        // cm ahead that must still be on the navmesh
 
 	void SetStep(FStateTreeKochPeekInstanceData& Data, EKochPeekStep Step)
 	{
@@ -284,10 +256,26 @@ namespace
 		}
 	}
 
-	void StartMoveBack(FStateTreeKochPeekInstanceData& Data)
+	/** Unit vector to the left or right of the line to the target. */
+	FVector SideDirection(const FStateTreeKochPeekInstanceData& Data)
 	{
-		Data.Controller->MoveToLocation(Data.Origin, ArriveTolerance * 0.5f, false, true, false, /*bCanStrafe*/ true);
-		SetStep(Data, EKochPeekStep::MoveBack);
+		const FVector ToTarget = (Data.Target->GetActorLocation() - Data.Character->GetActorLocation()).GetSafeNormal2D();
+		return FVector::CrossProduct(ToTarget, FVector::UpVector) * Data.StrafeSign;
+	}
+
+	void BeginStrafe(FStateTreeKochPeekInstanceData& Data)
+	{
+		Data.StrafeSign = (FMath::FRand() < RepeatSideChance) ? Data.StrafeSign : -Data.StrafeSign;
+		Data.StrafeTime = FMath::FRandRange(StrafeTimeMin, StrafeTimeMax);
+		SetStep(Data, EKochPeekStep::MoveOut);
+	}
+
+	/** False at a wall or ledge: the navmesh ends there. */
+	bool CanStrafe(const AKochEnemyCharacter& Character, const FVector& Direction)
+	{
+		const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(Character.GetWorld());
+		FNavLocation Unused;
+		return !Nav || Nav->ProjectPointToNavigation(Character.GetActorLocation() + Direction * StrafeProbe, Unused, FVector(40.0, 40.0, 200.0));
 	}
 }
 
@@ -302,30 +290,20 @@ EStateTreeRunStatus FStateTreeKochPeekTask::EnterState(FStateTreeExecutionContex
 
 	Data.bFiring = false;
 	Data.bHasToken = false;
-	Data.Origin = Data.Character->GetActorLocation();
-	const FVector ToTarget = Data.Target->GetActorLocation() - Data.Origin;
-	Data.Kind = PickPeekKind(Data, ToTarget.Size2D(), UKochDifficultySubsystem::GetCurrent(Data.Character));
+	Data.bReacted = false;
+	Data.DuelTime = 0.0f;
+	Data.StrafeSign = FMath::RandBool() ? 1.0f : -1.0f;
+
+	// The duel drives movement with raw input (like WASD), so no path may be active; he keeps facing the target.
+	Data.Controller->StopMovement();
 	Data.Controller->SetFocus(Data.Target);
+	UCharacterMovementComponent* Move = Data.Character->GetCharacterMovement();
+	Data.bWasOrientingToMovement = Move->bOrientRotationToMovement;
+	Data.bWasUsingDesiredRotation = Move->bUseControllerDesiredRotation;
+	Move->bOrientRotationToMovement = false;
+	Move->bUseControllerDesiredRotation = true;
 
-	if (Data.Kind == EKochPeekKind::CrouchSpray)
-	{
-		Data.Character->Crouch();
-		Data.BurstDuration = Data.CrouchSprayBurst;
-		SetStep(Data, EKochPeekStep::React);
-		return EStateTreeRunStatus::Running;
-	}
-
-	// Strafe sideways relative to the target: CS peeks expose the body along the angle, not toward it.
-	const float Sign = FMath::RandBool() ? 1.0f : -1.0f;
-	const FVector Side = FVector::CrossProduct(ToTarget.GetSafeNormal2D(), FVector::UpVector) * Sign;
-	const float Distance = (Data.Kind == EKochPeekKind::Jiggle) ? Data.JiggleDistance
-		: (Data.Kind == EKochPeekKind::Shoulder) ? Data.ShoulderDistance
-		: Data.WideSwingDistance;
-	Data.OutPoint = ProjectToNav(Data.Character, Data.Origin + Side * Distance);
-	Data.BurstDuration = Data.WideSwingBurst;
-
-	Data.Controller->MoveToLocation(Data.OutPoint, ArriveTolerance * 0.5f, false, true, false, /*bCanStrafe*/ true);
-	SetStep(Data, EKochPeekStep::MoveOut);
+	BeginStrafe(Data);
 	return EStateTreeRunStatus::Running;
 }
 
@@ -338,71 +316,91 @@ EStateTreeRunStatus FStateTreeKochPeekTask::Tick(FStateTreeExecutionContext& Con
 	}
 
 	Data.StepTime += DeltaTime;
-	const FVector Here = Data.Character->GetActorLocation();
+	Data.DuelTime += DeltaTime;
+	const UKochAwarenessComponent* Awareness = Data.Character->GetAwareness();
+	static const FName DeadTag(TEXT("Dead")); // AShooterCharacter::DeathTag: no shooting at the body
+	const bool bSeesTarget = Awareness && Awareness->HasLineOfSight() && !Data.Target->ActorHasTag(DeadTag);
 
 	switch (Data.Step)
 	{
-	case EKochPeekStep::MoveOut:
-		if (FVector::Dist2D(Here, Data.OutPoint) <= ArriveTolerance || Data.StepTime > 1.0f)
+	case EKochPeekStep::MoveOut: // strafe
+	{
+		FVector Side = SideDirection(Data);
+		if (!CanStrafe(*Data.Character, Side))
 		{
-			Data.Controller->StopMovement(); // counter-strafe: braking tuned to reach accurate speed in ~80 ms
+			Data.StrafeSign = -Data.StrafeSign;
+			Side = -Side;
+		}
+		Data.Character->AddMovementInput(Side);
+		if (Data.StepTime >= Data.StrafeTime)
+		{
 			SetStep(Data, EKochPeekStep::Stop);
 		}
 		break;
+	}
 
-	case EKochPeekStep::Stop:
+	case EKochPeekStep::Stop: // counter-strafe: full input against the velocity until shots are accurate (~80 ms)
 		if (IsAccurateSpeed(*Data.Character) || Data.StepTime >= Data.StopTimeout)
 		{
-			if (Data.Kind == EKochPeekKind::Jiggle || Data.Kind == EKochPeekKind::Shoulder)
-			{
-				StartMoveBack(Data);
-			}
-			else
-			{
-				SetStep(Data, EKochPeekStep::React);
-			}
+			SetStep(Data, EKochPeekStep::React);
+		}
+		else
+		{
+			Data.Character->AddMovementInput(-Data.Character->GetVelocity().GetSafeNormal2D());
 		}
 		break;
 
 	case EKochPeekStep::React:
-		if (Data.StepTime >= Data.Character->GetActiveTuning().ReactionTime)
+	{
+		// Reaction time applies to the first shot of a duel only; after that he fires as soon as he has stopped.
+		const bool bReady = Data.bReacted || Data.DuelTime >= Data.Character->GetActiveTuning().ReactionTime;
+		if (!bSeesTarget || !bReady)
 		{
-			UKochSquadSubsystem* Squad = GetSquad(Data.Character);
-			Data.bHasToken = !Squad || Squad->TryAcquireFireToken(Data.Character);
-			if (!Data.bHasToken)
+			if (Data.StepTime >= NoSightTimeout && bReady)
 			{
-				if (Data.Kind == EKochPeekKind::CrouchSpray)
+				if (Data.DuelTime >= DuelDuration)
 				{
-					Data.Character->UnCrouch();
 					return EStateTreeRunStatus::Succeeded;
 				}
-				StartMoveBack(Data);
-				break;
+				BeginStrafe(Data);
 			}
-			Data.Character->StartShooting(Data.Target);
-			Data.bFiring = true;
-			SetStep(Data, EKochPeekStep::Fire);
+			break;
 		}
+		UKochSquadSubsystem* Squad = GetSquad(Data.Character);
+		Data.bHasToken = !Squad || Squad->TryAcquireFireToken(Data.Character);
+		if (!Data.bHasToken)
+		{
+			return EStateTreeRunStatus::Succeeded; // too many shooters right now: reposition instead
+		}
+		const bool bCrouch = FVector::Dist2D(Data.Character->GetActorLocation(), Data.Target->GetActorLocation()) < Data.CrouchSprayRange
+			&& FMath::FRand() < CrouchChance;
+		if (bCrouch)
+		{
+			Data.Character->Crouch();
+		}
+		Data.BurstDuration = bCrouch ? Data.CrouchSprayBurst : FMath::FRandRange(TapBurstMin, TapBurstMax);
+		Data.bReacted = true;
+		Data.Character->StartShooting(Data.Target);
+		Data.bFiring = true;
+		SetStep(Data, EKochPeekStep::Fire);
 		break;
+	}
 
 	case EKochPeekStep::Fire:
-		if (Data.StepTime >= Data.BurstDuration)
+		if (Data.StepTime >= Data.BurstDuration || !bSeesTarget)
 		{
 			EndBurst(Data);
-			if (Data.Kind == EKochPeekKind::CrouchSpray)
+			Data.Character->UnCrouch();
+			if (Data.DuelTime >= DuelDuration)
 			{
-				Data.Character->UnCrouch();
+				return EStateTreeRunStatus::Succeeded;
 			}
-			return EStateTreeRunStatus::Succeeded; // a wide swing stays committed on the new angle
+			BeginStrafe(Data);
 		}
 		break;
 
-	case EKochPeekStep::MoveBack:
-		if (FVector::Dist2D(Here, Data.Origin) <= ArriveTolerance || Data.StepTime > 0.8f)
-		{
-			return EStateTreeRunStatus::Succeeded;
-		}
-		break;
+	case EKochPeekStep::MoveBack: // unused; kept so saved StateTree data stays valid
+		return EStateTreeRunStatus::Succeeded;
 	}
 	return EStateTreeRunStatus::Running;
 }
@@ -419,12 +417,13 @@ void FStateTreeKochPeekTask::ExitState(FStateTreeExecutionContext& Context, cons
 	{
 		Data.Character->UnCrouch();
 	}
+	if (UCharacterMovementComponent* Move = Data.Character->GetCharacterMovement())
+	{
+		Move->bOrientRotationToMovement = Data.bWasOrientingToMovement;
+		Move->bUseControllerDesiredRotation = Data.bWasUsingDesiredRotation;
+	}
 	if (Data.Controller)
 	{
-		if (Data.Step == EKochPeekStep::MoveOut || Data.Step == EKochPeekStep::MoveBack)
-		{
-			Data.Controller->StopMovement();
-		}
 		// Otherwise he keeps tracking the player's true position through walls after Engage ends.
 		Data.Controller->ClearFocus(EAIFocusPriority::Gameplay);
 	}

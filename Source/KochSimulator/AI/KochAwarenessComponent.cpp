@@ -3,6 +3,7 @@
 #include "KochAwarenessComponent.h"
 #include "KochEnemyCharacter.h"
 #include "KochSquadSubsystem.h"
+#include "KochSimulator.h"
 #include "AIController.h"
 #include "Perception/AIPerceptionComponent.h"
 #include "Perception/AISense_Sight.h"
@@ -176,7 +177,7 @@ void UKochAwarenessComponent::HandlePerceptionUpdated(AActor* Actor, FAIStimulus
 
 void UKochAwarenessComponent::ReceiveCallout(AActor* InTarget, const FVector& Location, const FVector& Velocity, double TimeSeen)
 {
-	if (!InTarget || bInSight || TimeSeen <= LastSeenTime)
+	if (!InTarget || !InTarget->ActorHasTag(TargetTag) || bInSight || TimeSeen <= LastSeenTime) // staff ignore squad radio
 	{
 		return;
 	}
@@ -200,6 +201,7 @@ void UKochAwarenessComponent::SetState(EKochAwareness NewState)
 		return;
 	}
 	State = NewState;
+	UE_LOG(LogKochSimulator, Verbose, TEXT("%s awareness: %s"), *GetNameSafe(GetOwner()), *UEnum::GetValueAsString(NewState));
 	StateEnterTime = GetWorld()->GetTimeSeconds();
 	NextEngageEvalTime = 0.0;
 	if (NewState == EKochAwareness::Search)
