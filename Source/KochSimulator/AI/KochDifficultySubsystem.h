@@ -9,12 +9,15 @@
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKochDifficultyChanged, EKochDifficulty, NewDifficulty);
 
-UCLASS()
+UCLASS(config = Game)
 class KOCHSIMULATOR_API UKochDifficultySubsystem : public UGameInstanceSubsystem
 {
 	GENERATED_BODY()
 
 public:
+	/** Applies a difficulty picked with the console command "koch.Difficulty easy|medium|hard" (until the menu exists). */
+	virtual void Initialize(FSubsystemCollectionBase& Collection) override;
+
 	UFUNCTION(BlueprintPure, Category = "Koch|Difficulty")
 	EKochDifficulty GetDifficulty() const { return Difficulty; }
 
@@ -30,5 +33,9 @@ public:
 	static UKochDifficultySubsystem* Get(const UObject* WorldContext);
 
 private:
+	/** Starting difficulty when the console did not pick one (Game ini, DefaultDifficulty=Hard). */
+	UPROPERTY(config)
+	EKochDifficulty DefaultDifficulty = EKochDifficulty::Medium;
+
 	EKochDifficulty Difficulty = EKochDifficulty::Medium;
 };

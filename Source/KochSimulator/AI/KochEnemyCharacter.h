@@ -27,10 +27,17 @@ public:
 	bool IsElroy() const { return bElroy; }
 	UKochAwarenessComponent* GetAwareness() const { return Awareness; }
 	const FText& GetDisplayName() const { return DisplayName; }
+	USoundBase* GetHeadshotKillSound() const { return HeadshotKillSound; }
 	float GetBurstDuration() const { return BurstDuration; }
 
 	/** Temporary speed multiplier (StateTree: walk while suspicious/searching = quiet). 1 = run. */
 	void SetMoveSpeedScale(float Scale);
+
+	/**
+	 * Turns this enemy into unarmed KOCH staff: the weapon is removed, he walks at WalkSpeed with the unarmed
+	 * locomotion blend space (idle to walk to run by speed) instead of the rifle animation graph.
+	 */
+	void SetStaffMode(class UBlendSpace* Locomotion, float WalkSpeed);
 
 	/** Called by UKochSquadSubsystem when only a few enemies are left (Pac-Man "Cruise Elroy"). */
 	void SetElroy(bool bNewElroy);
@@ -70,6 +77,18 @@ protected:
 	/** Trigger time of one "Koch Shoot Burst" (s); weapon-specific (pistol taps, LMG long bursts). 0 = the task's value. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat", meta = (ClampMin = 0, Units = "s"))
 	float BurstDuration = 0.0f;
+
+	/** Aims each shot at the head or the body by HeadAimChance (Donk). Pair with a hitscan weapon. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat")
+	bool bAimAtHead = false;
+
+	/** Share of shots aimed at the head per difficulty; the others aim at the body and cannot hit the head. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat", meta = (EditCondition = "bAimAtHead"))
+	TMap<EKochDifficulty, float> HeadAimChance;
+
+	/** Multiplies the aim cone while aiming at the head, so the tuned cones stay meaningful on a small target. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat", meta = (ClampMin = 0, ClampMax = 1, EditCondition = "bAimAtHead"))
+	float HeadAimConeScale = 0.25f;
 
 	/** Name in the kill feed (e.g. "Donk"). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|UI")
@@ -128,6 +147,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
 	TObjectPtr<UAnimMontage> HitReactRight;
 
+	/** Played in 2D when this enemy kills with a headshot (Donk); empty = silent. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound")
+	TObjectPtr<USoundBase> HeadshotKillSound;
+
 	/** Footstep sounds, picked at random (attenuation comes from the sound asset). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound")
 	TArray<TObjectPtr<USoundBase>> FootstepSounds;
@@ -145,6 +168,12 @@ protected:
 	TObjectPtr<UKochAwarenessComponent> Awareness;
 
 private:
+	void UpdateStaffAnimation();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UBlendSpace> StaffLocomotion;
+	FTimerHandle StaffAnimTimer;
+
 	FKochEnemyTuning ActiveTuning;
 	float MoveSpeedScale = 1.0f;
 	FVector AnchorLocation = FVector::ZeroVector;

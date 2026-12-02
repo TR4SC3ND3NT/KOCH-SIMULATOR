@@ -11,6 +11,8 @@
 #include "ShooterWeapon.h"
 #include "Engine/World.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/BlendSpace.h"
 #include "Animation/AnimMontage.h"
 #include "Components/CapsuleComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -20,6 +22,7 @@
 namespace
 {
 	constexpr float FootstepTickInterval = 0.05f; // s; at most 50 ms late at ~3 steps/s
+	constexpr float BodyShotHeadClearance = 35.0f; // cm below the head bone, beyond the weapon's headshot radius
 }
 
 AKochEnemyCharacter::AKochEnemyCharacter()
@@ -71,6 +74,10 @@ AKochEnemyCharacter::AKochEnemyCharacter()
 	Tuning.Add(EKochDifficulty::Easy, Easy);
 	Tuning.Add(EKochDifficulty::Medium, Medium);
 	Tuning.Add(EKochDifficulty::Hard, Hard);
+
+	HeadAimChance.Add(EKochDifficulty::Easy, 0.0f);
+	HeadAimChance.Add(EKochDifficulty::Medium, 0.2f);
+	HeadAimChance.Add(EKochDifficulty::Hard, 1.0f);
 }
 
 void AKochEnemyCharacter::BeginPlay()
@@ -126,6 +133,7 @@ void AKochEnemyCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 		}
 	}
 	GetWorldTimerManager().ClearTimer(FootstepTimer);
+	GetWorldTimerManager().ClearTimer(StaffAnimTimer);
 	Super::EndPlay(EndPlayReason);
 }
 
@@ -177,6 +185,44 @@ void AKochEnemyCharacter::ApplyTuning(EKochDifficulty Difficulty)
 	ApplyMoveSpeed();
 }
 
+void AKochEnemyCharacter::SetStaffMode(UBlendSpace* Locomotion, float WalkSpeed)
+{
+	if (Weapon)
+	{
+		Weapon->Destroy();
+		Weapon = nullptr;
+	}
+	for (TPair<EKochDifficulty, FKochEnemyTuning>& Entry : Tuning)
+	{
+		Entry.Value.RunSpeed = WalkSpeed;
+	}
+	ApplyTuning(UKochDifficultySubsystem::GetCurrent(this));
+
+	USkeletalMeshComponent* Body = GetMesh();
+	if (!Locomotion || !Body)
+	{
+		return;
+	}
+	StaffLocomotion = Locomotion;
+	Body->SetAnimationMode(EAnimationMode::AnimationSingleNode);
+	Body->PlayAnimation(Locomotion, /*bLooping*/ true);
+	GetWorldTimerManager().SetTimer(StaffAnimTimer, this, &AKochEnemyCharacter::UpdateStaffAnimation, 0.05f, true);
+}
+
+void AKochEnemyCharacter::UpdateStaffAnimation()
+{
+	// BS_Idle_Walk_Run is 2D: X = direction (deg), Y = speed (cm/s), walk clips sit at 300. The staff always faces
+	// where he walks, so direction is 0; below 300 cm/s the full walk clip plays slower instead of blending to idle (that slid).
+	constexpr float WalkClipSpeed = 300.0f;
+	if (UAnimSingleNodeInstance* Node = GetMesh() ? GetMesh()->GetSingleNodeInstance() : nullptr)
+	{
+		const float Speed = GetVelocity().Size2D();
+		const bool bMoving = Speed > 10.0f;
+		Node->SetBlendSpacePosition(FVector(0.0, bMoving ? WalkClipSpeed : 0.0f, 0.0));
+		Node->SetPlayRate(bMoving ? FMath::Clamp(Speed / WalkClipSpeed, 0.4f, 1.0f) : 1.0f);
+	}
+}
+
 void AKochEnemyCharacter::SetElroy(bool bNewElroy)
 {
 	if (bElroy != bNewElroy)
@@ -216,6 +262,27 @@ FVector AKochEnemyCharacter::GetWeaponTargetLocation()
 	if (bIsCrouched)
 	{
 		Cone *= ActiveTuning.CrouchConeScale;
+	}
+
+	const ACharacter* TargetCharacter = Cast<ACharacter>(CurrentAimTarget);
+	const USkeletalMeshComponent* TargetMesh = TargetCharacter ? TargetCharacter->GetMesh() : nullptr;
+	if (bAimAtHead && TargetMesh && TargetMesh->DoesSocketExist(UKochKillFeedSubsystem::HeadshotBone))
+	{
+		// Read at the moment of the shot, so a moving target is aimed at where it is now.
+		const FVector Eye = GetPawnViewLocation();
+		const FVector Head = TargetMesh->GetSocketLocation(UKochKillFeedSubsystem::HeadshotBone);
+		const float* Chance = HeadAimChance.Find(UKochDifficultySubsystem::GetCurrent(this));
+		const bool bGoForHead = Chance && FMath::FRand() < *Chance;
+
+		const FVector ToAim = (bGoForHead ? Head : TargetCharacter->GetActorLocation()) - Eye;
+		const float ShotCone = bGoForHead ? Cone * HeadAimConeScale : Cone;
+		const FVector AimDir = FMath::VRandCone(ToAim.GetSafeNormal(), FMath::DegreesToRadians(ShotCone));
+		FVector AimPoint = Eye + AimDir * ToAim.Size();
+		if (!bGoForHead)
+		{
+			AimPoint.Z = FMath::Min(AimPoint.Z, Head.Z - BodyShotHeadClearance); // a body shot stays below the head
+		}
+		return AimPoint;
 	}
 
 	AimVarianceHalfAngle = Cone; // consumed by AShooterNPC's cone sampling
