@@ -16,6 +16,9 @@
 #include "TimerManager.h"
 #include "ShooterGameMode.h"
 #include "Animation/AnimInstance.h"
+#include "HAL/IConsoleManager.h"
+
+static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
 
 AShooterCharacter::AShooterCharacter()
 {
@@ -76,6 +79,12 @@ float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dam
 {
 	// ignore if already dead
 	if (CurrentHP <= 0.0f)
+	{
+		return 0.0f;
+	}
+
+	// testing aid: "koch.God 1" keeps the player at full health, e.g. to watch an enemy fight
+	if (CVarKochGod.GetValueOnGameThread() != 0 && IsPlayerControlled())
 	{
 		return 0.0f;
 	}

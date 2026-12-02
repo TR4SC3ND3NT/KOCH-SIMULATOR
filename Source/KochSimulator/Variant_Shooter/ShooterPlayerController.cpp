@@ -13,6 +13,7 @@
 #include "KochSimulator.h"
 #include "Widgets/Input/SVirtualJoystick.h"
 #include "KochReviewMarksComponent.h"
+#include "KochInteractionSubsystem.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/PlatformProcess.h"
@@ -84,6 +85,9 @@ void AShooterPlayerController::SetupInputComponent()
 		InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AShooterPlayerController::OnReviewClick).bConsumeInput = false;
 		InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, ReviewMarks.Get(), &UKochReviewMarksComponent::RemoveLastMark).bConsumeInput = false;
 
+		// interaction prompt: E uses what the HUD shows (staff: talk)
+		InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AShooterPlayerController::OnInteractKey).bConsumeInput = false;
+
 		// kill feed: survives pawn respawns, so it is created once per local controller
 		if (!KillFeed)
 		{
@@ -142,6 +146,7 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 		BulletCounterUI->BP_UpdateBulletCounter(0, 0);
 	}
 
+	AActor* Start = nullptr;
 	if (TeamByte < TeamTags.Num())
 	{
 		// find the player start
@@ -151,17 +156,30 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 		if (ActorList.Num() > 0)
 		{
 			// select a random player start
-			AActor* RandomPlayerStart = ActorList[FMath::RandRange(0, ActorList.Num() - 1)];
-
-			// spawn a character at the player start
-			const FTransform SpawnTransform = RandomPlayerStart->GetActorTransform();
-
-			if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(CharacterClass, SpawnTransform))
-			{
-				// possess the character
-				Possess(RespawnedCharacter);
-			}
+			Start = ActorList[FMath::RandRange(0, ActorList.Num() - 1)];
 		}
+	}
+
+	// maps without team-tagged starts (the KOCH maps): respawn where the game mode would start the player
+	AGameModeBase* GameMode = GetWorld()->GetAuthGameMode();
+	if (!Start && GameMode)
+	{
+		Start = GameMode->ChoosePlayerStart(this);
+	}
+	if (!Start)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("No PlayerStart to respawn at."));
+		return;
+	}
+
+	// spawn a character at the player start
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	if (AShooterCharacter* RespawnedCharacter = GetWorld()->SpawnActor<AShooterCharacter>(CharacterClass, Start->GetActorTransform(), SpawnParams))
+	{
+		// possess the character
+		Possess(RespawnedCharacter);
+		UE_LOG(LogKochSimulator, Log, TEXT("Player respawned at %s"), *Start->GetName());
 	}
 }
 
@@ -179,6 +197,14 @@ void AShooterPlayerController::OnPawnDamaged(float LifePercent)
 	if (IsValid(BulletCounterUI))
 	{
 		BulletCounterUI->BP_Damaged(LifePercent);
+	}
+}
+
+void AShooterPlayerController::OnInteractKey()
+{
+	if (UKochInteractionSubsystem* Interaction = UKochInteractionSubsystem::Get(this))
+	{
+		Interaction->Interact();
 	}
 }
 

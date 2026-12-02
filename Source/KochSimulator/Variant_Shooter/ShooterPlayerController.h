@@ -115,6 +115,9 @@ protected:
 	/** LMB: a review mark, unless the pawn has a weapon drawn (then LMB fires) */
 	void OnReviewClick();
 
+	/** E: uses what the interaction prompt shows */
+	void OnInteractKey();
+
 public:
 
 	/** Assigns a team ID to this player */
