@@ -26,7 +26,7 @@ Rules: [AGENTS.md](AGENTS.md) · Plan: [docs/STRATEGY.md](docs/STRATEGY.md) · R
 | Trees and shrubs along the route | PVE trees with GPU wind | In progress | Transcendentalism |
 | Hero (long hair, mask) | first-person mannequin | In progress (MetaHuman from scans) | Azamat |
 | Checkpoint guard | idle mannequin at the gate | In progress | Azamat |
-| KOCH staff NPCs | — | Not started | Azamat |
+| KOCH staff NPCs | unarmed mannequins, walking routes | In progress | Azamat |
 | Rifle in the guitar case: draw, fire, reload | rifle prototype; no case yet | In progress | Ulukbek |
 | Pepper spray and knife | — | Not started | Ulukbek |
 | Turnstile refusal and the guard encounter (win/fail) | turnstile blocks the way | Not started | Ulukbek |
@@ -66,7 +66,7 @@ Palette, sampled from the engine and site photos (check against the Art Bible): 
 | Block C ground floor: hall, stairs, WC | greybox | In progress |
 | PBR materials for facades and paving | first pass | In progress |
 | Lighting and post-process | first pass | In progress |
-| KOCH staff NPCs | mannequins | In progress |
+| KOCH staff NPCs | unarmed, walking routes | In progress |
 | Companion | UE prototype | In progress |
 | HUD | bars + mockup | In progress |
 | Hero (long hair, mask) | pipeline chosen | Not started |
