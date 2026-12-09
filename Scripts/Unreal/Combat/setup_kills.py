@@ -82,11 +82,16 @@ def attenuation(name, inner, falloff):
 
 
 def wave(src, name, att=None, looping=False):
-    """One imported SoundWave; attenuation on the wave itself, so it works without a cue."""
+    """One imported SoundWave; attenuation on the wave itself, so it works without a cue. Waves setup_combat.py already
+    imported (Kenney impacts, LFS-locked) are used as they are."""
+    if name.startswith("A_impact") and exists(f"{AUDIO}/{name}"):
+        return L(f"{AUDIO}/{name}")
     w = import_file(src, AUDIO, name)
-    w.set_editor_property("looping", looping)
-    w.set_editor_property("attenuation_settings", L(att) if att else None)
-    save(w)
+    attenuation_asset = L(att) if att else None
+    if w.get_editor_property("looping") != looping or w.get_editor_property("attenuation_settings") != attenuation_asset:
+        w.set_editor_property("looping", looping)
+        w.set_editor_property("attenuation_settings", attenuation_asset)
+        save(w)
     return w
 
 
