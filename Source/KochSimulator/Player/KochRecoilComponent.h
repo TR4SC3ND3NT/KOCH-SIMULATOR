@@ -24,8 +24,8 @@ public:
 	UKochFireCameraShake(const FObjectInitializer& ObjectInitializer);
 };
 
-/** Per-shot camera punch: one sharp up-and-back snap that settles in about 0.15 s. Visual only (the aim does not move);
- *  scaled per weapon by UKochWeaponData::CameraPunch. Peak at scale 1: ~0.6 degrees pitch, ~0.8 cm back. */
+/** Per-shot camera punch: one sharp up-and-back snap, back at rest after 50 ms with no overshoot. Visual only (the aim does not move);
+ *  scaled per weapon by UKochWeaponData::CameraPunch. Peak at scale 1: ~0.75 degrees pitch, ~0.8 cm back. */
 UCLASS()
 class KOCHSIMULATOR_API UKochCameraPunchShake : public UCameraShakeBase
 {

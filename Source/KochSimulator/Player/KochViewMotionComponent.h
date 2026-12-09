@@ -61,24 +61,24 @@ protected:
 
 	/** Weapon lag per degree-per-second of turning (cm). */
 	UPROPERTY(EditAnywhere, Category="Sway", meta=(ClampMin=0))
-	float SwayPerDegreePerSecond = 0.012f;
+	float SwayPerDegreePerSecond = 0.006f;
 
 	UPROPERTY(EditAnywhere, Category="Sway", meta=(ClampMin=0, Units="cm"))
-	float MaxSway = 1.6f;
+	float MaxSway = 0.8f;
 
-	/** Spring that carries the sway: Hz and damping ratio (under 1 overshoots a little, which reads as weight). */
+	/** Spring that carries the sway: Hz and damping ratio (0.9: no visible swing-back after a turn; a heavy gun, not a wobbly one). */
 	UPROPERTY(EditAnywhere, Category="Sway", meta=(ClampMin=0.1))
-	float SwayFrequency = 6.0f;
+	float SwayFrequency = 7.0f;
 
 	UPROPERTY(EditAnywhere, Category="Sway", meta=(ClampMin=0.1, ClampMax=2))
-	float SwayDamping = 0.6f;
+	float SwayDamping = 0.9f;
 
 	/** Side-to-side and up-down bob at JogReferenceSpeed (cm). */
 	UPROPERTY(EditAnywhere, Category="Bob", meta=(ClampMin=0, Units="cm"))
-	float BobSide = 0.45f;
+	float BobSide = 0.2f;
 
 	UPROPERTY(EditAnywhere, Category="Bob", meta=(ClampMin=0, Units="cm"))
-	float BobUp = 0.35f;
+	float BobUp = 0.15f;
 
 	/** Ground covered by one left-right bob cycle (two steps). */
 	UPROPERTY(EditAnywhere, Category="Bob", meta=(ClampMin=10, Units="cm"))
@@ -89,18 +89,18 @@ protected:
 	float JogReferenceSpeed = 400.0f;
 
 	UPROPERTY(EditAnywhere, Category="Bob", meta=(ClampMin=0))
-	float MaxBobScale = 1.7f;
+	float MaxBobScale = 1.3f;
 
 	/** Weapon dip for a hard landing (cm), reached at LandingReferenceSpeed of fall speed. */
 	UPROPERTY(EditAnywhere, Category="Landing", meta=(ClampMin=0, Units="cm"))
-	float LandingDip = 2.5f;
+	float LandingDip = 1.2f;
 
 	UPROPERTY(EditAnywhere, Category="Landing", meta=(ClampMin=1, Units="cm/s"))
 	float LandingReferenceSpeed = 700.0f;
 
 	/** Up-down drift of a held weapon (cm) and its rate (Hz). */
 	UPROPERTY(EditAnywhere, Category="Breathing", meta=(ClampMin=0, Units="cm"))
-	float BreathAmplitude = 0.12f;
+	float BreathAmplitude = 0.05f;
 
 	UPROPERTY(EditAnywhere, Category="Breathing", meta=(ClampMin=0))
 	float BreathFrequency = 0.25f;
@@ -111,7 +111,11 @@ protected:
 
 	/** Spring of the jolt, the landing dip and the return to rest: Hz. */
 	UPROPERTY(EditAnywhere, Category="Fire", meta=(ClampMin=0.1))
-	float ImpulseFrequency = 5.0f;
+	float ImpulseFrequency = 9.0f;
+
+	/** Where the gun sits while sprinting, view space (cm: X away, Y right, Z up): lowered and pulled in. Arms rig only. */
+	UPROPERTY(EditAnywhere, Category="Handling")
+	FVector SprintLower = FVector(-2.0, -2.5, -5.0);
 
 	/** Largest handling offset per axis (cm). */
 	UPROPERTY(EditAnywhere, Category="Handling", meta=(ClampMin=0, Units="cm"))
@@ -153,6 +157,12 @@ private:
 	FVector HandlingRate = FVector::ZeroVector;
 	FVector HandlingTarget = FVector::ZeroVector;
 	float HandlingFrequency = 4.0f;
+
+	/** 0..1 sprint carry blend. */
+	float SprintAlpha = 0.0f;
+
+	/** The camera sits in a full body (true first person): body animation does the carry poses. */
+	bool bBodyRig = false;
 
 	/** Radians along the stride cycle. */
 	float BobPhase = 0.0f;

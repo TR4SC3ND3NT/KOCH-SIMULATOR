@@ -46,6 +46,7 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 	CurrentWeapon = Weapon;
 	bHasLastViewRotation = false;
 	HandlingTarget = FVector::ZeroVector;   // a reload cut short by a switch must not leave the next gun dipped
+	bBodyRig = Camera && Character && Camera->GetAttachParent() == Character->GetMesh();
 
 	// after the controller has processed input, so a shot's jolt shows in the frame of the click
 	if (AController* Controller = Character ? Character->GetController() : nullptr)
@@ -142,11 +143,15 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	FMath::SpringDamper(Handling.Y, HandlingRate.Y, HandlingTarget.Y, 0.0, DeltaTime, HandlingFrequency, 1.0f);
 	FMath::SpringDamper(Handling.Z, HandlingRate.Z, HandlingTarget.Z, 0.0, DeltaTime, HandlingFrequency, 1.0f);
 
+	// sprint carry: the gun comes down and in, out of the line of sight (arms rig only; a body rig animates it)
+	const bool bSprinting = Stance && Stance->IsSprinting() && !bBodyRig;
+	SprintAlpha = FMath::FInterpTo(SprintAlpha, bSprinting ? 1.0f : 0.0f, DeltaTime, 7.0f);
+
 	// where the weapon should appear to go, view space: X away from the eye, Y right, Z up
-	const FVector WeaponOffset(
+	const FVector WeaponOffset = FVector(
 		-Impulse.X + Handling.X,
 		(BobSideNow - Sway.X) * Loose + Handling.Y,
-		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath + Handling.Z);
+		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath + Handling.Z) + SprintLower * SprintAlpha;
 
 	// the camera goes the other way
 	FVector CameraOffset = -WeaponOffset * WeaponAlpha;

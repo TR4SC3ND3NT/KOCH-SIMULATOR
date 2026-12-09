@@ -11,6 +11,11 @@
 #include "GameFramework/PlayerController.h"
 #include "InputAction.h"
 #include "InputMappingContext.h"
+#include "HAL/IConsoleManager.h"
+
+// Settings menu hook: 0 = crouch while the key is held (default), 1 = press to toggle.
+static TAutoConsoleVariable<int32> CVarKochCrouchToggle(TEXT("koch.CrouchToggle"), 0,
+	TEXT("0: Ctrl / C crouch while held (default). 1: each press toggles crouch."));
 
 UKochStanceComponent::UKochStanceComponent()
 {
@@ -35,8 +40,13 @@ void UKochStanceComponent::BeginPlay()
 		HipFieldOfView = Camera->FieldOfView;
 		HipFirstPersonFieldOfView = Camera->FirstPersonFieldOfView;
 
-		// the template camera sits on the first-person rig's head socket, so moving the rig moves the eye
+		// the template camera sits on the first-person rig's head socket, so moving the rig moves the eye.
+		// True first person (camera in the body's head): the crouch animation lowers the eye, the body must not be moved
 		ViewRig = Camera->GetAttachParent();
+		if (ViewRig == Character->GetMesh())
+		{
+			ViewRig = nullptr;
+		}
 	}
 	if (ViewRig)
 	{
@@ -102,7 +112,8 @@ void UKochStanceComponent::SetupInput(UEnhancedInputComponent* Input)
 	Input->BindAction(AimAction, ETriggerEvent::Completed, this, &UKochStanceComponent::StopAim);
 	Input->BindAction(SprintAction, ETriggerEvent::Started, this, &UKochStanceComponent::StartSprint);
 	Input->BindAction(SprintAction, ETriggerEvent::Completed, this, &UKochStanceComponent::StopSprint);
-	Input->BindAction(CrouchAction, ETriggerEvent::Started, this, &UKochStanceComponent::ToggleCrouch);
+	Input->BindAction(CrouchAction, ETriggerEvent::Started, this, &UKochStanceComponent::PressCrouch);
+	Input->BindAction(CrouchAction, ETriggerEvent::Completed, this, &UKochStanceComponent::ReleaseCrouch);
 
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	const APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
@@ -141,7 +152,38 @@ void UKochStanceComponent::StartSprint()
 void UKochStanceComponent::StopSprint()
 {
 	bWantsSprint = false;
+
+	// hold-to-crouch: the key is still down, so the crouch the sprint interrupted comes back
+	if (bCrouchHeld && CVarKochCrouchToggle.GetValueOnGameThread() == 0 && Character && Movement && !Movement->bWantsToCrouch)
+	{
+		Character->Crouch();
+	}
 	UpdateState();
+}
+
+void UKochStanceComponent::PressCrouch()
+{
+	bCrouchHeld = true;
+	if (CVarKochCrouchToggle.GetValueOnGameThread() != 0)
+	{
+		ToggleCrouch();
+		return;
+	}
+	if (Character && Movement && !bSprinting)
+	{
+		Character->Crouch();
+		UpdateState();
+	}
+}
+
+void UKochStanceComponent::ReleaseCrouch()
+{
+	bCrouchHeld = false;
+	if (CVarKochCrouchToggle.GetValueOnGameThread() == 0 && Character && Movement && Movement->bWantsToCrouch)
+	{
+		Character->UnCrouch();
+		UpdateState();
+	}
 }
 
 void UKochStanceComponent::ToggleCrouch()
