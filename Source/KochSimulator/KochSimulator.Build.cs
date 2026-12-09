@@ -27,6 +27,7 @@ public class KochSimulator : ModuleRules
 			"PhysicsCore",
 			"Niagara",
 			"EngineCameras",
+			"AudioMixer",
 			"GameplayTags"
 		});
 

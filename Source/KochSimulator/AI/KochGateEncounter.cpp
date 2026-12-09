@@ -12,6 +12,9 @@
 #include "ShooterProjectile.h"
 #include "ShooterWeapon.h"
 #include "AIController.h"
+#include "CollisionQueryParams.h"
+#include "NavigationSystem.h"
+#include "Navigation/PathFollowingComponent.h"
 #include "Components/BoxComponent.h"
 #include "Components/PointLightComponent.h"
 #include "Engine/Scene.h"
@@ -29,6 +32,15 @@ namespace
 	constexpr float KochGateUpdateInterval = 0.1f;    // s
 	constexpr float KochGateArriveSlack = 80.0f;      // cm beyond QuestionDistance that counts as "arrived"
 	constexpr float KochGateGuardNavRadius = 2500.0f; // cm of navmesh around the guard
+	constexpr float KochGateRespotDistance = 120.0f;  // cm the player moves before the guard picks a new spot
+	constexpr float KochGateSpotTolerance = 60.0f;    // cm; closer than this to his spot = arrived
+	constexpr double KochGateMoveRetryInterval = 0.5; // s; invoker navmesh may still be building after a respawn
+	constexpr float KochGateStreetSideMin = 60.0f;    // cm; spots must be this far on the street side of the gate line
+	constexpr float KochGateTurnRate = 270.0f;        // deg/s when turning to face the player
+	constexpr float KochGateStandSpeed = 30.0f;       // cm/s; slower = standing
+	constexpr float KochGateChestHeight = 140.0f;     // cm above the ground; what the player must see of him
+	// Yaw offsets (deg) from the player's view, best first: in front of him, then around him.
+	constexpr float KochGateSpotYaws[] = { 0.0f, 35.0f, -35.0f, 70.0f, -70.0f, 110.0f, -110.0f, 150.0f, -150.0f, 180.0f };
 	const FName KochGateRefusedEvent(TEXT("Gate.Refused"));
 	const FName KochGateQuestioningEvent(TEXT("Gate.Questioning"));
 	const FName KochGateWonEvent(TEXT("Gate.Won"));
@@ -173,13 +185,89 @@ void AKochGateEncounter::DestroyGuard()
 	Guard.Reset();
 }
 
-void AKochGateEncounter::FollowPlayer(const APawn& Player)
+void AKochGateEncounter::ResetApproach()
 {
-	if (AKochEnemyCharacter* CurrentGuard = Guard.Get())
+	bHasApproachSpot = false;
+	NextMoveRetryTime = 0.0;
+}
+
+FVector AKochGateEncounter::PickApproachSpot(const APawn& Player, const AKochEnemyCharacter& CurrentGuard) const
+{
+	UWorld* World = GetWorld();
+	const FVector PlayerLocation = Player.GetActorLocation();
+	const FVector Eye = Player.GetPawnViewLocation();
+	const float ViewYaw = Player.GetControlRotation().Yaw;
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	const bool bUseNav = Nav && Nav->GetDefaultNavDataInstance();
+	const float PlayerFeetZ = PlayerLocation.Z - Player.GetDefaultHalfHeight();
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochGateSpot), false, &Player);
+	Params.AddIgnoredActor(&CurrentGuard);
+
+	for (const float Offset : KochGateSpotYaws)
 	{
-		const FVector PlayerLocation = Player.GetActorLocation();
-		const FVector Away = (CurrentGuard->GetActorLocation() - PlayerLocation).GetSafeNormal2D();
-		CurrentGuard->SetAnchorLocation(PlayerLocation + Away * QuestionDistance); // the awareness goal while Unaware
+		FVector Spot = PlayerLocation + FRotator(0.0, ViewYaw + Offset, 0.0).Vector().GetSafeNormal2D() * QuestionDistance;
+		if (GetActorTransform().InverseTransformPosition(Spot).Y < KochGateStreetSideMin)
+		{
+			continue; // behind the gate line: he cannot get there
+		}
+		float GroundZ = PlayerFeetZ;
+		if (bUseNav)
+		{
+			FNavLocation NavSpot;
+			if (!Nav->ProjectPointToNavigation(Spot, NavSpot, FVector(50.0, 50.0, 250.0)))
+			{
+				continue;
+			}
+			Spot = NavSpot.Location;
+			GroundZ = Spot.Z;
+		}
+		// The player must see him standing there, and nothing (booth corner, rail) may sit between them.
+		const FVector Chest(Spot.X, Spot.Y, GroundZ + KochGateChestHeight);
+		if (World->LineTraceTestByChannel(Eye, Chest, ECC_Visibility, Params)
+			|| World->LineTraceTestByChannel(PlayerLocation, FVector(Spot.X, Spot.Y, PlayerLocation.Z), ECC_Visibility, Params))
+		{
+			continue;
+		}
+		return Spot;
+	}
+	// Nothing clear: the near side of the player, towards the guard.
+	return PlayerLocation + (CurrentGuard.GetActorLocation() - PlayerLocation).GetSafeNormal2D() * QuestionDistance;
+}
+
+void AKochGateEncounter::FollowPlayer(const APawn& Player, double Now)
+{
+	AKochEnemyCharacter* CurrentGuard = Guard.Get();
+	if (!CurrentGuard)
+	{
+		return;
+	}
+	const FVector PlayerLocation = Player.GetActorLocation();
+	if (!bHasApproachSpot || FVector::Dist2D(PlayerLocation, ApproachSpotPlayerLocation) > KochGateRespotDistance)
+	{
+		ApproachSpot = PickApproachSpot(Player, *CurrentGuard);
+		ApproachSpotPlayerLocation = PlayerLocation;
+		bHasApproachSpot = true;
+	}
+	CurrentGuard->SetAnchorLocation(ApproachSpot); // the awareness goal while Unaware (the StateTree walks him there)
+
+	AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController());
+	if (Controller && Now >= NextMoveRetryTime && FVector::Dist2D(CurrentGuard->GetActorLocation(), ApproachSpot) > KochGateSpotTolerance
+		&& Controller->GetMoveStatus() == EPathFollowingStatus::Idle)
+	{
+		// Not moving although he should: the path failed (navmesh around the gate not built yet). Retry, and walk
+		// straight at the spot while there is still no path.
+		NextMoveRetryTime = Now + KochGateMoveRetryInterval;
+		if (Controller->MoveToLocation(ApproachSpot, 30.0f, false, true, true, true) == EPathFollowingRequestResult::Failed)
+		{
+			Controller->MoveToLocation(ApproachSpot, 30.0f, false, false, false, true);
+		}
+	}
+
+	if (CurrentGuard->GetVelocity().Size2D() < KochGateStandSpeed)
+	{
+		const float TargetYaw = (PlayerLocation - CurrentGuard->GetActorLocation()).Rotation().Yaw;
+		const float NewYaw = FMath::FixedTurn(CurrentGuard->GetActorRotation().Yaw, TargetYaw, KochGateTurnRate * KochGateUpdateInterval);
+		CurrentGuard->SetActorRotation(FRotator(0.0, NewYaw, 0.0));
 	}
 }
 
@@ -252,6 +340,7 @@ void AKochGateEncounter::Update()
 			{
 				Controller->SetFocus(Player); // walks out looking at him
 			}
+			ResetApproach();
 			SetState(EKochGateState::Approach);
 		}
 		break;
@@ -269,7 +358,7 @@ void AKochGateEncounter::Update()
 			SetState(EKochGateState::Idle);
 			break;
 		}
-		FollowPlayer(*Player);
+		FollowPlayer(*Player, Now);
 		if (FVector::Dist2D(CurrentGuard->GetActorLocation(), Player->GetActorLocation()) <= QuestionDistance + KochGateArriveSlack
 			|| InState >= ApproachTimeout)
 		{
@@ -296,7 +385,7 @@ void AKochGateEncounter::Update()
 			Say(GuardSpeaker, WarningLine);
 			NextLineTime = FMath::Max(NextLineTime, Now + LineInterval);
 		}
-		FollowPlayer(*Player);
+		FollowPlayer(*Player, Now);
 		if (Now >= NextLineTime)
 		{
 			if (LineIndex < QuestionLines.Num())
@@ -377,6 +466,7 @@ void AKochGateEncounter::Incapacitate()
 		Controller->ClearFocus(EAIFocusPriority::Gameplay);
 	}
 	CurrentGuard->Crouch();
+	CurrentGuard->DropWeapon(); // no pistol pointed at nothing for the rest of the run
 }
 
 void AKochGateEncounter::Win(bool bLoud)
@@ -427,6 +517,7 @@ void AKochGateEncounter::ResetEncounter()
 	bWarned = false;
 	bLastHitByGun = false;
 	bIncapacitated = false;
+	ResetApproach();
 	SpawnGuard();
 }
 
