@@ -19,6 +19,9 @@
 #include "Player/KochRecoilComponent.h"
 #include "Player/KochStanceComponent.h"
 #include "Player/KochViewMotionComponent.h"
+#include "Weapons/KochGuitarCaseComponent.h"
+#include "Weapons/KochInventoryComponent.h"
+#include "Weapons/KochWeaponData.h"
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
@@ -32,6 +35,11 @@ AShooterCharacter::AShooterCharacter()
 	RecoilComponent = CreateDefaultSubobject<UKochRecoilComponent>(TEXT("Recoil"));
 	StanceComponent = CreateDefaultSubobject<UKochStanceComponent>(TEXT("Stance"));
 	ViewMotionComponent = CreateDefaultSubobject<UKochViewMotionComponent>(TEXT("View Motion"));
+
+	// arsenal and the guitar case the rifle travels in (Source/KochSimulator/Weapons)
+	InventoryComponent = CreateDefaultSubobject<UKochInventoryComponent>(TEXT("Inventory"));
+	GuitarCase = CreateDefaultSubobject<UKochGuitarCaseComponent>(TEXT("Guitar Case"));
+	GuitarCase->SetupAttachment(GetMesh());
 
 	// configure movement
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 600.0f, 0.0f);
@@ -47,6 +55,9 @@ void AShooterCharacter::BeginPlay()
 	// remember the unarmed anim classes for holstering
 	UnarmedFirstPersonAnimClass = GetFirstPersonMesh()->GetAnimClass();
 	UnarmedThirdPersonAnimClass = GetMesh()->GetAnimClass();
+
+	// the hero sets out armed: rifle in the guitar case, plus the inventory's loadout, all put away
+	InventoryComponent->GrantStartingLoadout(StarterWeaponClass);
 
 	// update the HUD
 	OnDamaged.Broadcast(1.0f);
@@ -82,6 +93,9 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 
 		// aim, sprint, crouch
 		StanceComponent->SetupInput(EnhancedInputComponent);
+
+		// slots 1-4, wheel, fire mode
+		InventoryComponent->SetupInput(EnhancedInputComponent);
 	}
 
 }
@@ -162,85 +176,45 @@ void AShooterCharacter::DoJumpEnd()
 
 void AShooterCharacter::DoStartFiring()
 {
-	// fire the current weapon
-	if (CurrentWeapon && !bWeaponHolstered && !IsDead())
+	// straight to the gun on the press frame (no buffering here; the weapon queues a press inside its cyclic interval)
+	if (!IsDead())
 	{
-		CurrentWeapon->StartFiring();
+		InventoryComponent->StartUse();
 	}
 }
 
 void AShooterCharacter::DoStopFiring()
 {
-	// stop firing the current weapon
-	if (CurrentWeapon && !IsDead())
-	{
-		CurrentWeapon->StopFiring();
-	}
+	InventoryComponent->StopUse();
 }
 
 void AShooterCharacter::DoSwitchWeapon()
 {
-	// ensure we have at least two weapons two switch between
-	if (OwnedWeapons.Num() > 1 && !bWeaponHolstered && !IsDead())
+	if (!IsDead())
 	{
-		// deactivate the old weapon
-		CurrentWeapon->DeactivateWeapon();
-
-		// find the index of the current weapon in the owned list
-		int32 WeaponIndex = OwnedWeapons.Find(CurrentWeapon);
-
-		// is this the last weapon?
-		if (WeaponIndex == OwnedWeapons.Num() - 1)
-		{
-			// loop back to the beginning of the array
-			WeaponIndex = 0;
-		}
-		else {
-			// select the next weapon index
-			++WeaponIndex;
-		}
-
-		// set the new weapon as current
-		CurrentWeapon = OwnedWeapons[WeaponIndex];
-
-		// activate the new weapon
-		CurrentWeapon->ActivateWeapon(PlayerTag);
+		InventoryComponent->SelectAdjacent(1);
 	}
 }
 
 void AShooterCharacter::DoToggleWeapon()
 {
-	if (IsDead())
+	if (!IsDead())
 	{
-		return;
+		InventoryComponent->ToggleHolster();
 	}
-	if (!CurrentWeapon)
-	{
-		if (StarterWeaponClass)
-		{
-			bWeaponHolstered = false;
-			AddWeaponClass(StarterWeaponClass);
-		}
-		return;
-	}
-	bWeaponHolstered = !bWeaponHolstered;
-	if (bWeaponHolstered)
-	{
-		CurrentWeapon->DeactivateWeapon();
-	}
-	else
-	{
-		CurrentWeapon->ActivateWeapon(PlayerTag);
-	}
-	StanceComponent->SetWeaponReady(HasWeaponDrawn());
 }
 
 void AShooterCharacter::DoReload()
 {
-	if (CurrentWeapon && !bWeaponHolstered && !IsDead())
+	if (!IsDead())
 	{
-		CurrentWeapon->StartReload();
+		InventoryComponent->Reload();
 	}
+}
+
+bool AShooterCharacter::HasWeaponDrawn() const
+{
+	return InventoryComponent && InventoryComponent->HasAnythingInHand();
 }
 
 void AShooterCharacter::DoSpawnCompanion()
@@ -313,9 +287,12 @@ void AShooterCharacter::AddWeaponRecoil(float Recoil)
 
 void AShooterCharacter::AddWeaponKick(const FKochRecoilSpec& RecoilSpec)
 {
-	RecoilComponent->AddKick(RecoilSpec);
+	// per-weapon camera punch and weapon jolt come from the data of the gun in hand
+	const AShooterWeapon* Weapon = InventoryComponent->GetHeldWeapon();
+	const UKochWeaponData* Data = Weapon ? Weapon->GetWeaponData() : nullptr;
+	RecoilComponent->AddKick(RecoilSpec, Data ? Data->CameraPunch : 1.0f);
 	StanceComponent->NotifyFired();
-	ViewMotionComponent->NotifyFired();
+	ViewMotionComponent->NotifyFired(Data ? Data->ViewKick : -1.0f);
 }
 
 float AShooterCharacter::GetWeaponSpreadScale() const
@@ -347,43 +324,13 @@ FVector AShooterCharacter::GetWeaponTargetLocation()
 
 void AShooterCharacter::AddWeaponClass(const TSubclassOf<AShooterWeapon>& WeaponClass)
 {
-	// do we already own this weapon?
-	AShooterWeapon* OwnedWeapon = FindWeaponOfType(WeaponClass);
-
-	if (!OwnedWeapon)
-	{
-		// spawn the new weapon
-		FActorSpawnParameters SpawnParams;
-		SpawnParams.Owner = this;
-		SpawnParams.Instigator = this;
-		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::MultiplyWithRoot;
-
-		AShooterWeapon* AddedWeapon = GetWorld()->SpawnActor<AShooterWeapon>(WeaponClass, GetActorTransform(), SpawnParams);
-
-		if (AddedWeapon)
-		{
-			// add the weapon to the owned list
-			OwnedWeapons.Add(AddedWeapon);
-
-			// if we have an existing weapon, deactivate it
-			if (CurrentWeapon)
-			{
-				CurrentWeapon->DeactivateWeapon();
-			}
-
-			// switch to the new weapon
-			CurrentWeapon = AddedWeapon;
-			CurrentWeapon->ActivateWeapon(PlayerTag);
-		}
-	}
+	// pickups: into its inventory slot and straight into the hands
+	InventoryComponent->AddWeapon(WeaponClass, true);
 }
 
 void AShooterCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 {
-	// any activation (draw, pickup, switch) puts the weapon in hand
-	bWeaponHolstered = false;
-	StanceComponent->SetWeaponReady(true);
+	// the inventory raised this gun: its poses, view motion and ammo counter (aiming waits for the draw to end)
 	ViewMotionComponent->SetWeapon(Weapon);
 
 	// update the bullet counter
@@ -396,14 +343,11 @@ void AShooterCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 
 void AShooterCharacter::OnWeaponDeactivated(AShooterWeapon* Weapon)
 {
-	// holstered: back to the unarmed poses and an empty ammo counter
-	if (bWeaponHolstered)
-	{
-		ViewMotionComponent->SetWeapon(nullptr);
-		GetFirstPersonMesh()->SetAnimInstanceClass(UnarmedFirstPersonAnimClass);
-		GetMesh()->SetAnimInstanceClass(UnarmedThirdPersonAnimClass);
-		OnBulletCountUpdated.Broadcast(0, 0);
-	}
+	// put away: back to the unarmed poses and an empty ammo counter until the next item comes up
+	ViewMotionComponent->SetWeapon(nullptr);
+	GetFirstPersonMesh()->SetAnimInstanceClass(UnarmedFirstPersonAnimClass);
+	GetMesh()->SetAnimInstanceClass(UnarmedThirdPersonAnimClass);
+	OnBulletCountUpdated.Broadcast(0, 0);
 }
 
 void AShooterCharacter::OnSemiWeaponRefire()
@@ -411,29 +355,10 @@ void AShooterCharacter::OnSemiWeaponRefire()
 	// unused
 }
 
-AShooterWeapon* AShooterCharacter::FindWeaponOfType(TSubclassOf<AShooterWeapon> WeaponClass) const
-{
-	// check each owned weapon
-	for (AShooterWeapon* Weapon : OwnedWeapons)
-	{
-		if (Weapon->IsA(WeaponClass))
-		{
-			return Weapon;
-		}
-	}
-
-	// weapon not found
-	return nullptr;
-
-}
-
 void AShooterCharacter::Die()
 {
-	// deactivate the weapon
-	if (IsValid(CurrentWeapon))
-	{
-		CurrentWeapon->DeactivateWeapon();
-	}
+	// drop whatever is in hand at once
+	InventoryComponent->HandleOwnerDeath();
 	StanceComponent->SetWeaponReady(false);
 	ViewMotionComponent->SetWeapon(nullptr);
 

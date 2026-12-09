@@ -7,6 +7,7 @@
 #include "ShooterWeaponHolder.h"
 #include "Animation/AnimInstance.h"
 #include "Combat/KochCombatTypes.h"
+#include "Weapons/KochWeaponData.h"
 #include "ShooterWeapon.generated.h"
 
 class IShooterWeaponHolder;
@@ -46,6 +47,25 @@ protected:
 
 	/** Cast pointer to the weapon owner */
 	IShooterWeaponHolder* WeaponOwner;
+
+	/** Data-driven weapon (player guns): overrides the ammo, fire, recoil, sound, anim and UI values below at BeginPlay.
+	 *  Empty: the Blueprint values are used as they are (enemy hitscan guns). */
+	UPROPERTY(EditAnywhere, Category="Weapon Data")
+	TObjectPtr<UKochWeaponData> WeaponData;
+
+	/** Trigger mode now; index into WeaponData->FireModes. */
+	EKochFireMode FireMode = EKochFireMode::Semi;
+	int32 FireModeIndex = 0;
+
+	/** Rounds per trigger pull in Burst mode, and how many of the current burst are still to come. */
+	int32 BurstCount = 3;
+	int32 BurstShotsLeft = 0;
+
+	/** A press arrived before the cyclic rate allowed another round; it fires as soon as the bolt is back. */
+	bool bShotQueued = false;
+
+	/** RefireTimer is the looping full-auto / burst timer (not the one-shot cooldown). */
+	bool bRefireLooping = false;
 
 	/** Type of projectiles this weapon will shoot */
 	UPROPERTY(EditAnywhere, Category="Ammo")
@@ -261,10 +281,34 @@ public:
 	/** True while reloading */
 	bool IsReloading() const { return bReloading; }
 
+	/** True while the trigger is held or a burst / queued shot is still to come */
+	bool IsFiring() const { return bIsFiring || bShotQueued || BurstShotsLeft > 0; }
+
+	/** Next mode in WeaponData->FireModes (selector click). False if the weapon has only one mode. */
+	bool CycleFireMode();
+
+	EKochFireMode GetFireMode() const { return FireMode; }
+
+	/** Null for Blueprint-only weapons. */
+	const UKochWeaponData* GetWeaponData() const { return WeaponData; }
+
+	/** Seconds to raise / put away (data, or short defaults for Blueprint-only weapons). */
+	float GetDrawTime() const { return WeaponData ? WeaponData->DrawTime : 0.4f; }
+	float GetHolsterTime() const { return WeaponData ? WeaponData->HolsterTime : 0.3f; }
+
+	/** Plays a handling sound of the data (draw, holster, ...) at the weapon; nothing if unset. */
+	void PlayHandlingSound(USoundBase* Sound) const;
+
 protected:
+
+	/** Copies WeaponData over the Blueprint values (BeginPlay, before the first magazine is filled) */
+	void ApplyWeaponData();
 
 	/** Fire the weapon */
 	virtual void Fire();
+
+	/** Fires a press that came in before the cyclic rate allowed it */
+	void FireQueuedShot();
 
 	/** Called when the refire rate time has passed while shooting semi auto weapons */
 	void FireCooldownExpired();

@@ -5,6 +5,7 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "Shakes/PerlinNoiseCameraShakePattern.h"
+#include "Shakes/WaveOscillatorCameraShakePattern.h"
 
 UKochFireCameraShake::UKochFireCameraShake(const FObjectInitializer& ObjectInitializer)
 	: Super(ObjectInitializer)
@@ -30,15 +31,43 @@ UKochFireCameraShake::UKochFireCameraShake(const FObjectInitializer& ObjectIniti
 	Pattern->X.Frequency = 20.0f;
 }
 
+UKochCameraPunchShake::UKochCameraPunchShake(const FObjectInitializer& ObjectInitializer)
+	: Super(ObjectInitializer.SetDefaultSubobjectClass<UWaveOscillatorCameraShakePattern>(TEXT("RootShakePattern")))
+{
+	// each shot restarts the snap, so full auto reads as a train of distinct kicks
+	bSingleInstance = true;
+
+	UWaveOscillatorCameraShakePattern* Pattern = CastChecked<UWaveOscillatorCameraShakePattern>(GetRootShakePattern());
+	Pattern->Duration = 0.16f;
+	Pattern->BlendInTime = 0.0f;   // the snap is instant; only the settle is eased
+	Pattern->BlendOutTime = 0.12f;
+
+	// zero start offset: every wave starts at rest and peaks a quarter period (~25 ms) after the shot
+	Pattern->Pitch.Amplitude = 0.6f;   // degrees, muzzle up
+	Pattern->Pitch.Frequency = 10.0f;
+	Pattern->Pitch.InitialOffsetType = EInitialWaveOscillatorOffsetType::Zero;
+	Pattern->Roll.Amplitude = 0.5f;    // degrees, the stock rolls off the shoulder
+	Pattern->Roll.Frequency = 8.0f;
+	Pattern->Roll.InitialOffsetType = EInitialWaveOscillatorOffsetType::Zero;
+	Pattern->X.Amplitude = -0.8f;      // cm, back toward the shooter
+	Pattern->X.Frequency = 10.0f;
+	Pattern->X.InitialOffsetType = EInitialWaveOscillatorOffsetType::Zero;
+	Pattern->Yaw.Amplitude = 0.0f;
+	Pattern->Y.Amplitude = 0.0f;
+	Pattern->Z.Amplitude = 0.0f;
+	Pattern->FOV.Amplitude = 0.0f;
+}
+
 UKochRecoilComponent::UKochRecoilComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 
 	FireShake = UKochFireCameraShake::StaticClass();
+	PunchShake = UKochCameraPunchShake::StaticClass();
 }
 
-void UKochRecoilComponent::AddKick(const FKochRecoilSpec& Recoil)
+void UKochRecoilComponent::AddKick(const FKochRecoilSpec& Recoil, float PunchScale)
 {
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	APlayerController* Player = Pawn ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
@@ -54,17 +83,64 @@ void UKochRecoilComponent::AddKick(const FKochRecoilSpec& Recoil)
 	RecoverySpeed = Recoil.RecoverySpeed;
 	TimeSinceShot = 0.0f;
 
+	// the shot's own frame already shows part of the kick: this runs from input processing, before the camera reads
+	// the control rotation, so there is no frame where the gun has fired but the view has not moved
+	const FRotator Rotation = Player->GetControlRotation();
+	AccountPlayerInput(Rotation);
+	const FVector2D Now = PendingKick * ImmediateKick;
+	PendingKick -= Now;
+	Recoverable += Now * RecoveryFraction;
+	ApplyStep(Player, Rotation, Now);
+
 	if (!IsComponentTickEnabled())
 	{
-		bHasLastControlRotation = false;
 		SetComponentTickEnabled(true);
 	}
 
-	const float Scale = ShakeScale * Recoil.ShakeScale;
-	if (FireShake && Scale > 0.0f && Player->PlayerCameraManager)
+	if (Player->PlayerCameraManager)
 	{
-		Player->PlayerCameraManager->StartCameraShake(FireShake, Scale);
+		const float Scale = ShakeScale * Recoil.ShakeScale;
+		if (FireShake && Scale > 0.0f)
+		{
+			Player->PlayerCameraManager->StartCameraShake(FireShake, Scale);
+		}
+		if (PunchShake && PunchScale * ShakeScale > 0.0f)
+		{
+			Player->PlayerCameraManager->StartCameraShake(PunchShake, PunchScale * ShakeScale);
+		}
 	}
+}
+
+void UKochRecoilComponent::AccountPlayerInput(const FRotator& Rotation)
+{
+	// whatever the player did since the last write counts against the recovery: pulling down against the climb is
+	// their own recovery, and giving it back a second time would drag the aim below the target
+	if (!bHasLastControlRotation)
+	{
+		return;
+	}
+	const float PlayerPitch = FRotator::NormalizeAxis(Rotation.Pitch - LastControlRotation.Pitch);
+	const float PlayerYaw = FRotator::NormalizeAxis(Rotation.Yaw - LastControlRotation.Yaw);
+	if (Recoverable.X > 0.0 && PlayerPitch < 0.0f)
+	{
+		Recoverable.X = FMath::Max(0.0, Recoverable.X + PlayerPitch);
+	}
+	if (Recoverable.Y * PlayerYaw < 0.0)
+	{
+		Recoverable.Y = FMath::Sign(Recoverable.Y) * FMath::Max(0.0, FMath::Abs(Recoverable.Y) - FMath::Abs(PlayerYaw));
+	}
+}
+
+void UKochRecoilComponent::ApplyStep(APlayerController* Player, FRotator Rotation, const FVector2D& Step)
+{
+	const float MinPitch = Player->PlayerCameraManager ? Player->PlayerCameraManager->ViewPitchMin : -89.0f;
+	const float MaxPitch = Player->PlayerCameraManager ? Player->PlayerCameraManager->ViewPitchMax : 89.0f;
+	Rotation.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rotation.Pitch) + Step.X, MinPitch, MaxPitch);
+	Rotation.Yaw += Step.Y;
+	Player->SetControlRotation(Rotation);
+
+	LastControlRotation = Rotation;
+	bHasLastControlRotation = true;
 }
 
 void UKochRecoilComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -79,23 +155,8 @@ void UKochRecoilComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		return;
 	}
 
-	FRotator Rotation = Player->GetControlRotation();
-
-	// whatever the player did since the last write counts against the recovery: pulling down against the climb is
-	// their own recovery, and giving it back a second time would drag the aim below the target
-	if (bHasLastControlRotation)
-	{
-		const float PlayerPitch = FRotator::NormalizeAxis(Rotation.Pitch - LastControlRotation.Pitch);
-		const float PlayerYaw = FRotator::NormalizeAxis(Rotation.Yaw - LastControlRotation.Yaw);
-		if (Recoverable.X > 0.0 && PlayerPitch < 0.0f)
-		{
-			Recoverable.X = FMath::Max(0.0, Recoverable.X + PlayerPitch);
-		}
-		if (Recoverable.Y * PlayerYaw < 0.0)
-		{
-			Recoverable.Y = FMath::Sign(Recoverable.Y) * FMath::Max(0.0, FMath::Abs(Recoverable.Y) - FMath::Abs(PlayerYaw));
-		}
-	}
+	const FRotator Rotation = Player->GetControlRotation();
+	AccountPlayerInput(Rotation);
 
 	TimeSinceShot += DeltaTime;
 
@@ -111,14 +172,7 @@ void UKochRecoilComponent::TickComponent(float DeltaTime, ELevelTick TickType, F
 		Step -= Back;
 	}
 
-	const float MinPitch = Player->PlayerCameraManager ? Player->PlayerCameraManager->ViewPitchMin : -89.0f;
-	const float MaxPitch = Player->PlayerCameraManager ? Player->PlayerCameraManager->ViewPitchMax : 89.0f;
-	Rotation.Pitch = FMath::Clamp(FRotator::NormalizeAxis(Rotation.Pitch) + Step.X, MinPitch, MaxPitch);
-	Rotation.Yaw += Step.Y;
-	Player->SetControlRotation(Rotation);
-
-	LastControlRotation = Rotation;
-	bHasLastControlRotation = true;
+	ApplyStep(Player, Rotation, Step);
 
 	// under a hundredth of a degree left: done
 	if (PendingKick.SizeSquared() < 1.e-4 && Recoverable.SizeSquared() < 1.e-4)

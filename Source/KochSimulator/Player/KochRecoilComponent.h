@@ -11,7 +11,9 @@
 #include "Combat/KochCombatTypes.h"
 #include "KochRecoilComponent.generated.h"
 
-/** Short, small Perlin shake played per shot. Rotation stays under half a degree (motion sickness). */
+class APlayerController;
+
+/** Short, small Perlin shake played per shot (the hands' tremor). Rotation stays under half a degree (motion sickness). */
 UCLASS()
 class KOCHSIMULATOR_API UKochFireCameraShake : public UDefaultCameraShakeBase
 {
@@ -20,6 +22,18 @@ class KOCHSIMULATOR_API UKochFireCameraShake : public UDefaultCameraShakeBase
 public:
 
 	UKochFireCameraShake(const FObjectInitializer& ObjectInitializer);
+};
+
+/** Per-shot camera punch: one sharp up-and-back snap that settles in about 0.15 s. Visual only (the aim does not move);
+ *  scaled per weapon by UKochWeaponData::CameraPunch. Peak at scale 1: ~0.6 degrees pitch, ~0.8 cm back. */
+UCLASS()
+class KOCHSIMULATOR_API UKochCameraPunchShake : public UCameraShakeBase
+{
+	GENERATED_BODY()
+
+public:
+
+	UKochCameraPunchShake(const FObjectInitializer& ObjectInitializer);
 };
 
 UCLASS(ClassGroup=(Koch), meta=(BlueprintSpawnableComponent))
@@ -31,8 +45,9 @@ public:
 
 	UKochRecoilComponent();
 
-	/** One shot fired: queues the kick and plays the fire shake. */
-	void AddKick(const FKochRecoilSpec& Recoil);
+	/** One shot fired: part of the kick lands on this frame's view, the rest follows; plays the punch and the shake.
+	 *  PunchScale: the weapon's camera punch (1 = rifle). */
+	void AddKick(const FKochRecoilSpec& Recoil, float PunchScale = 1.0f);
 
 	/** Ticks only while a kick or its recovery is in progress. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -42,6 +57,14 @@ protected:
 	/** How fast a queued kick reaches the view (1/s). 30: most of it within two frames at 60 fps, never a one-frame snap. */
 	UPROPERTY(EditAnywhere, Category="Recoil", meta=(ClampMin=1))
 	float KickSpeed = 30.0f;
+
+	/** Share of each kick applied at once, in the frame of the shot (the rest eases in at KickSpeed). */
+	UPROPERTY(EditAnywhere, Category="Recoil", meta=(ClampMin=0, ClampMax=1))
+	float ImmediateKick = 0.5f;
+
+	/** Rotational punch per shot (none: no punch). */
+	UPROPERTY(EditAnywhere, Category="Recoil")
+	TSubclassOf<UCameraShakeBase> PunchShake;
 
 	/** Camera shake per shot (none: no shake). */
 	UPROPERTY(EditAnywhere, Category="Recoil")
@@ -54,6 +77,12 @@ protected:
 private:
 
 	void Stop();
+
+	/** Counts what the player did to the view since the last write against the recovery (pulling down is recovery). */
+	void AccountPlayerInput(const FRotator& Rotation);
+
+	/** Adds Step (degrees: X pitch, Y yaw) to Rotation, writes it as the control rotation and remembers it. */
+	void ApplyStep(APlayerController* Player, FRotator Rotation, const FVector2D& Step);
 
 	/** Degrees still to be added to the view: X pitch (up), Y yaw. */
 	FVector2D PendingKick = FVector2D::ZeroVector;

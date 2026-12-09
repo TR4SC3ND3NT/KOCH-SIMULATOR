@@ -6,6 +6,7 @@
 #include "Components/SceneComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "ShooterWeapon.h"
 
 UKochViewMotionComponent::UKochViewMotionComponent()
@@ -45,14 +46,21 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 	CurrentWeapon = Weapon;
 	bHasLastViewRotation = false;
 
+	// after the controller has processed input, so a shot's jolt shows in the frame of the click
+	if (AController* Controller = Character ? Character->GetController() : nullptr)
+	{
+		AddTickPrerequisiteActor(Controller);
+	}
+
 	// with no weapon the tick runs on until everything is back at rest
 	SetComponentTickEnabled(true);
 }
 
-void UKochViewMotionComponent::NotifyFired()
+void UKochViewMotionComponent::NotifyFired(float KickCm)
 {
 	// a jump, not a ramp: the jolt of a shot is instant; the spring only brings it back
-	Impulse.X = FMath::Min(Impulse.X + FireKick, FireKick * 2.0);
+	const float Kick = KickCm >= 0.0f ? KickCm : FireKick;
+	Impulse.X = FMath::Min(Impulse.X + Kick, Kick * 2.0);
 }
 
 void UKochViewMotionComponent::OnLanded(const FHitResult& Hit)
