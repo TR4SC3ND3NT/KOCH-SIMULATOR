@@ -89,6 +89,7 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 		return 0.0f;
 	}
 	CurrentHP = HealthComponent->GetHealth();
+	HitReactionComponent->PlayWoundEffects(Info);
 
 	if (Info.bKilled)
 	{

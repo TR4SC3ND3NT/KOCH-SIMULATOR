@@ -18,6 +18,7 @@
 class UAnimMontage;
 class UAnimSequenceBase;
 class UKochImpactEffectSet;
+class UNiagaraSystem;
 class USkeletalMeshComponent;
 class USoundBase;
 
@@ -59,6 +60,10 @@ public:
 	UPROPERTY(EditAnywhere, Category="Death")
 	TArray<TObjectPtr<UAnimSequenceBase>> DeathRight;
 
+	/** Fine blood mist leaving a wound along the shot (the exit spray), X axis along the shot. Every damaging hit. */
+	UPROPERTY(EditAnywhere, Category="Blood")
+	TObjectPtr<UNiagaraSystem> BloodMist;
+
 	/** Blood pool under the corpse (its BloodPool* fields); none: no pool. */
 	UPROPERTY(EditAnywhere, Category="Death")
 	TObjectPtr<UKochImpactEffectSet> BloodEffects;
@@ -87,6 +92,9 @@ public:
 
 	/** Non-lethal hit: directional additive flinch plus a physical shove of the hit chain (not the legs). */
 	void PlayHitReaction(const FKochDamageInfo& Info);
+
+	/** Exit mist at the wound, along the shot; a headshot sprays twice as much. Call for every damaging hit, lethal ones too. */
+	void PlayWoundEffects(const FKochDamageInfo& Info) const;
 
 	/** Seconds the owner should not shoot after this hit (by zone and damage type). */
 	float GetStaggerTime(const FKochDamageInfo& Info) const;

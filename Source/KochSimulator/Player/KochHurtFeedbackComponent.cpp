@@ -38,8 +38,8 @@ UKochHurtFeedbackComponent::UKochHurtFeedbackComponent()
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 
 	HurtMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/FX/M_PP_KochHurt.M_PP_KochHurt")));
-	HeartbeatSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Audio/A_Heartbeat_Cue.A_Heartbeat_Cue")));
-	TinnitusSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Audio/A_Tinnitus_Cue.A_Tinnitus_Cue")));
+	HeartbeatSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Audio/A_Heartbeat.A_Heartbeat")));
+	TinnitusSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Audio/A_Tinnitus.A_Tinnitus")));
 }
 
 UKochHurtFeedbackComponent* UKochHurtFeedbackComponent::FindOrAdd(ACharacter* Character)

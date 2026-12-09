@@ -79,12 +79,6 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 
 	SpawnFX(Effect.Particles, Location, Hit.ImpactNormal.Rotation());
 
-	if (bFlesh && !ShotDirection.IsNearlyZero())
-	{
-		// exit mist: leaves along the shot, the read that says "this went through someone"
-		SpawnFX(Effects.BloodMist, Location, ShotDirection.Rotation());
-	}
-
 	if (Effect.Sound)
 	{
 		UGameplayStatics::PlaySoundAtLocation(World, Effect.Sound, Location, FRotator::ZeroRotator);

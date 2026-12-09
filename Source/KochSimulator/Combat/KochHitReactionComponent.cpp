@@ -162,6 +162,25 @@ FName UKochHitReactionComponent::FindFlinchRoot(EKochHitZone Zone, FName Bone) c
 	return FlinchRootBone;
 }
 
+void UKochHitReactionComponent::PlayWoundEffects(const FKochDamageInfo& Info) const
+{
+	if (!Reactions || !Reactions->BloodMist || Info.ShotDirection.IsNearlyZero())
+	{
+		return;
+	}
+
+	if (UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>())
+	{
+		// the read that says "this went through someone": a puff leaving the far side along the shot
+		const FRotator Along = Info.ShotDirection.Rotation();
+		Impacts->SpawnFX(Reactions->BloodMist, Info.HitLocation, Along);
+		if (Info.IsHeadshot())
+		{
+			Impacts->SpawnFX(Reactions->BloodMist, Info.HitLocation + Info.ShotDirection * 8.0f, Along);
+		}
+	}
+}
+
 float UKochHitReactionComponent::GetStaggerTime(const FKochDamageInfo& Info) const
 {
 	float Time = TorsoStaggerTime;

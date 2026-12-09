@@ -53,10 +53,6 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Impact")
 	TMap<EKochSurface, FKochImpactEffect> Surfaces;
 
-	/** Fine blood mist leaving a flesh hit along the shot (the exit spray). Spawned with its X axis along the shot. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Blood")
-	TObjectPtr<UNiagaraSystem> BloodMist;
-
 	/** Blood thrown onto whatever is behind a flesh hit, within BloodSplatterDistance. One is picked at random. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Blood")
 	TArray<TObjectPtr<UMaterialInterface>> BloodSplatterDecals;
@@ -99,7 +95,7 @@ class KOCHSIMULATOR_API UKochImpactSubsystem : public UWorldSubsystem
 
 public:
 
-	/** Particles, sound and decal for one hit; on flesh also the exit mist and the blood splatter behind the victim. ShotDirection is the bullet's travel direction. */
+	/** Particles, sound and decal for one hit; on flesh also the blood splatter behind the victim (the exit mist is the victim's, UKochHitReactionComponent). ShotDirection is the bullet's travel direction. */
 	void PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface);
 
 	/** Blood pool on the ground under Location (searches 150 cm down) that spreads over BloodPoolSpreadTime. IgnoredActor: the corpse. */
