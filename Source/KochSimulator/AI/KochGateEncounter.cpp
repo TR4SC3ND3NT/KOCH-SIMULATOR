@@ -9,6 +9,7 @@
 #include "World/KochCheckpointSubsystem.h"
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "Player/KochEquippable.h"
+#include "Combat/KochStatusComponent.h"
 #include "ShooterProjectile.h"
 #include "ShooterWeapon.h"
 #include "AIController.h"
@@ -315,9 +316,10 @@ void AKochGateEncounter::Update()
 		Win(bLastHitByGun);
 		return;
 	}
-	if (CurrentGuard->IsBlinded())
+	const UKochStatusComponent* Status = CurrentGuard->GetStatusComponent();
+	if (CurrentGuard->IsBlinded() || (Status && (Status->IsSurrendered() || Status->IsDowned() || Status->IsDisarmed())))
 	{
-		Incapacitate();
+		Incapacitate(); // sprayed, hands up, on the ground or without his gun: out of the fight
 		Win(false);
 		return;
 	}

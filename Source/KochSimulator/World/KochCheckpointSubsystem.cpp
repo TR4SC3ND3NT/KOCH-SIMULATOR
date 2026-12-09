@@ -8,12 +8,17 @@
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
+#include "AI/KochEnemyCharacter.h"
+#include "AI/KochAwarenessComponent.h"
+#include "CollisionQueryParams.h"
+#include "EngineUtils.h"
 #include "KochSimulator.h"
 
 namespace
 {
 	constexpr float KochCheckpointBindRetry = 0.25f; // s
 	const FName KochCheckpointPlayerDiedEvent(TEXT("Player.Died"));
+	constexpr float KochCheckpointWatchRange = 4000.0f; // cm; an aware enemy this close with sight makes a checkpoint unsafe
 }
 
 UKochCheckpointSubsystem* UKochCheckpointSubsystem::Get(const UObject* WorldContextObject)
@@ -25,7 +30,7 @@ UKochCheckpointSubsystem* UKochCheckpointSubsystem::Get(const UObject* WorldCont
 AActor* UKochCheckpointSubsystem::FindRespawnPoint(const UObject* WorldContextObject)
 {
 	const UKochCheckpointSubsystem* Subsystem = Get(WorldContextObject);
-	return Subsystem ? Subsystem->Active.Get() : nullptr;
+	return Subsystem ? Subsystem->PickRespawnCheckpoint() : nullptr;
 }
 
 bool UKochCheckpointSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -81,11 +86,50 @@ void UKochCheckpointSubsystem::TryBindPlayerController()
 void UKochCheckpointSubsystem::ReachCheckpoint(AKochCheckpoint* Checkpoint)
 {
 	const AKochCheckpoint* Current = Active.Get();
+	if (Checkpoint)
+	{
+		Reached.AddUnique(Checkpoint);
+	}
 	if (Checkpoint && Checkpoint != Current && (!Current || Checkpoint->GetOrder() > Current->GetOrder()))
 	{
 		Active = Checkpoint;
 		UE_LOG(LogKochSimulator, Log, TEXT("Checkpoint reached: %s"), *Checkpoint->GetName());
 	}
+}
+
+AKochCheckpoint* UKochCheckpointSubsystem::PickRespawnCheckpoint() const
+{
+	UWorld* World = GetWorld();
+	TArray<AKochCheckpoint*, TInlineAllocator<8>> Candidates;
+	for (const TWeakObjectPtr<AKochCheckpoint>& Weak : Reached)
+	{
+		if (AKochCheckpoint* Checkpoint = Weak.Get())
+		{
+			Candidates.Add(Checkpoint);
+		}
+	}
+	Candidates.Sort([](const AKochCheckpoint& A, const AKochCheckpoint& B) { return A.GetOrder() > B.GetOrder(); });
+	for (AKochCheckpoint* Checkpoint : Candidates)
+	{
+		const FVector Spot = Checkpoint->GetActorLocation() + FVector(0.0, 0.0, 60.0);
+		bool bWatched = false;
+		for (TActorIterator<AKochEnemyCharacter> It(World); It && !bWatched; ++It)
+		{
+			const UKochAwarenessComponent* Awareness = It->IsAlive() ? It->GetAwareness() : nullptr;
+			if (!Awareness || Awareness->IsPassive() || Awareness->GetState() == EKochAwareness::Unaware
+				|| FVector::Dist(It->GetActorLocation(), Spot) > KochCheckpointWatchRange)
+			{
+				continue;
+			}
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(KochCheckpointWatch), false, *It);
+			bWatched = !World->LineTraceTestByChannel(It->GetPawnViewLocation(), Spot, ECC_Visibility, Params);
+		}
+		if (!bWatched)
+		{
+			return Checkpoint;
+		}
+	}
+	return Active.Get();
 }
 
 void UKochCheckpointSubsystem::HandleKill(const FKochKillInfo& Kill)

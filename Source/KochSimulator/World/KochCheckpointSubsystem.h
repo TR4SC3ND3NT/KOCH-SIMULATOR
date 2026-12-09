@@ -55,7 +55,11 @@ private:
 	void TryBindPlayerController();
 	void ReportPlayerDied();
 
+	/** Highest reached checkpoint that no aware enemy watches (else the highest). */
+	AKochCheckpoint* PickRespawnCheckpoint() const;
+
 	TWeakObjectPtr<AKochCheckpoint> Active;
+	TArray<TWeakObjectPtr<AKochCheckpoint>> Reached;
 	TWeakObjectPtr<APlayerController> BoundController;
 	FTimerHandle BindTimer;
 	bool bHadPawn = false;

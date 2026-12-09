@@ -191,8 +191,27 @@ protected:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Koch|Awareness")
 	TObjectPtr<UKochAwarenessComponent> Awareness;
 
+	/** First shots of an engagement that deliberately miss close (whip past the player's head). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat|Fairness", meta = (ClampMin = 0))
+	int32 WarningShots = 2;
+
+	/** Aim cone multiplier at the start of an engagement, easing to 1 over AimSettleTime: aim gets better the longer he is on you. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat|Fairness", meta = (ClampMin = 1))
+	float FirstAimConeScale = 3.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat|Fairness", meta = (ClampMin = 0.1, Units = "s"))
+	float AimSettleTime = 2.5f;
+
+	/** Extra aim cone (degrees) per 100 cm/s of the target's speed: a running or sprinting player is hard to hit. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Combat|Fairness", meta = (ClampMin = 0))
+	float TargetSpeedCone = 0.9f;
+
 private:
 	void UpdateStaffAnimation();
+	/** Cone scale and warning shots for the current engagement (see Fairness). */
+	float GetEngagementConeScale() const;
+	int32 ShotsThisEngagement = 0;
+	double EngageStartTime = 0.0;
 	void HandleAwarenessStateChanged(UKochAwarenessComponent* Source, EKochAwareness OldState, EKochAwareness NewState);
 
 	FTimerHandle BlindTimer;

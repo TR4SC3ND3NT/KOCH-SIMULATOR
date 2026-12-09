@@ -1,0 +1,170 @@
+// See KochBossArena.h.
+
+#include "AI/KochBossArena.h"
+#include "AI/KochBoss.h"
+#include "AI/KochK9.h"
+#include "AI/KochPopulationSubsystem.h"
+#include "World/KochCheckpointSubsystem.h"
+#include "Narrative/KochNarrativeSubsystem.h"
+#include "CollisionQueryParams.h"
+#include "Components/BoxComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "NavigationSystem.h"
+#include "TimerManager.h"
+#include "KochSimulator.h"
+
+namespace
+{
+	TAutoConsoleVariable<int32> CVarKochBoss(
+		TEXT("koch.Boss"), 0,
+		TEXT("1: the boss fight runs when the player enters the boss arena (Checkpoint 3: off by default)."),
+		ECVF_Default);
+
+	const FName KochArenaBossStart(TEXT("Boss.Start"));
+	const FName KochArenaBossDefeated(TEXT("Boss.Defeated"));
+	constexpr float KochArenaCheckInterval = 0.5f; // s
+}
+
+AKochBossArena::AKochBossArena()
+{
+	PrimaryActorTick.bCanEverTick = false;
+	Trigger = CreateDefaultSubobject<UBoxComponent>(TEXT("Trigger"));
+	Trigger->InitBoxExtent(FVector(800.0, 800.0, 600.0));
+	Trigger->SetCollisionProfileName(TEXT("Trigger"));
+	Trigger->SetCanEverAffectNavigation(false);
+	RootComponent = Trigger;
+	BossSpawn = CreateDefaultSubobject<USceneComponent>(TEXT("BossSpawn"));
+	BossSpawn->SetupAttachment(Trigger);
+	BossSpawn->SetRelativeLocation(FVector(600.0, 0.0, 0.0));
+
+	IntroSpeaker = NSLOCTEXT("KochBoss", "IntroSpeaker", "TODO_LORE: security chief name");
+	IntroLine = NSLOCTEXT("KochBoss", "IntroLine", "TODO_LORE: the security chief steps in and challenges him");
+}
+
+void AKochBossArena::BeginPlay()
+{
+	Super::BeginPlay();
+	Trigger->OnComponentBeginOverlap.AddDynamic(this, &AKochBossArena::HandleOverlap);
+	if (UKochCheckpointSubsystem* Checkpoints = UKochCheckpointSubsystem::Get(this))
+	{
+		RespawnHandle = Checkpoints->OnPlayerRespawned.AddUObject(this, &AKochBossArena::HandlePlayerRespawned);
+	}
+}
+
+void AKochBossArena::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(CheckTimer);
+	if (UKochCheckpointSubsystem* Checkpoints = UKochCheckpointSubsystem::Get(this))
+	{
+		Checkpoints->OnPlayerRespawned.Remove(RespawnHandle);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+void AKochBossArena::HandleOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp,
+	int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	APawn* Pawn = Cast<APawn>(OtherActor);
+	if (!Pawn || !Pawn->IsPlayerControlled() || bDefeated || Boss.IsValid() || !BossClass || CVarKochBoss.GetValueOnGameThread() == 0)
+	{
+		return;
+	}
+	StartBoss(*Pawn);
+}
+
+void AKochBossArena::StartBoss(APawn& Player)
+{
+	UWorld* World = GetWorld();
+	const AKochBoss* Defaults = BossClass->GetDefaultObject<AKochBoss>();
+	const float HalfHeight = Defaults->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+
+	// The editor height is a hint: navmesh first, else the floor below the spawn point.
+	FVector Feet = BossSpawn->GetComponentLocation();
+	FNavLocation NavPoint;
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	FHitResult Floor;
+	if (Nav && Nav->GetDefaultNavDataInstance() && Nav->ProjectPointToNavigation(Feet, NavPoint, FVector(300.0, 300.0, 800.0)))
+	{
+		Feet = NavPoint.Location;
+	}
+	else if (World->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, 600.0), Feet - FVector(0.0, 0.0, 1500.0), ECC_Visibility,
+		FCollisionQueryParams(SCENE_QUERY_STAT(KochArenaFloor), false, &Player)))
+	{
+		Feet = Floor.ImpactPoint;
+	}
+
+	if (UKochPopulationSubsystem* Population = UKochPopulationSubsystem::Get(this))
+	{
+		Population->ClearGuardsNear(GetActorLocation(), ClearRadius); // a duel, not a crowd
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	const FRotator Facing(0.0, (Player.GetActorLocation() - Feet).Rotation().Yaw, 0.0);
+	AKochBoss* NewBoss = World->SpawnActor<AKochBoss>(BossClass, Feet + FVector(0.0, 0.0, HalfHeight + 5.0), Facing, Params);
+	if (!NewBoss)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("%s: could not spawn the boss."), *GetName());
+		return;
+	}
+	if (!NewBoss->GetController())
+	{
+		NewBoss->SpawnDefaultController();
+	}
+	NewBoss->StartFight(&Player);
+	Boss = NewBoss;
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->ShowSubtitle(IntroSpeaker, IntroLine, 0.0f);
+		Narrative->NotifyStoryEvent(KochArenaBossStart);
+	}
+	GetWorldTimerManager().SetTimer(CheckTimer, this, &AKochBossArena::CheckBoss, KochArenaCheckInterval, true);
+}
+
+void AKochBossArena::CheckBoss()
+{
+	const AKochBoss* Current = Boss.Get();
+	if (Current && Current->IsAlive())
+	{
+		return;
+	}
+	GetWorldTimerManager().ClearTimer(CheckTimer);
+	if (Current)
+	{
+		bDefeated = true;
+		if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+		{
+			Narrative->NotifyStoryEvent(KochArenaBossDefeated);
+		}
+	}
+}
+
+void AKochBossArena::HandlePlayerRespawned(APawn* NewPawn)
+{
+	if (!bDefeated && Boss.IsValid())
+	{
+		RemoveBoss(); // re-armed: walking in again restarts the fight at full health
+	}
+}
+
+void AKochBossArena::RemoveBoss()
+{
+	GetWorldTimerManager().ClearTimer(CheckTimer);
+	if (AKochBoss* Current = Boss.Get())
+	{
+		for (const TWeakObjectPtr<AKochK9>& Dog : Current->GetDogs())
+		{
+			if (AKochK9* Alive = Dog.Get())
+			{
+				Alive->Destroy();
+			}
+		}
+		if (AController* Brain = Current->GetController())
+		{
+			Brain->Destroy();
+		}
+		Current->Destroy(); // EndPlay hides the HUD bar
+	}
+	Boss.Reset();
+}

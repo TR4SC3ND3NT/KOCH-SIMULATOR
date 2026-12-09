@@ -5,6 +5,8 @@
 #include "KochSquadSubsystem.h"
 #include "KochDifficultySubsystem.h"
 #include "KochAwarenessComponent.h"
+#include "KochPopulationSubsystem.h"
+#include "Combat/KochStatusComponent.h"
 #include "StateTreeExecutionContext.h"
 #include "AIController.h"
 #include "NavigationSystem.h"
@@ -29,7 +31,9 @@ namespace
 	/** Alive and not blinded (pepper spray): a blinded enemy holds fire. */
 	bool KochTaskCanFight(const AKochEnemyCharacter& Character)
 	{
-		return Character.IsAlive() && !Character.IsBlinded();
+		const UKochStatusComponent* Status = Character.GetStatusComponent(); // staggered, surrendered, downed, disarmed
+		return Character.IsAlive() && !Character.IsBlinded() && (!Status || Status->CanAttack())
+			&& !UKochPopulationSubsystem::IsPlayerShielded(&Character);
 	}
 
 	/** Unbound Target input -> the player this enemy is aware of. */

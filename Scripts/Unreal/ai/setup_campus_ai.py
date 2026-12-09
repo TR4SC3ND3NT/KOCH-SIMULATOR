@@ -1,5 +1,6 @@
 # UE 5.8 editor script (R3 AI, Checkpoint 3): adds more enemies of every type along the prologue route (alley, yard,
-# hall approach) and a squad in the park/garden next to it (GBS_Garden_* hedges and gazebos), as NEW actors tagged
+# hall approach), a squad in the park/garden next to it (GBS_Garden_* hedges and gazebos) and two later checkpoints
+# (alley, yard; HallEnd's order is raised to 10), as NEW actors tagged
 # "KochAI:Campus" in folder AI/Campus. The prologue actors (tag KochAI:Prologue) are left alone.
 # Heights are hints only: every spawner here has bProjectToGround, so at run time the guard is put on the navmesh or
 # the walkable ground nearest the hint (the editor usually has the World Partition cells unloaded, so no traces here).
@@ -31,6 +32,15 @@ ROUTE_GUARDS = [
     ("AI_Campus_YardHeavy", (17000.0, 1700.0, 535.0), "Heavy", 0.0, -135.0),
     ("AI_Campus_HallFlanker", (18400.0, -300.0, 640.0), "Flanker", 600.0, 180.0),
 ]
+# Later checkpoints (playtest 2026-12-09: a death in the alley sent him back to the gate): label, (x, y, hint z), yaw,
+# order. Prologue checkpoints are Gate 1, InsideGate 2; HallEnd is moved to 10 so these fit between.
+CHECKPOINTS = [
+    ("AI_CP_Alley", (15650.0, 7000.0, 661.0), -90.0, 3),
+    ("AI_CP_Yard", (16000.0, 3000.0, 535.0), -45.0, 4),
+]
+HALL_END_LABEL = "AI_CP_HallEnd"
+HALL_END_ORDER = 10
+
 # Park squad: (fraction of the garden box from its centre (-1..1), type, patrol radius as a share of the box's
 # smaller half size (0 = posted)).
 GARDEN_GUARDS = [
@@ -134,6 +144,29 @@ def place(label, x, y, z, kind, patrol_radius, yaw):
     log("%s: %s at (%.0f, %.0f, hint %.0f), patrol %.0f" % (label, kind, x, y, z, patrol_radius))
 
 
+def place_checkpoint(label, x, y, z, yaw, order):
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    cp = eas.spawn_actor_from_class(unreal.KochCheckpoint, unreal.Vector(x, y, z + 100.0), unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw))
+    cp.set_actor_label(label)
+    cp.set_folder_path(FOLDER)
+    cp.set_editor_property("tags", [TAG])
+    cp.set_editor_property("is_spatially_loaded", False)
+    cp.get_editor_property("trigger").set_editor_property("box_extent", unreal.Vector(400.0, 400.0, 600.0))  # tall: z is a hint
+    cp.set_editor_property("order", order)
+    cp.set_editor_property("project_to_ground", True)
+    log("%s at (%.0f, %.0f, hint %.0f), order %d" % (label, x, y, z, order))
+
+
+def raise_hall_end_order():
+    for a in unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors():
+        if a.get_actor_label() == HALL_END_LABEL:
+            a.modify()
+            a.set_editor_property("order", HALL_END_ORDER)  # property only; its hand-fixed height stays
+            log("%s order -> %d" % (HALL_END_LABEL, HALL_END_ORDER))
+            return
+    warn(HALL_END_LABEL + " not found: the new checkpoints may outrank the prologue end")
+
+
 def main():
     ues = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
     if ues.get_game_world():
@@ -145,6 +178,9 @@ def main():
     remove_old()
     for label, (x, y, z), kind, radius, yaw in ROUTE_GUARDS:
         place(label, x, y, z, kind, radius, yaw)
+    for label, (x, y, z), yaw, order in CHECKPOINTS:
+        place_checkpoint(label, x, y, z, yaw, order)
+    raise_hall_end_order()
 
     box = garden_box(descs)
     if box is None:

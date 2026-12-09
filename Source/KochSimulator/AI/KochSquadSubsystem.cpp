@@ -22,9 +22,9 @@ namespace
 	{
 		switch (Difficulty)
 		{
-		case EKochDifficulty::Easy: return 2;
-		case EKochDifficulty::Hard: return 4;
-		default:                    return 3;
+		case EKochDifficulty::Easy: return 1;
+		case EKochDifficulty::Hard: return 3;
+		default:                    return 2; // playtest 2026-12-09: three at once was a death every 12 s
 		}
 	}
 
