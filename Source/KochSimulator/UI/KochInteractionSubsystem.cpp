@@ -4,6 +4,7 @@
 #include "KochAwarenessComponent.h"
 #include "KochEnemyCharacter.h"
 #include "KochInteractionWidget.h"
+#include "UI/KochInteractable.h"
 #include "CollisionQueryParams.h"
 #include "Camera/PlayerCameraManager.h"
 #include "HAL/IConsoleManager.h"
@@ -79,6 +80,11 @@ AActor* UKochInteractionSubsystem::FindTarget(FText& OutPrompt) const
 		}
 		return nullptr;
 	}
+	if (const IKochInteractable* Usable = Cast<IKochInteractable>(Actor))
+	{
+		OutPrompt = Usable->GetInteractPrompt();
+		return OutPrompt.IsEmpty() ? nullptr : Actor;
+	}
 	if (Actor)
 	{
 		for (const FName& Tag : Actor->Tags)
@@ -131,6 +137,10 @@ void UKochInteractionSubsystem::Interact()
 	{
 		const FText Line = FText::FromString(StaffLines[NextLine++ % UE_ARRAY_COUNT(StaffLines)]);
 		Widget->ShowSpeech(Enemy->GetDisplayName(), Line, 3.0f);
+	}
+	else if (IKochInteractable* Usable = Cast<IKochInteractable>(Actor))
+	{
+		Usable->Interact(UGameplayStatics::GetPlayerController(this, 0));
 	}
 	// Actors with a "Prompt:" tag handle the key themselves (Blueprint or other code listens for the interaction later).
 }
