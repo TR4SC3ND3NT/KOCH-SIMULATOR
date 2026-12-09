@@ -31,7 +31,8 @@ public class KochSimulator : ModuleRules
 		});
 
 		// DeveloperSettings: UKochUISettings (menu/game maps, story and audio assets)
-		PrivateDependencyModuleNames.AddRange(new string[] { "DeveloperSettings" });
+		// LevelSequence/MovieScene: the opening scene; MoviePlayer: the loading screen between maps
+		PrivateDependencyModuleNames.AddRange(new string[] { "DeveloperSettings", "LevelSequence", "MovieScene", "MoviePlayer" });
 
 		// Ink dialogue (Narrative, R4) uses the Inkpot plugin only where the .uproject enables it and its source is checked
 		// out (git submodule); otherwise KOCH_WITH_INKPOT=0 and the dialogue falls back to plain subtitle lines.
