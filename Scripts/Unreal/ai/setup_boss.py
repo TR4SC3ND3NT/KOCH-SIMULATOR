@@ -161,6 +161,7 @@ def make_k9(sounds):
     cdo = unreal.get_default_object(bp.generated_class())
     cdo.set_editor_property("bark_sound", sounds["S_K9_Bark"])
     cdo.set_editor_property("bite_sound", sounds["S_K9_Bite"])
+    del cdo   # no Python reference to the old default object across the compile
     unreal.BlueprintEditorLibrary.compile_blueprint(bp)
     save(bp)
     return bp
@@ -170,8 +171,8 @@ def make_boss(sounds, k9):
     if not unreal.EditorAssetLibrary.does_asset_exist(BOSS_BP):
         unreal.EditorAssetLibrary.duplicate_asset(HEAVY, BOSS_BP)
     bp = unreal.load_asset(BOSS_BP)
-    if bp.generated_class().get_super_class() != unreal.KochBoss.static_class():
-        unreal.BlueprintEditorLibrary.reparent_blueprint(bp, unreal.KochBoss.static_class())
+    # no get_super_class in 5.8.4 Python; reparenting to the same class is a no-op, so always do it
+    unreal.BlueprintEditorLibrary.reparent_blueprint(bp, unreal.KochBoss.static_class())
     unreal.BlueprintEditorLibrary.compile_blueprint(bp)
     cdo = unreal.get_default_object(bp.generated_class())
     load = unreal.load_asset
@@ -202,6 +203,7 @@ def make_boss(sounds, k9):
         t.set_editor_property("run_speed", 380.0)
         tuning[key] = t
     cdo.set_editor_property("tuning", tuning)
+    del cdo, tuning   # no Python reference to the old default object across the compile
     unreal.BlueprintEditorLibrary.compile_blueprint(bp)
     save(bp)
     return bp

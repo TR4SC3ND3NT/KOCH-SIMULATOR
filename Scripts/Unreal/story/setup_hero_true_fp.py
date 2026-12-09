@@ -42,16 +42,18 @@ LYRA_FIRE = {
 CHARCOAL = (34, 37, 45)
 SHOE_BLACK = (20, 18, 17)
 
-EAL = unreal.EditorAssetLibrary
-L = EAL.load_asset
+# no module-level aliases of unreal classes or bound methods: the 5.8.4 editor crashes when Python
+# garbage-collects a script namespace holding them
+def L(path):
+    return unreal.EditorAssetLibrary.load_asset(path)
 
 
 def exists(path):
-    return EAL.does_asset_exist(path)
+    return unreal.EditorAssetLibrary.does_asset_exist(path)
 
 
 def save(asset):
-    EAL.save_loaded_asset(asset, False)
+    unreal.EditorAssetLibrary.save_loaded_asset(asset, False)
 
 
 def import_file(filename, name):
@@ -94,7 +96,7 @@ def fabric_mi(name, parent, rgb):
 def hero_body():
     path = f"{HERO}/SKM_Hero_Body"
     if not exists(path):
-        EAL.duplicate_asset(f"{BUILT}/Body/SKM_MHC_{HERO_SOURCE}_BodyMesh", path)
+        unreal.EditorAssetLibrary.duplicate_asset(f"{BUILT}/Body/SKM_MHC_{HERO_SOURCE}_BodyMesh", path)
     body = L(path)
     if not unreal.KochHeroAppearance.copy_mesh_socket(body, L(MANNY), GRIP_SOCKET):
         unreal.log_error(f"setup_hero_true_fp: {MANNY} has no {GRIP_SOCKET} socket to copy")
@@ -115,15 +117,16 @@ def check_compatible(body):
 def player_abp(kind):
     path = f"{HERO}/ABP_KochPlayer_{kind}"
     if not exists(path):
-        EAL.duplicate_asset(f"{ENEMY_ANIM}/ABP_KochEnemy_{kind}", path)
+        unreal.EditorAssetLibrary.duplicate_asset(f"{ENEMY_ANIM}/ABP_KochEnemy_{kind}", path)
     abp = L(path)
-    if abp.get_editor_property("parent_class") != unreal.KochPlayerAnimInstance.static_class():
-        unreal.BlueprintEditorLibrary.reparent_blueprint(abp, unreal.KochPlayerAnimInstance.static_class())
+    # parent_class is not exposed to Python in 5.8.4; reparenting to the same class is a no-op, so always do it
+    unreal.BlueprintEditorLibrary.reparent_blueprint(abp, unreal.KochPlayerAnimInstance.static_class())
     unreal.BlueprintEditorLibrary.compile_blueprint(abp)
     # jump and landing one-shots (the copied graph has no jump states); compile again so instances get the defaults
     cdo = unreal.get_default_object(generated(abp))
     cdo.set_editor_property("jump_start_clip", L(f"{JUMP_CLIPS}/MM_Rifle_Jump_Start"))
     cdo.set_editor_property("land_clip", L(f"{JUMP_CLIPS}/MM_Rifle_Jump_Fall_Land"))
+    del cdo   # no Python reference to the old default object across the compile
     unreal.BlueprintEditorLibrary.compile_blueprint(abp)
     save(abp)
     return abp
