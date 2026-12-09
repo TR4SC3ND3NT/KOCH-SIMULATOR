@@ -33,6 +33,15 @@ public:
 	/** Removes every spawned guard and body, calms the site; guards come back by distance. Called on player respawn. */
 	void ResetPopulation();
 
+	/**
+	 * True while enemies must not see or shoot the player: respawn grace (until he fires) or the gate beat before it is
+	 * resolved (the questioning stays a calm, readable scene).
+	 */
+	static bool IsPlayerShielded(const UObject* WorldContextObject);
+
+	/** "Falling back" bark (hurt enemy), throttled like the others. */
+	void BarkFallBack(const AActor& Speaker);
+
 	/** Living spawned guards right now. */
 	int32 GetActiveGuardCount() const;
 
@@ -58,6 +67,12 @@ private:
 	/** koch.AIDebug 1: one log line per enemy every 2 s. */
 	void DumpDebug(const APawn& Player) const;
 	bool IsGateWon() const;
+	/** Refusal, approach or questioning running. */
+	bool IsGateBeatActive() const;
+	/** Respawn: calm everyone, clear guards near the new pawn, start the grace period. Dead guards stay dead. */
+	void SettleAfterRespawn(const APawn& NewPawn);
+	/** Far enough and out of the player's sight to appear. */
+	bool CanSpawnUnseen(const AKochGuardSpawner& Spawner, const APawn& Player) const;
 	/** Feet location for a spawn near Hint: navmesh, else the walkable ground nearest the hint height. False = not yet. */
 	bool ResolveSpawnPoint(const FVector& Hint, float HalfHeight, FVector& OutFeet) const;
 	/** Yaw (deg) with the most free space from Feet, preferring Preferred when it is not facing a wall. */
@@ -93,6 +108,7 @@ private:
 	double LastBarkTime = -1.0e9;
 	bool bPlayerWasReloading = false;
 	double LastGunfireTime = -1.0e9;
+	double GraceUntil = 0.0;
 	double NextDebugTime = 0.0;
 	mutable TWeakObjectPtr<class AKochGateEncounter> GateEncounter;
 	mutable bool bGateSearched = false;

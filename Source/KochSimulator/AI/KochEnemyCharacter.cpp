@@ -31,6 +31,17 @@ namespace
 {
 	constexpr float FootstepTickInterval = 0.05f; // s; at most 50 ms late at ~3 steps/s
 	constexpr float BodyShotHeadClearance = 35.0f; // cm below the head bone, beyond the weapon's headshot radius
+
+	/** Global fairness on top of each Blueprint's DamageScale (playtest 2026-12-09: a death every 12 s on Medium). */
+	float KochEnemyDamageFairness(EKochDifficulty Difficulty)
+	{
+		switch (Difficulty)
+		{
+		case EKochDifficulty::Easy:   return 0.5f;
+		case EKochDifficulty::Medium: return 0.65f;
+		default:                      return 1.0f;
+		}
+	}
 	constexpr float KochEnemyWalkStrideScale = 0.55f;       // a walking stride is ~0.8 m against a 1.5 m jog stride
 }
 
@@ -175,6 +186,7 @@ void AKochEnemyCharacter::ApplyTuning(EKochDifficulty Difficulty)
 {
 	const FKochEnemyTuning* Found = Tuning.Find(Difficulty);
 	ActiveTuning = Found ? *Found : FKochEnemyTuning();
+	ActiveTuning.DamageScale *= KochEnemyDamageFairness(Difficulty);
 
 	// Full HP on the first apply (spawn); keep the HP fraction when difficulty changes mid-fight. Ignored once dead.
 	SetMaxHealth(ActiveTuning.MaxHealth, bTuningApplied);
@@ -267,6 +279,12 @@ void AKochEnemyCharacter::SetCalmWalkSpeed(float Speed)
 
 void AKochEnemyCharacter::HandleAwarenessStateChanged(UKochAwarenessComponent* Source, EKochAwareness OldState, EKochAwareness NewState)
 {
+	if (NewState == EKochAwareness::Engage && OldState != EKochAwareness::Hunt)
+	{
+		// A fresh engagement (not a re-acquire mid-fight): warning shots and settling aim again.
+		ShotsThisEngagement = 0;
+		EngageStartTime = GetWorld()->GetTimeSeconds();
+	}
 	ApplyMoveSpeed(); // leaving Unaware lifts the calm walk cap at once
 }
 
@@ -331,8 +349,26 @@ void AKochEnemyCharacter::ApplyCrowdOptimizations()
 	}
 }
 
+float AKochEnemyCharacter::GetEngagementConeScale() const
+{
+	const float OnTarget = static_cast<float>(GetWorld()->GetTimeSeconds() - EngageStartTime);
+	const float Settle = FMath::Lerp(FirstAimConeScale, 1.0f, FMath::Clamp(OnTarget / AimSettleTime, 0.0f, 1.0f));
+	const float TargetSpeed = CurrentAimTarget ? CurrentAimTarget->GetVelocity().Size2D() : 0.0f;
+	return Settle + TargetSpeed * 0.01f * TargetSpeedCone / FMath::Max(ActiveTuning.AimConeStill, 0.5f);
+}
+
 FVector AKochEnemyCharacter::GetWeaponTargetLocation()
 {
+	if (CurrentAimTarget && ShotsThisEngagement++ < WarningShots)
+	{
+		// Warning shot: past his head or into the ground next to him, never into him.
+		const FVector Eye = GetPawnViewLocation();
+		const FVector TargetLocation = CurrentAimTarget->GetActorLocation();
+		const FVector Side = FVector::CrossProduct((TargetLocation - Eye).GetSafeNormal(), FVector::UpVector).GetSafeNormal();
+		return TargetLocation + Side * (FMath::RandBool() ? 1.0f : -1.0f) * FMath::FRandRange(90.0f, 150.0f)
+			+ FVector(0.0, 0.0, FMath::FRandRange(-60.0f, 70.0f));
+	}
+
 	const float Speed2D = GetVelocity().Size2D();
 	const float SpeedRatio = Speed2D / FMath::Max(ActiveTuning.RunSpeed, 1.0f);
 
@@ -348,6 +384,7 @@ FVector AKochEnemyCharacter::GetWeaponTargetLocation()
 	{
 		Cone *= ActiveTuning.CrouchConeScale;
 	}
+	Cone = FMath::Min(Cone * GetEngagementConeScale(), 30.0f);
 
 	const ACharacter* TargetCharacter = Cast<ACharacter>(CurrentAimTarget);
 	const USkeletalMeshComponent* TargetMesh = TargetCharacter ? TargetCharacter->GetMesh() : nullptr;

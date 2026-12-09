@@ -34,9 +34,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Koch|Awareness")
 	AActor* GetTarget() const { return Target.Get(); }
 
-	/** False while blinded, whatever the perception says. */
+	/** False while blinded or while the player is shielded (respawn grace, the gate beat), whatever the perception says. */
 	UFUNCTION(BlueprintPure, Category = "Koch|Awareness")
-	bool HasLineOfSight() const { return bInSight && !bBlinded; }
+	bool HasLineOfSight() const { return bInSight && !bBlinded && !bShielded; }
 
 	FVector GetLastKnownLocation() const { return LastKnownLocation; }
 
@@ -82,6 +82,13 @@ public:
 	/** Clear sight this long at close range always engages (s). */
 	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0, Units = "s"))
 	float CloseNoticeTime = 0.5f;
+
+	/** Forget the fight: Unaware, no exposure, no forced sight (player respawned). */
+	void ResetToCalm();
+
+	/** Below this share of health he falls back once, out of the line of fire, and calls for help. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0, ClampMax = 1))
+	float RetreatHealthFraction = 0.35f;
 
 	/** While engaged, close in on the target for Seconds (he is reloading). */
 	void RequestRush(float Seconds);
@@ -171,6 +178,10 @@ private:
 	bool bBlinded = false;
 	/** bInSight was set by ReportDirectSight, not by perception. */
 	bool bDirectSight = false;
+	/** Cached each Think: UKochPopulationSubsystem::IsPlayerShielded. */
+	bool bShielded = false;
+	bool bRetreated = false;
+	double RetreatUntil = 0.0;
 	float CloseSightTime = 0.0f;
 
 	FTimerHandle ThinkTimer;

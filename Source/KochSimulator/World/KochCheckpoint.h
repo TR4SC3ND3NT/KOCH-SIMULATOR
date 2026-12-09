@@ -50,6 +50,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Checkpoint")
 	FName StoryEvent;
 
+	/** The editor height is a hint: when reached, the respawn spot drops onto the ground below (trigger is tall). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Checkpoint")
+	bool bProjectToGround = false;
+
 	/** Set when reached; empty = unchanged. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Checkpoint")
 	FText Objective;

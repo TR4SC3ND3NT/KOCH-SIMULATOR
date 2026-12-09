@@ -6,6 +6,8 @@
 #include "Components/ArrowComponent.h"
 #include "Components/BoxComponent.h"
 #include "GameFramework/Pawn.h"
+#include "Engine/World.h"
+#include "CollisionQueryParams.h"
 
 AKochCheckpoint::AKochCheckpoint()
 {
@@ -40,6 +42,18 @@ void AKochCheckpoint::HandleOverlap(UPrimitiveComponent* OverlappedComponent, AA
 	if (!Pawn || !Pawn->IsPlayerControlled())
 	{
 		return;
+	}
+	if (bProjectToGround)
+	{
+		// The cells are loaded now that the player is here: put the respawn spot 100 cm above the floor below him.
+		bProjectToGround = false;
+		FHitResult Floor;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(KochCheckpointFloor), false, OtherActor);
+		const FVector From = OtherActor->GetActorLocation();
+		if (GetWorld()->LineTraceSingleByChannel(Floor, From, From - FVector(0.0, 0.0, 500.0), ECC_Visibility, Params))
+		{
+			SetActorLocation(Floor.ImpactPoint + FVector(0.0, 0.0, 100.0));
+		}
 	}
 	if (bIsRespawnPoint)
 	{

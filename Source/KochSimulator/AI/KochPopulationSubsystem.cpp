@@ -54,6 +54,9 @@ namespace
 	constexpr float KochPopBarkRange = 3000.0f;        // cm; barks farther away are not heard
 	constexpr double KochPopNoNavWarnDelay = 5.0;      // s after start before warning about a missing navmesh
 	const FName KochPopCorpseTag(TEXT("KochCorpse"));
+	constexpr double KochPopRespawnGrace = 3.0;        // s the respawned player is invisible and safe (until he fires)
+	constexpr float KochPopRespawnClearRadius = 4000.0f; // cm; guards this close to the respawned player are removed
+	constexpr float KochPopMinSpawnDistance = 2500.0f; // cm; never appear closer, and never in his sight
 	constexpr float KochPopGunfireRange = 4000.0f;     // cm; every enemy this close hears the player's shots
 	constexpr double KochPopGunfireInterval = 0.5;     // s between two gunfire broadcasts while he keeps firing
 	constexpr float KochPopDirectSightRange = 1500.0f; // cm; clear sight this close always engages
@@ -71,7 +74,7 @@ namespace
 		TEXT("1: logs every enemy's awareness state, distance and sight every 2 s (LogKochSimulator)."),
 		ECVF_Default);
 
-	enum class EKochPopBark : uint8 { Suspicious, Spotted, Search, GiveUp, Body, Reload };
+	enum class EKochPopBark : uint8 { Suspicious, Spotted, Search, GiveUp, Body, Reload, FallBack };
 
 	// Player-facing barks: placeholders until the lore author writes them (String Table later).
 	FText KochPopBarkText(EKochPopBark Bark)
@@ -83,6 +86,7 @@ namespace
 		case EKochPopBark::Search:     return NSLOCTEXT("KochPopulation", "BarkSearch", "TODO_LORE: guard bark, lost him, spreading out to search");
 		case EKochPopBark::GiveUp:     return NSLOCTEXT("KochPopulation", "BarkGiveUp", "TODO_LORE: guard bark, gives up the search");
 		case EKochPopBark::Body:       return NSLOCTEXT("KochPopulation", "BarkBody", "TODO_LORE: guard bark, finds a body and raises the alarm");
+		case EKochPopBark::FallBack:   return NSLOCTEXT("KochPopulation", "BarkFallBack", "TODO_LORE: guard bark, hit, falling back and calling for help");
 		default:                       return NSLOCTEXT("KochPopulation", "BarkReload", "TODO_LORE: guard bark, he is reloading, push him");
 		}
 	}
@@ -266,7 +270,7 @@ void UKochPopulationSubsystem::UpdateSpawning(APawn& Player)
 			}
 			++Active;
 		}
-		else if (!Spawner->bKilled && Distance < Spawner->ActivationRadius && (!Spawner->bAfterGate || IsGateWon()))
+		else if (!Spawner->bKilled && Distance < Spawner->ActivationRadius && (!Spawner->bAfterGate || IsGateWon()) && CanSpawnUnseen(*Spawner, Player))
 		{
 			Candidates.Add(Spawner);
 		}
@@ -842,6 +846,7 @@ void UKochPopulationSubsystem::UpdateGunfire(APawn& Player)
 		return;
 	}
 	LastGunfireTime = Now;
+	GraceUntil = 0.0; // shooting ends the respawn grace
 	const FVector ShotLocation = Player.GetActorLocation();
 	for (TActorIterator<AKochEnemyCharacter> It(GetWorld()); It; ++It)
 	{
@@ -856,7 +861,7 @@ void UKochPopulationSubsystem::UpdateDirectSight(APawn& Player)
 {
 	UWorld* World = GetWorld();
 	const FVector PlayerEye = Player.GetPawnViewLocation();
-	const bool bPlayerAlive = !Player.ActorHasTag(FName("Dead"));
+	const bool bPlayerAlive = !Player.ActorHasTag(FName("Dead")) && !IsPlayerShielded(this);
 	for (TActorIterator<AKochEnemyCharacter> It(World); It; ++It)
 	{
 		AKochEnemyCharacter* Enemy = *It;
@@ -898,7 +903,76 @@ void UKochPopulationSubsystem::DumpDebug(const APawn& Player) const
 
 void UKochPopulationSubsystem::HandlePlayerRespawned(APawn* NewPawn)
 {
-	ResetPopulation();
+	if (NewPawn)
+	{
+		SettleAfterRespawn(*NewPawn);
+	}
+}
+
+void UKochPopulationSubsystem::SettleAfterRespawn(const APawn& NewPawn)
+{
+	// Playtest 2026-12-09: guards waiting at the checkpoint killed the respawned player nine times in a row.
+	UWorld* World = GetWorld();
+	GraceUntil = World->GetTimeSeconds() + KochPopRespawnGrace;
+	const FVector Spot = NewPawn.GetActorLocation();
+	for (const TWeakObjectPtr<AKochGuardSpawner>& Weak : Spawners)
+	{
+		AKochGuardSpawner* Spawner = Weak.Get();
+		AKochEnemyCharacter* Guard = Spawner ? Spawner->Guard.Get() : nullptr;
+		if (Guard && Guard->IsAlive() && FVector::Dist(Guard->GetActorLocation(), Spot) < KochPopRespawnClearRadius)
+		{
+			DespawnGuard(*Spawner); // comes back later, out of sight (CanSpawnUnseen)
+		}
+	}
+	for (TActorIterator<AKochEnemyCharacter> It(World); It; ++It)
+	{
+		UKochAwarenessComponent* Awareness = It->IsAlive() ? It->GetAwareness() : nullptr;
+		if (Awareness && !Awareness->IsPassive())
+		{
+			Awareness->ResetToCalm();
+		}
+	}
+	bPlayerWasReloading = false;
+	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+	{
+		Alert->SetAlertLevel(EKochAlertLevel::Calm);
+	}
+	UE_LOG(LogKochSimulator, Log, TEXT("Population: player respawned at %s; guards nearby cleared, %.0f s grace."), *Spot.ToCompactString(), KochPopRespawnGrace);
+}
+
+bool UKochPopulationSubsystem::CanSpawnUnseen(const AKochGuardSpawner& Spawner, const APawn& Player) const
+{
+	const FVector SpawnPoint = Spawner.GetActorLocation();
+	if (FVector::Dist(SpawnPoint, Player.GetActorLocation()) < KochPopMinSpawnDistance)
+	{
+		return false;
+	}
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochPopSpawnSight), false, &Player);
+	return GetWorld()->LineTraceTestByChannel(Player.GetPawnViewLocation(), SpawnPoint + FVector(0.0, 0.0, 60.0), ECC_Visibility, Params);
+}
+
+bool UKochPopulationSubsystem::IsPlayerShielded(const UObject* WorldContextObject)
+{
+	const UKochPopulationSubsystem* Population = Get(WorldContextObject);
+	return Population && (Population->GetWorld()->GetTimeSeconds() < Population->GraceUntil || Population->IsGateBeatActive());
+}
+
+bool UKochPopulationSubsystem::IsGateBeatActive() const
+{
+	IsGateWon(); // finds the encounter once
+	const AKochGateEncounter* Gate = GateEncounter.Get();
+	if (!Gate)
+	{
+		return false;
+	}
+	const EKochGateState GateState = Gate->GetEncounterState();
+	return GateState == EKochGateState::Idle || GateState == EKochGateState::Refused || GateState == EKochGateState::Approach
+		|| GateState == EKochGateState::Questioning;
+}
+
+void UKochPopulationSubsystem::BarkFallBack(const AActor& Speaker)
+{
+	Bark(static_cast<uint8>(EKochPopBark::FallBack), Speaker);
 }
 
 void UKochPopulationSubsystem::ResetPopulation()

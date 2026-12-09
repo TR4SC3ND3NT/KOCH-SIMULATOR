@@ -4,6 +4,7 @@
 #include "KochEnemyCharacter.h"
 #include "KochSquadSubsystem.h"
 #include "KochAlertSubsystem.h"
+#include "KochPopulationSubsystem.h"
 #include "KochSimulator.h"
 #include "AIController.h"
 #include "Perception/AIPerceptionComponent.h"
@@ -157,6 +158,10 @@ void UKochAwarenessComponent::HandlePerceptionUpdated(AActor* Actor, FAIStimulus
 	{
 		Target = Actor;
 		const bool bFootstep = Stimulus.Tag == FootstepTag;
+		if (bFootstep && UKochPopulationSubsystem::IsPlayerShielded(this))
+		{
+			return; // respawn grace / gate beat: his steps do not start a hunt
+		}
 		if (!bFootstep)
 		{
 			KochAwarenessRaiseGunfireAlarm(*this, Stimulus.StimulusLocation);
@@ -326,6 +331,21 @@ void UKochAwarenessComponent::ReportDirectSight(AActor* InTarget, bool bVisible,
 	}
 }
 
+void UKochAwarenessComponent::ResetToCalm()
+{
+	Exposure = 0.0f;
+	RushUntil = 0.0;
+	RetreatUntil = 0.0;
+	CloseSightTime = 0.0f;
+	if (bDirectSight)
+	{
+		bDirectSight = false;
+		bInSight = false;
+	}
+	LastSeenTime = -1.0e9;
+	SetState(EKochAwareness::Unaware);
+}
+
 void UKochAwarenessComponent::RequestRush(float Seconds)
 {
 	if (State == EKochAwareness::Engage && !bPassive)
@@ -385,6 +405,7 @@ void UKochAwarenessComponent::Think()
 
 	const bool bWasBlinded = bBlinded;
 	bBlinded = Enemy->IsBlinded();
+	bShielded = UKochPopulationSubsystem::IsPlayerShielded(this);
 	if (bBlinded)
 	{
 		// Pepper spray: he stands where he is, sees nothing and does not shoot (the shoot tasks check it too).
@@ -401,8 +422,9 @@ void UKochAwarenessComponent::Think()
 		SetState(EKochAwareness::Hunt);
 	}
 
-	// While visible we may read the true position: he is in plain sight.
-	if (bInSight && TargetActor)
+	// While visible we may read the true position: he is in plain sight. A shielded player is not seen at all.
+	const bool bSees = bInSight && !bShielded;
+	if (bSees && TargetActor)
 	{
 		LastKnownLocation = TargetActor->GetActorLocation();
 		LastKnownVelocity = TargetActor->GetVelocity();
@@ -435,12 +457,12 @@ void UKochAwarenessComponent::Think()
 	case EKochAwareness::Suspicious:
 	case EKochAwareness::Hunt:
 	case EKochAwareness::Search:
-		if (bInSight && Exposure >= NoticeNeeded)
+		if (bSees && Exposure >= NoticeNeeded)
 		{
 			SetState(EKochAwareness::Engage);
 			break;
 		}
-		if (State == EKochAwareness::Unaware && bGlimpseMakesSuspicious && bInSight && Exposure >= NoticeNeeded * GlimpseFraction)
+		if (State == EKochAwareness::Unaware && bGlimpseMakesSuspicious && bSees && Exposure >= NoticeNeeded * GlimpseFraction)
 		{
 			// Half-noticed: walk over to look. Exposure restarts, so engaging still takes a moment of clear sight.
 			NoiseLocation = LastKnownLocation;
@@ -467,15 +489,30 @@ void UKochAwarenessComponent::Think()
 		break;
 
 	case EKochAwareness::Engage:
-		if (!bInSight && KnowledgeAge > Tuning.LoseSightGrace)
+		if (!bSees && KnowledgeAge > Tuning.LoseSightGrace)
 		{
 			SetState(EKochAwareness::Hunt);
+		}
+		else if (!bRetreated && Enemy->CurrentHP < RetreatHealthFraction * Tuning.MaxHealth)
+		{
+			// Hurt: fall back out of the line of fire for a few seconds and call the others in.
+			bRetreated = true;
+			RetreatUntil = Now + 4.0;
+			NextEngageEvalTime = 0.0;
+			if (UKochPopulationSubsystem* Population = UKochPopulationSubsystem::Get(this))
+			{
+				Population->BarkFallBack(*Enemy);
+			}
+			if (UKochSquadSubsystem* Squad = GetWorld()->GetSubsystem<UKochSquadSubsystem>(); Squad && TargetActor)
+			{
+				Squad->ReportSighting(Enemy, TargetActor, LastKnownLocation, LastKnownVelocity, Now);
+			}
 		}
 		break;
 	}
 
 	// Radio the squad while we can see him (at most once a second).
-	if (State == EKochAwareness::Engage && bInSight && TargetActor && Now - LastCalloutTime >= 1.0)
+	if (State == EKochAwareness::Engage && bSees && TargetActor && Now - LastCalloutTime >= 1.0)
 	{
 		LastCalloutTime = Now;
 		if (UKochSquadSubsystem* Squad = GetWorld()->GetSubsystem<UKochSquadSubsystem>())
@@ -529,6 +566,23 @@ void UKochAwarenessComponent::UpdateGoal(double Now)
 	}
 
 	case EKochAwareness::Engage:
+		if (Now < RetreatUntil)
+		{
+			// Falling back: away from the target, onto the navmesh.
+			if (const AActor* TargetActor = Target.Get())
+			{
+				const FVector Away = (Enemy->GetActorLocation() - TargetActor->GetActorLocation()).GetSafeNormal2D();
+				FVector Goal = Enemy->GetActorLocation() + Away * 700.0;
+				FNavLocation NavGoal;
+				const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+				if (Nav && Nav->ProjectPointToNavigation(Goal, NavGoal, FVector(300.0, 300.0, 300.0)))
+				{
+					Goal = NavGoal.Location;
+				}
+				SetGoal(Goal);
+			}
+			break;
+		}
 		if (Now < RushUntil)
 		{
 			// He is reloading: close in to RushStopDistance along the line between us.
