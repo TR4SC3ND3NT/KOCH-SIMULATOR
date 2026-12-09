@@ -24,7 +24,8 @@ public class KochSimulator : ModuleRules
 			"SlateCore",
 			"PhysicsCore",
 			"Niagara",
-			"EngineCameras"
+			"EngineCameras",
+			"GameplayTags"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { });

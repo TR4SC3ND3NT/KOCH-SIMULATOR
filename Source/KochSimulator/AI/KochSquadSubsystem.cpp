@@ -261,7 +261,8 @@ void UKochSquadSubsystem::ReportSighting(const AKochEnemyCharacter* Reporter, AA
 	TArray<TWeakObjectPtr<AKochEnemyCharacter>> Listeners;
 	for (const TWeakObjectPtr<AKochEnemyCharacter>& Enemy : Enemies)
 	{
-		if (Enemy.IsValid() && Enemy.Get() != Reporter && Enemy->IsAlive())
+		if (Enemy.IsValid() && Enemy.Get() != Reporter && Enemy->IsAlive()
+			&& (CalloutRadius <= 0.0f || FVector::DistSquared(Enemy->GetActorLocation(), Location) <= FMath::Square(CalloutRadius)))
 		{
 			Listeners.Add(Enemy);
 		}

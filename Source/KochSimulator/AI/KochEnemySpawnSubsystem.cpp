@@ -3,6 +3,8 @@
 #include "KochEnemySpawnSubsystem.h"
 #include "KochEnemyCharacter.h"
 #include "KochAwarenessComponent.h"
+#include "KochGateEncounter.h"
+#include "KochGuardSpawner.h"
 #include "Perception/AIPerceptionSystem.h"
 #include "Perception/AISense_Sight.h"
 #include "Components/CapsuleComponent.h"
@@ -12,11 +14,8 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
-#include "AI/Navigation/NavigationBounds.h"
-#include "Engine/Level.h"
 #include "Animation/BlendSpace.h"
 #include "Engine/TargetPoint.h"
-#include "NavigationInvokerComponent.h"
 #include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "TimerManager.h"
@@ -28,18 +27,11 @@ namespace
 	constexpr float UpdateInterval = 1.0f;       // s
 	constexpr int32 PointsPerAttempt = 40;
 	constexpr int32 HiddenOnlyPoints = 30;       // the first N samples must be out of the player's sight
-	constexpr float NavRemovalScale = 1.25f;     // hysteresis so tiles are not rebuilt at the edge
 	constexpr int32 FailureLogPeriod = 10;       // attempts between "still waiting" log lines
+	constexpr float KochSpawnStaffEncounterClearance = 1500.0f; // cm; config staff this close to a gate encounter stay away (it has its own guard)
 	const FVector NavProjectExtent(300.0, 300.0, 400.0); // cm
-	const FVector NavAreaExtent(100000.0, 100000.0, 5000.0); // cm half size: 2 km square around the start
 	const FVector AreaProjectExtent(100.0, 100.0, 1500.0);   // cm; tall: the area's ground height differs (terraces)
 	constexpr float AreaConnectMargin = 4500.0f;             // cm of extra navmesh so the area joins the player's tiles
-
-	/** The bounds request is protected; a using-declaration gives access to the exported function. */
-	struct FKochNavBoundsAccess : UNavigationSystemV1
-	{
-		using UNavigationSystemV1::AddNavigationBoundsUpdateRequest;
-	};
 }
 
 bool UKochEnemySpawnSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -55,11 +47,13 @@ void UKochEnemySpawnSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		return;
 	}
-	// Maps with hand-placed enemies (test maps) keep their own setup; they still get navmesh invokers below.
-	bSpawnEnabled = !TActorIterator<AKochEnemyCharacter>(&InWorld);
+	// Maps with hand-placed enemies (test maps) or a scripted population (the prologue) keep their own setup;
+	// they still get navmesh invokers below.
+	bSpawnEnabled = !TActorIterator<AKochEnemyCharacter>(&InWorld) && !TActorIterator<AKochGuardSpawner>(&InWorld)
+		&& !TActorIterator<AKochGateEncounter>(&InWorld);
 	if (!bSpawnEnabled)
 	{
-		UE_LOG(LogKochSpawn, Log, TEXT("Map already has an enemy; random spawn is off."));
+		UE_LOG(LogKochSpawn, Log, TEXT("Map already has enemies or a scripted population; random spawn is off."));
 	}
 	for (const TSoftClassPtr<AKochEnemyCharacter>& EnemyClass : EnemyClasses)
 	{
@@ -228,7 +222,12 @@ void UKochEnemySpawnSubsystem::UpdateStaff(const APawn& Player)
 		bStaffPlaced = true;
 		for (const FKochStaffSpawn& Entry : StaffSpawns)
 		{
-			UClass* Class = Entry.Class.LoadSynchronous();
+			bool bNearEncounter = false;
+			for (TActorIterator<AKochGateEncounter> It(World); It && !bNearEncounter; ++It)
+			{
+				bNearEncounter = FVector::Dist2D(It->GetActorLocation(), Entry.Location) < KochSpawnStaffEncounterClearance;
+			}
+			UClass* Class = bNearEncounter ? nullptr : Entry.Class.LoadSynchronous();
 			if (!Class)
 			{
 				continue;
@@ -318,36 +317,10 @@ bool UKochEnemySpawnSubsystem::PickAreaPoint(const FVector& PlayerNavLocation, F
 
 void UKochEnemySpawnSubsystem::EnsureNavMesh(const APawn& Player)
 {
-	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
-	if (bNavBuildRequested || !Nav || !Nav->IsActiveTilesGenerationEnabled() || Nav->GetDefaultNavDataInstance())
-	{
-		return;
-	}
-	if (!bNavAreaRegistered)
-	{
-		// A map without bounds volumes gets no navmesh: register an area around the player from code.
-		// Only the tiles near invokers are built. Processed on the navigation system's next tick.
-		FNavigationBoundsUpdateRequest Request;
-		Request.NavBounds.UniqueID = GetUniqueID();
-		Request.NavBounds.AreaBox = FBox::BuildAABB(Player.GetActorLocation(), NavAreaExtent);
-		Request.NavBounds.Level = GetWorld()->PersistentLevel;
-		Request.UpdateRequest = FNavigationBoundsUpdateRequest::Added;
-		(Nav->*&FKochNavBoundsAccess::AddNavigationBoundsUpdateRequest)(Request);
-		bNavAreaRegistered = true;
-		return;
-	}
-	bNavBuildRequested = true;
-	Nav->Build(); // spawns the missing navmesh actor now that there is somewhere to build
-	UE_LOG(LogKochSpawn, Log, TEXT("Created navmesh data: %s"), *GetNameSafe(Nav->GetDefaultNavDataInstance()));
+	KochNavigation::EnsureRuntimeNavMesh(*GetWorld(), Player.GetActorLocation(), NavState);
 }
 
 void UKochEnemySpawnSubsystem::AddNavInvoker(AActor& Actor, float Radius) const
 {
-	if (Actor.FindComponentByClass<UNavigationInvokerComponent>())
-	{
-		return;
-	}
-	UNavigationInvokerComponent* Invoker = NewObject<UNavigationInvokerComponent>(&Actor);
-	Invoker->SetGenerationRadii(Radius, Radius * NavRemovalScale);
-	Invoker->RegisterComponent();
+	KochNavigation::AddInvoker(Actor, Radius);
 }

@@ -1,5 +1,6 @@
 // KOCH site security alert: Calm -> Suspicious -> Alarm -> Search -> Calm.
-// AI and encounters raise it; the HUD alert meter, music and reinforcements read it. Owner: R3 AI.
+// AI and encounters raise it; UKochPopulationSubsystem cools it down; the HUD alert meter, music and reinforcements
+// read it. Entering Alarm fires the story event "Alarm.Raised" (PA line). Owner: R3 AI.
 
 #pragma once
 
@@ -39,6 +40,15 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Koch|Alert")
 	void SetAlertLevel(EKochAlertLevel Level);
 
+	/** A guard is in contact with the player (sees or hunts him): keeps an Alarm from cooling down. */
+	void ReportContact(const FVector& Location);
+
+	/** Game time (s) of the last raise or contact report. */
+	double GetLastActivityTime() const { return LastActivityTime; }
+
+	/** Game time (s) when the current level was entered. */
+	double GetLevelStartTime() const { return LevelStartTime; }
+
 	UFUNCTION(BlueprintPure, Category="Koch|Alert")
 	EKochAlertLevel GetAlertLevel() const { return Level; }
 
@@ -57,4 +67,8 @@ private:
 
 	EKochAlertLevel Level = EKochAlertLevel::Calm;
 	FVector LastLocation = FVector::ZeroVector;
+	double LastActivityTime = 0.0;
+	double LevelStartTime = 0.0;
+	/** Last "Alarm.Raised" event, so a flickering alarm does not repeat the PA line. */
+	double LastAlarmEventTime = -1.0e9;
 };

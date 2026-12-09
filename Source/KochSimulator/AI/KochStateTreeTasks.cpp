@@ -26,6 +26,12 @@ namespace
 		return Character.GetVelocity().Size2D() <= Tuning.AccurateSpeedRatio * Tuning.RunSpeed;
 	}
 
+	/** Alive and not blinded (pepper spray): a blinded enemy holds fire. */
+	bool KochTaskCanFight(const AKochEnemyCharacter& Character)
+	{
+		return Character.IsAlive() && !Character.IsBlinded();
+	}
+
 	/** Unbound Target input -> the player this enemy is aware of. */
 	void ResolveTarget(TObjectPtr<AActor>& Target, const AKochEnemyCharacter* Character)
 	{
@@ -154,7 +160,7 @@ EStateTreeRunStatus FStateTreeKochShootBurstTask::EnterState(FStateTreeExecution
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	ResolveTarget(Data.Target, Data.Character);
-	if (!Data.Character || !Data.Target || !Data.Character->IsAlive())
+	if (!Data.Character || !Data.Target || !KochTaskCanFight(*Data.Character))
 	{
 		return EStateTreeRunStatus::Failed;
 	}
@@ -167,7 +173,7 @@ EStateTreeRunStatus FStateTreeKochShootBurstTask::EnterState(FStateTreeExecution
 EStateTreeRunStatus FStateTreeKochShootBurstTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	if (!Data.Character || !Data.Target || !Data.Character->IsAlive())
+	if (!Data.Character || !Data.Target || !KochTaskCanFight(*Data.Character))
 	{
 		return EStateTreeRunStatus::Failed;
 	}
@@ -283,7 +289,7 @@ EStateTreeRunStatus FStateTreeKochPeekTask::EnterState(FStateTreeExecutionContex
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
 	ResolveTarget(Data.Target, Data.Character);
-	if (!Data.Character || !Data.Controller || !Data.Target || !Data.Character->IsAlive())
+	if (!Data.Character || !Data.Controller || !Data.Target || !KochTaskCanFight(*Data.Character))
 	{
 		return EStateTreeRunStatus::Failed;
 	}
@@ -310,7 +316,7 @@ EStateTreeRunStatus FStateTreeKochPeekTask::EnterState(FStateTreeExecutionContex
 EStateTreeRunStatus FStateTreeKochPeekTask::Tick(FStateTreeExecutionContext& Context, const float DeltaTime) const
 {
 	FInstanceDataType& Data = Context.GetInstanceData(*this);
-	if (!Data.Character || !Data.Controller || !Data.Target || !Data.Character->IsAlive())
+	if (!Data.Character || !Data.Controller || !Data.Target || !KochTaskCanFight(*Data.Character))
 	{
 		return EStateTreeRunStatus::Failed;
 	}

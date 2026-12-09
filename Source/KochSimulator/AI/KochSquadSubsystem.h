@@ -50,6 +50,9 @@ public:
 
 	FKochRoleTargetParams TargetParams;
 
+	/** Squad radio reach (cm) from the sighting; 0 = the whole map. The prologue population keeps fights local. */
+	float CalloutRadius = 0.0f;
+
 	/** Player speed / MaxWalkSpeed above which footsteps are audible. */
 	float FootstepSpeedRatio = 0.6f;
 	/** Footstep audible range (cm); each enemy's HearingRange also applies. */
