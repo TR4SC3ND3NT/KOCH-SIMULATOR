@@ -112,4 +112,8 @@ private:
 	FName AimBone;
 	bool bFiring = false;
 	int32 BurstsSinceReload = 0;
+	/** A target he could not kill in KochAutoplayMaxDuel is skipped for a while, so the run always finishes. */
+	double TargetSince = 0.0;
+	TWeakObjectPtr<AKochEnemyCharacter> IgnoredTarget;
+	double IgnoreUntil = 0.0;
 };
