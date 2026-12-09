@@ -247,6 +247,9 @@ private:
 	/** Hands are free: go on with the queued slot, if any. */
 	void RunPending();
 
+	/** The draw clip for the current rig: the body's in true first person, else the arms rig's. */
+	UAnimMontage* DrawMontageFor(const class UKochWeaponData* Data) const;
+
 	/** Plays a montage on both character meshes; negative rate plays it backwards from the end. */
 	void PlayMontage(UAnimMontage* Montage, float Rate) const;
 

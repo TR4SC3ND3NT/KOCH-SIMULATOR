@@ -61,6 +61,10 @@ public:
 	/** Reload progress, for handling motion. Default: none. */
 	virtual void OnWeaponReloadStep(const AShooterWeapon* Weapon, EKochReloadStep Step) {}
 
+	/** True first person: the body mesh the owner sees (camera in its head), which holds the gun's world mesh.
+	 *  Null: the classic arms-only first-person rig with its own first-person gun mesh. */
+	virtual class USkeletalMeshComponent* GetFirstPersonBody() const { return nullptr; }
+
 	/** Calculates and returns the aim location for the weapon */
 	virtual FVector GetWeaponTargetLocation() = 0;
 

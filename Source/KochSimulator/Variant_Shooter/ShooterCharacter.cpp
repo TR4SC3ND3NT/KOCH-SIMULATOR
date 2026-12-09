@@ -24,6 +24,10 @@
 #include "Weapons/KochWeaponData.h"
 #include "Player/KochHurtFeedbackComponent.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Combat/KochCombatTypes.h"
 
 static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
 
@@ -41,6 +45,10 @@ AShooterCharacter::AShooterCharacter()
 	InventoryComponent = CreateDefaultSubobject<UKochInventoryComponent>(TEXT("Inventory"));
 	GuitarCase = CreateDefaultSubobject<UKochGuitarCaseComponent>(TEXT("Guitar Case"));
 	GuitarCase->SetupAttachment(GetMesh());
+
+	// first-person rendering: the gun in hand is drawn at a narrower FOV than the world (90) so it reads at a natural
+	// size without the fish-eye stretch; 74 keeps it smaller on screen than the template's 70
+	GetFirstPersonCameraComponent()->FirstPersonFieldOfView = 74.0f;
 
 	// configure movement
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 600.0f, 0.0f);
@@ -214,6 +222,27 @@ void AShooterCharacter::DoReload()
 	}
 }
 
+void AShooterCharacter::NotifyDamageDealt(const FKochDamageInfo& Info)
+{
+	// subtle, sound-first confirmation: a dull tick per hit, a sharper one for the head, a low thump for the kill
+	const double Now = GetWorld()->GetTimeSeconds();
+	USoundBase* Sound = Info.bKilled ? KillConfirmSound.Get()
+		: (Info.Zone == EKochHitZone::Head && HeadshotConfirmSound ? HeadshotConfirmSound.Get() : HitConfirmSound.Get());
+	if (Sound && (Info.bKilled || Now - LastHitConfirmTime > 0.06))
+	{
+		UGameplayStatics::PlaySound2D(this, Sound);
+		LastHitConfirmTime = Now;
+	}
+	if (Info.bKilled && KillPunchScale > 0.0f)
+	{
+		const APlayerController* Player = Cast<APlayerController>(GetController());
+		if (Player && Player->PlayerCameraManager)
+		{
+			Player->PlayerCameraManager->StartCameraShake(UKochCameraPunchShake::StaticClass(), KillPunchScale);
+		}
+	}
+}
+
 bool AShooterCharacter::HasWeaponDrawn() const
 {
 	return InventoryComponent && InventoryComponent->HasAnythingInHand();
@@ -258,10 +287,48 @@ void AShooterCharacter::AttachWeaponMeshes(AShooterWeapon* Weapon)
 	// attach the weapon actor
 	Weapon->AttachToActor(this, AttachmentRule);
 
-	// attach the weapon meshes
-	Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule, FirstPersonWeaponSocket);
-	Weapon->GetThirdPersonMesh()->AttachToComponent(GetMesh(), AttachmentRule, FirstPersonWeaponSocket);
-	
+	// the world gun goes in the body's right hand: the first socket of the gun's grip list that the body has
+	// (new suit body: weapon_r; mannequin: HandGrip_R), else the hand bone, plus the gun's grip offset
+	USkeletalMeshComponent* Body = GetMesh();
+	const UKochWeaponData* Data = Weapon->GetWeaponData();
+	FName HandSocket = NAME_None;
+	if (Data)
+	{
+		for (const FName& Candidate : Data->Grip.HandSockets)
+		{
+			if (Body->DoesSocketExist(Candidate))
+			{
+				HandSocket = Candidate;
+				break;
+			}
+		}
+	}
+	if (HandSocket.IsNone())
+	{
+		HandSocket = Body->DoesSocketExist(ThirdPersonWeaponSocket) ? ThirdPersonWeaponSocket : FName("hand_r");
+	}
+	Weapon->GetThirdPersonMesh()->AttachToComponent(Body, AttachmentRule, HandSocket);
+	if (Data)
+	{
+		Weapon->GetThirdPersonMesh()->SetRelativeTransform(Data->Grip.Offset);
+	}
+
+	// classic arms rig: its own first-person gun. True first person: the first-person gun rides on the world one (unused)
+	if (GetFirstPersonBody())
+	{
+		Weapon->GetFirstPersonMesh()->AttachToComponent(Weapon->GetThirdPersonMesh(), FAttachmentTransformRules::SnapToTargetIncludingScale);
+	}
+	else
+	{
+		Weapon->GetFirstPersonMesh()->AttachToComponent(GetFirstPersonMesh(), AttachmentRule, FirstPersonWeaponSocket);
+	}
+}
+
+USkeletalMeshComponent* AShooterCharacter::GetFirstPersonBody() const
+{
+	// true first person when asked for, or when the arms-only rig has no mesh any more
+	const USkeletalMeshComponent* Arms = GetFirstPersonMesh();
+	return (bTrueFirstPerson || !Arms || !Arms->GetSkeletalMeshAsset()) ? GetMesh() : nullptr;
 }
 
 void AShooterCharacter::PlayFiringMontage(UAnimMontage* Montage)

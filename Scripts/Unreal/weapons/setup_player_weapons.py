@@ -7,6 +7,9 @@
 #           Selector / Draw / Holster / Reload / AmmoPickup (+ SC_Shotgun_ShellIn), SC_Case_Unzip / Zip, SC_Frag_Blast,
 #           SC_Flash_Bang, SC_Ear_Ringing, SC_Grenade_Bounce, SC_Grenade_Throw
 #   GuitarCase/  SM_KochGuitarCase (Nanite, no collision), M_KochCaseFabric + MI_GuitarCase_Nylon / Webbing / Metal
+#   FX/  T_MuzzleFlash_01..04, T_MuzzleSmoke, M_KochMuzzleFlash + MI_MuzzleFlash_01..04, M_KochMuzzleSmoke, M_KochTracer
+#   Shells/  SM_KochCasing_762x39 (simple collision), MI_Brass; Audio/ SC_<Gun>_Punch, SC_Shell_Tink, SC_Hit_Confirm(_Head),
+#            SC_Kill_Confirm; the AK-47 model (R2's, by lokeig, CC-BY-NC-4.0) on BP_Rifle_AK_Player in both views
 #   Throwables/  SM_KochFrag, SM_KochFlashbang (Nanite, simple collision), MI_Grenade_Olive / Steel / Flashbang,
 #                BP_KochFrag, BP_KochFlashbang (children of AKochThrowable)
 #   AM_Rifle_Equip, AM_Pistol_Equip, AM_Pistol_Reload, AM_Pistol_Fire, AM_LMG_Reload (first-person "Arms" slot)
@@ -18,11 +21,14 @@
 #   PickupVersions (enemy gun -> player gun), frag / flashbang classes and throw sound.
 # Inputs outside the repo (C:/Dev/KOCH-ASSETS/weapons, override with env KOCH_ASSETS):
 #   audio/*.wav from Scripts/Unreal/weapons/make_gun_audio.py (CC0 firearm library + synthesized throwable sounds)
-#   SM_KochGuitarCase.fbx from Scripts/Blender/build_guitar_case.py, SM_KochFrag/Flashbang.fbx from build_grenades.py
+#   SM_KochGuitarCase.fbx from Scripts/Blender/build_guitar_case.py, SM_KochFrag/Flashbang.fbx from build_grenades.py,
+#   SM_KochCasing_762x39.fbx from build_casing.py, fx/*.png from Scripts/Unreal/weapons/make_gun_fx_textures.py
 # Lyra sounds reused (Epic content, UE-only licence): /Game/Audio/Sounds/Weapons/{Rifle,Pistol,Shotgun} (mechanics).
 # Idempotent: existing assets are kept and their tuning re-applied. Run after setup_combat.py (it tunes BP_Rifle_AK).
 # Editor Python gotchas (5.8.4): no module-level aliases of unreal classes or bound methods (GC crash); compile a
 # Blueprint after changing its class defaults; load_asset returns None while PIE runs (stop PIE first).
+# Dry run (checks inputs, changes nothing): set KOCH_DRY_RUN=1 in the environment of the editor (or in the Python console:
+# import os; os.environ["KOCH_DRY_RUN"] = "1") before running. A real run also stops before changing anything if an input is missing.
 # Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/weapons/setup_player_weapons.py"
 import os
 
@@ -649,9 +655,292 @@ def build_throwables():
     return result[0], result[1], throw
 
 
+# ---------------------------------------------------------------- feel pass: flash, smoke, tracers, brass, confirms, AK-47
+
+FX = f"{ROOT}/FX"
+SHELLS = f"{ROOT}/Shells"
+DONK = "/Game/Developers/Azamat/Donk"
+# AK-47 model: "AK-47" by lokeig (Sketchfab), CC-BY-NC-4.0 (non-commercial; credit required), imported by R2 for Donk.
+
+
+def fx_texture(name):
+    tex = import_file(os.path.join(ASSETS, "fx", f"{name}.png"), FX, name)
+    tex.set_editor_property("srgb", True)
+    tex.set_editor_property("compression_settings", unreal.TextureCompressionSettings.TC_DEFAULT)
+    save(tex)
+    return tex
+
+
+def link(src, out, dst, pin):
+    if not unreal.MaterialEditingLibrary.connect_material_expressions(src, out, dst, pin):
+        raise RuntimeError(f"material link failed: {src.get_name()}.{out} -> {dst.get_name()}.{pin}")
+
+
+def unlit_material(name, blend):
+    m = create(name, FX, unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("blend_mode", blend)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("two_sided", True)
+    return m
+
+
+def flash_material(texture):
+    """Additive unlit sprite: texture x HDR colour x brightness. Lights nothing, casts nothing."""
+    path = f"{FX}/M_KochMuzzleFlash"
+    if exists(path):
+        m = L(path)
+    else:
+        m = unlit_material("M_KochMuzzleFlash", unreal.BlendMode.BLEND_ADDITIVE)
+        tex = expr(m, unreal.MaterialExpressionTextureSampleParameter2D, -700, 0, parameter_name="Flash", texture=texture)
+        tint = expr(m, unreal.MaterialExpressionVectorParameter, -700, 250, parameter_name="Tint",
+                    default_value=unreal.LinearColor(1.0, 0.85, 0.6, 1.0))
+        bright = expr(m, unreal.MaterialExpressionScalarParameter, -700, 400, parameter_name="Brightness", default_value=40.0)
+        mul = expr(m, unreal.MaterialExpressionMultiply, -400, 100)
+        link(tex, "RGB", mul, "A")
+        link(tint, "", mul, "B")
+        mul2 = expr(m, unreal.MaterialExpressionMultiply, -200, 150)
+        link(mul, "", mul2, "A")
+        link(bright, "", mul2, "B")
+        unreal.MaterialEditingLibrary.connect_material_property(mul2, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        unreal.MaterialEditingLibrary.recompile_material(m)
+        save(m)
+    return m
+
+
+def flash_instances():
+    master = flash_material(fx_texture("T_MuzzleFlash_01"))
+    result = []
+    for i in range(1, 5):
+        mi = create(f"MI_MuzzleFlash_{i:02d}", FX, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+        unreal.MaterialEditingLibrary.set_material_instance_parent(mi, master)
+        unreal.MaterialEditingLibrary.set_material_instance_texture_parameter_value(mi, "Flash", fx_texture(f"T_MuzzleFlash_{i:02d}"))
+        unreal.MaterialEditingLibrary.update_material_instance(mi)
+        save(mi)
+        result.append(mi)
+    return result
+
+
+def smoke_material():
+    """Translucent unlit puff that fades out over 1.4 s from the StartTime parameter (material Time): no tick needed."""
+    path = f"{FX}/M_KochMuzzleSmoke"
+    if exists(path):
+        return L(path)
+    m = unlit_material("M_KochMuzzleSmoke", unreal.BlendMode.BLEND_TRANSLUCENT)
+    tex = expr(m, unreal.MaterialExpressionTextureSampleParameter2D, -900, 0, parameter_name="Smoke", texture=fx_texture("T_MuzzleSmoke"))
+    time = expr(m, unreal.MaterialExpressionTime, -900, 300)
+    start = expr(m, unreal.MaterialExpressionScalarParameter, -900, 400, parameter_name="StartTime", default_value=0.0)
+    age = expr(m, unreal.MaterialExpressionSubtract, -700, 300)
+    link(time, "", age, "A")
+    link(start, "", age, "B")
+    life = expr(m, unreal.MaterialExpressionDivide, -550, 300)
+    link(age, "", life, "A")
+    life.set_editor_property("const_b", 1.4)
+    sat = expr(m, unreal.MaterialExpressionSaturate, -420, 300)
+    link(life, "", sat, "")
+    fade = expr(m, unreal.MaterialExpressionOneMinus, -300, 300)
+    link(sat, "", fade, "")
+    alpha = expr(m, unreal.MaterialExpressionMultiply, -150, 200)
+    link(tex, "A", alpha, "A")
+    link(fade, "", alpha, "B")
+    opacity = expr(m, unreal.MaterialExpressionMultiply, -50, 250)
+    link(alpha, "", opacity, "A")
+    opacity.set_editor_property("const_b", 0.35)   # a wisp, not a cloud
+    unreal.MaterialEditingLibrary.connect_material_property(tex, "RGB", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    unreal.MaterialEditingLibrary.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
+    unreal.MaterialEditingLibrary.recompile_material(m)
+    save(m)
+    return m
+
+
+def tracer_material():
+    """Additive unlit HDR streak: bright enough to bloom a little, no lighting, no shadow."""
+    path = f"{FX}/M_KochTracer"
+    if exists(path):
+        return L(path)
+    m = unlit_material("M_KochTracer", unreal.BlendMode.BLEND_ADDITIVE)
+    color = expr(m, unreal.MaterialExpressionVectorParameter, -500, 0, parameter_name="Color",
+                 default_value=unreal.LinearColor(14.0, 6.5, 2.0, 1.0))
+    unreal.MaterialEditingLibrary.connect_material_property(color, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    unreal.MaterialEditingLibrary.recompile_material(m)
+    save(m)
+    return m
+
+
+def gun_effects(flashes, smoke, tracer, size, tracer_every):
+    e = unreal.KochGunEffects()
+    e.set_editor_property("muzzle_flashes", flashes)
+    e.set_editor_property("muzzle_flash_size", unreal.Vector2D(size[0], size[1]))
+    e.set_editor_property("smoke", smoke)
+    e.set_editor_property("smoke_after_shots", 3)
+    e.set_editor_property("tracer", tracer)
+    e.set_editor_property("tracer_every", tracer_every)
+    e.set_editor_property("tracer_mesh", L("/Engine/BasicShapes/Cylinder"))
+    e.set_editor_property("tracer_length", 90.0)
+    e.set_editor_property("tracer_width", 0.6)
+    return e
+
+
+def casing_mesh():
+    sm = import_file(os.path.join(ASSETS, "SM_KochCasing_762x39.fbx"), SHELLS, "SM_KochCasing_762x39", fbx_options("SM_KochCasing_762x39"))
+    brass = case_instance("MI_Brass", fabric_master(), (0.78, 0.55, 0.22), 0.3, 1.0, SHELLS)
+    sm.modify()
+    index = sm.get_material_index("Brass")
+    sm.set_material(max(index, 0), brass)
+    sms = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+    if sms.get_simple_collision_count(sm) == 0:   # it simulates physics
+        sms.add_simple_collisions(sm, unreal.ScriptCollisionShapeType.CAPSULE)
+    ns = sm.get_editor_property("nanite_settings")
+    ns.set_editor_property("enabled", True)
+    sms.set_nanite_settings(sm, ns, True)
+    save(sm)
+    return sm
+
+
+def feel_pass(rifle):
+    """Effects on every player gun, brass with a tink, the AK-47 model and tuning on the player rifle, hit / kill confirms."""
+    src = os.path.join(ASSETS, "audio")
+    imp = lambda f: import_file(os.path.join(src, f + ".wav"), AUDIO, "A_" + f)
+    att_hand = attenuation("ATT_GunHandling", 100.0, 1500.0)
+    tink = random_cue("SC_Shell_Tink", [imp(f"Shell_Tink_{i:02d}") for i in range(1, 4)], att_hand, 0.7, (0.92, 1.08),
+                      concurrency("SCON_KochShells", 8))
+    confirms = (random_cue("SC_Hit_Confirm", [imp("Hit_Confirm")], None, 0.45, (0.96, 1.04)),
+                random_cue("SC_Hit_Confirm_Head", [imp("Hit_Confirm_Head")], None, 0.5, (0.98, 1.02)),
+                random_cue("SC_Kill_Confirm", [imp("Kill_Confirm")], None, 0.55, (0.98, 1.02)))
+
+    flashes, smoke, tracer = flash_instances(), smoke_material(), tracer_material()
+    casing = casing_mesh()
+
+    # low-end punch under the close layer: Lyra's close "Punch" takes, pitched per calibre
+    att_shot = "/Game/KochSimulator/Combat/Audio/ATT_Gunshot"
+    if not exists(att_shot):
+        att_shot = attenuation("ATT_GunShot", 800.0, 40000.0)
+    con_close = concurrency("SCON_KochGunClose", 10)
+    rifle_punch = [lyra(f"Weapons_Rifle_Punch-Close_{i:02d}") for i in range(1, 10)]
+    pistol_punch = [lyra(f"Weapons_Pistol_Punch-Close_{i:02d}", "Pistol") for i in range(1, 5)]
+    punches = {"DA_Weapon_AK": random_cue("SC_AK_Punch", rifle_punch, att_shot, 0.7, (0.94, 1.0), con_close),
+               "DA_Weapon_LMG": random_cue("SC_LMG_Punch", rifle_punch, att_shot, 0.8, (0.86, 0.92), con_close),
+               "DA_Weapon_Shotgun": random_cue("SC_Shotgun_Punch", rifle_punch, att_shot, 0.85, (0.78, 0.84), con_close),
+               "DA_Weapon_Pistol": random_cue("SC_Pistol_Punch", pistol_punch, att_shot, 0.6, (0.97, 1.03), con_close),
+               "DA_Weapon_SMG": random_cue("SC_SMG_Punch", pistol_punch, att_shot, 0.55, (1.0, 1.06), con_close)}
+
+    # per gun: flash size (cm), tracer every n-th round (0: none), case scale relative to the 7.62x39 case
+    guns = {"DA_Weapon_AK": ("BP_Rifle_AK_Player", (14.0, 24.0), 5, (1.0, 1.0, 1.0)),
+            "DA_Weapon_Pistol": ("BP_Pistol_Koch_Player", (8.0, 13.0), 0, (0.87, 0.87, 0.5)),
+            "DA_Weapon_SMG": ("BP_SMG_Koch_Player", (10.0, 16.0), 0, (0.87, 0.87, 0.5)),
+            "DA_Weapon_LMG": ("BP_LMG_Koch_Player", (18.0, 28.0), 4, (1.05, 1.05, 1.39)),
+            "DA_Weapon_Shotgun": ("BP_Shotgun_Koch_Player", (18.0, 30.0), 0, None)}
+    for data_name, (bp_name, size, every, shell_scale) in guns.items():
+        da = L(f"{DATA}/{data_name}")
+        bp = L(f"{ROOT}/{bp_name}")
+        if da is None or bp is None:
+            unreal.log_warning(f"setup_player_weapons: {data_name} / {bp_name} missing, effects skipped")
+            continue
+        da.set_editor_property("effects", gun_effects(flashes, smoke, tracer, size, every))
+        sounds = da.get_editor_property("sounds")
+        sounds.set_editor_property("shell_tink", tink)
+        sounds.set_editor_property("punch", punches[data_name])
+        da.set_editor_property("sounds", sounds)
+        save(da)
+        c = cdo(bp)
+        if shell_scale:   # the pump shotgun ejects on the pump, not per shot: no case per shot
+            c.set_editor_property("shell_mesh", casing)
+            c.set_editor_property("shell_scale", unreal.Vector(*shell_scale))
+        else:
+            c.set_editor_property("shell_mesh", None)
+        del c
+        apply_defaults(bp)
+
+    # the player's rifle is an AK-47: R2's model (lokeig, CC-BY-NC-4.0) on the template rifle skeleton, both views
+    donk = L(f"{DONK}/BP_Rifle_AK_Donk")
+    if donk is None:
+        raise RuntimeError(f"{DONK}/BP_Rifle_AK_Donk missing (AK-47 model)")
+    d = cdo(donk)
+    model, model_xf = d.get_editor_property("third_person_model"), d.get_editor_property("third_person_model_transform")
+    del d
+    c = cdo(rifle)
+    c.set_editor_property("third_person_model", model)
+    c.set_editor_property("third_person_model_transform", model_xf)
+    c.set_editor_property("first_person_model", model)
+    c.set_editor_property("first_person_model_transform", model_xf)
+    # AK iron sights: rear notch ~40 cm behind the muzzle, ~5.6 cm above the bore. First estimate: tune in PIE with
+    # koch.WeaponTune sight X Y Z while aiming, then put the printed values here.
+    c.set_editor_property("sight_offset", unreal.Vector(-40.0, 0.0, 5.6))
+    del c
+    apply_defaults(rifle)
+
+    # AK-47 feel: 7.62x39 at ~600 rpm from a 30-round magazine; a strong, mostly vertical climb that settles quickly
+    ak = L(f"{DATA}/DA_Weapon_AK")
+    ak.set_editor_property("rounds_per_minute", 600.0)
+    ak.set_editor_property("magazine_size", 30)
+    ak.set_editor_property("recoil", recoil_spec(0.75, 0.3, 0.6, 0.1, 10.0, 1.15, 0.3, 2.8, 5.0))
+    ak.set_editor_property("view_kick", 1.6)
+    ak.set_editor_property("camera_punch", 1.25)
+    ak.set_editor_property("display_name", unreal.Text("AK-47"))
+    # true first person (body rig): Lyra's rifle clips on the body's UpperBody slot
+    ak.set_editor_property("body_fire_montage", L("/Game/Weapons/Rifle/Animations/AM_MM_Rifle_Fire"))
+    ak.set_editor_property("body_reload_montage", L("/Game/Weapons/Rifle/Animations/AM_MM_Rifle_Reload"))
+    kill_icon = L("/Game/KochSimulator/UI/KillFeed/T_KillIcon_AK47")
+    if kill_icon:
+        ak.set_editor_property("kill_feed_icon", kill_icon)
+    save(ak)
+    return confirms
+
+
+def preflight():
+    """Dry run (env KOCH_DRY_RUN=1): checks every input file and every existing asset the script reads; changes nothing.
+    Returns the list of problems (empty: a real run has everything it needs)."""
+    problems = []
+    audio = os.path.join(ASSETS, "audio")
+    wavs = [f"{g}_{k}_{i:02d}" for g in ("AK", "Pistol", "SMG", "Shotgun", "LMG") for k in ("Close", "TailIn", "TailOut")
+            for i in range(1, 5)]
+    wavs += ["Case_Unzip", "Case_Zip", "Frag_Blast", "Flash_Bang", "Ear_Ringing", "Grenade_Throw", "Hit_Confirm",
+             "Hit_Confirm_Head", "Kill_Confirm"] + [f"Grenade_Bounce_{i:02d}" for i in range(1, 4)] \
+        + [f"Shell_Tink_{i:02d}" for i in range(1, 4)]
+    files = [os.path.join(audio, w + ".wav") for w in wavs]
+    files += [os.path.join(ASSETS, f) for f in ("SM_KochGuitarCase.fbx", "SM_KochFrag.fbx", "SM_KochFlashbang.fbx",
+                                                "SM_KochCasing_762x39.fbx")]
+    files += [os.path.join(ASSETS, "fx", f"T_MuzzleFlash_{i:02d}.png") for i in range(1, 5)]
+    files += [os.path.join(ASSETS, "fx", "T_MuzzleSmoke.png")]
+    problems += [f"missing input file {f}" for f in files if not os.path.isfile(f)]
+
+    required = [f"{ROOT}/BP_Rifle_AK", f"{ROOT}/BP_KochPlayer", f"{ROOT}/AM_Rifle_Reload", f"{DONK}/BP_Rifle_AK_Donk",
+                f"{MANNY}/Rifle/MM_Rifle_Equip", f"{MANNY}/Rifle/MM_Rifle_Reload", f"{MANNY}/Pistol/MM_Pistol_Reload",
+                f"{MANNY}/Pistol/MM_Pistol_Equip", f"{MANNY}/Pistol/MM_Pistol_Fire",
+                "/Game/Weapons/Rifle/Animations/AM_MM_Rifle_Fire", "/Game/Weapons/Rifle/Animations/AM_MM_Rifle_Reload",
+                "/Game/KochSimulator/Combat/DA_KochImpactEffects", "/Engine/BasicShapes/Cylinder"]
+    required += [f"{ROOT}/{n}" for n in ("BP_Pistol_Koch", "BP_SMG_Koch", "BP_Shotgun_Koch", "BP_LMG_Koch")]
+    required += [f"/Game/Audio/Sounds/Weapons/Rifle/{n}" for n in
+                 [f"Weapons_Rifle_Mech_{i:02d}" for i in range(1, 8)] + [f"Weapons_Rifle_Punch-Close_{i:02d}" for i in range(1, 10)]
+                 + ["Weapons_Rifle_DryFire_01", "Weapons_Rifle_ClipOut_01", "Weapons_Rifle_ClipIn_01", "Weapons_Rifle_Bolt_01"]]
+    required += [f"/Game/Audio/Sounds/Weapons/Pistol/{n}" for n in
+                 ["Weapons_Pistol_Mech_01", "Weapons_Pistol_Slide_01", "Weapons_Pistol_ClipOut_01", "Weapons_Pistol_ClipIn_01"]
+                 + [f"Weapons_Pistol_Punch-Close_{i:02d}" for i in range(1, 5)]]
+    required += [f"/Game/Audio/Sounds/Weapons/Shotgun/{n}" for n in
+                 ["Weapons_Shotgun_Mech_01", "Weapons_Shotgun_Mech_02", "Weapons_Shotgun_ClipIn_01", "Weapons_Shotgun_HandHit_01"]]
+    problems += [f"missing asset {p}" for p in required if not exists(p)]
+
+    player = L(f"{ROOT}/BP_KochPlayer")
+    filename = unreal.SystemLibrary.get_system_path(player) if player else ""
+    if filename and os.path.isfile(filename) and not os.access(filename, os.W_OK):
+        problems.append("BP_KochPlayer is read-only: lock it (git lfs lock) or its changes stay in memory only")
+    if not hasattr(unreal, "SoundCueService"):
+        problems.append("VibeUE SoundCueService not available (plugin not loaded)")
+    for p in problems:
+        unreal.log_warning(f"setup_player_weapons (dry run): {p}")
+    unreal.log(f"setup_player_weapons (dry run): {len(files)} input files, {len(required)} source assets checked,"
+               f" {len(problems)} problem(s); nothing was changed")
+    return problems
+
+
 def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError("stop PIE first (assets cannot be loaded while it runs)")
+    if os.environ.get("KOCH_DRY_RUN") == "1":
+        preflight()
+        return
+    blocking = [p for p in preflight() if not p.startswith("BP_KochPlayer is read-only")]
+    if blocking:
+        raise RuntimeError(f"setup_player_weapons: {len(blocking)} input(s) missing, nothing changed (see the warnings above)")
 
     reload_montage = L(f"{ROOT}/AM_Rifle_Reload")
     sounds, (case_open, case_close) = build_audio(reload_montage.get_play_length() if reload_montage else 2.4)
@@ -669,6 +958,7 @@ def main():
     versions = build_other_guns()
     versions[ak.generated_class()] = rifle.generated_class()   # guard / Donk rifles (rifle spare ammo is not counted)
     frag, flashbang, throw_sound = build_throwables()
+    hit_confirm, head_confirm, kill_confirm = feel_pass(rifle)
 
     player = L(f"{ROOT}/BP_KochPlayer")
     c = cdo(player)
@@ -687,6 +977,9 @@ def main():
     inventory.set_editor_property("frag_class", frag.generated_class())
     inventory.set_editor_property("flashbang_class", flashbang.generated_class())
     inventory.set_editor_property("throw_sound", throw_sound)
+    c.set_editor_property("hit_confirm_sound", hit_confirm)
+    c.set_editor_property("headshot_confirm_sound", head_confirm)
+    c.set_editor_property("kill_confirm_sound", kill_confirm)
     del c, case, inventory
     apply_defaults(player)
 

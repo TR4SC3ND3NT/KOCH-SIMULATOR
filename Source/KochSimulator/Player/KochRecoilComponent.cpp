@@ -19,11 +19,11 @@ UKochFireCameraShake::UKochFireCameraShake(const FObjectInitializer& ObjectIniti
 	Pattern->BlendOutTime = 0.10f;
 
 	// degrees
-	Pattern->Pitch.Amplitude = 0.30f;
+	Pattern->Pitch.Amplitude = 0.20f;
 	Pattern->Pitch.Frequency = 18.0f;
 	Pattern->Yaw.Amplitude = 0.20f;
 	Pattern->Yaw.Frequency = 14.0f;
-	Pattern->Roll.Amplitude = 0.40f;
+	Pattern->Roll.Amplitude = 0.20f;
 	Pattern->Roll.Frequency = 12.0f;
 
 	// cm along the view: the shove of the stock
@@ -38,16 +38,16 @@ UKochCameraPunchShake::UKochCameraPunchShake(const FObjectInitializer& ObjectIni
 	bSingleInstance = true;
 
 	UWaveOscillatorCameraShakePattern* Pattern = CastChecked<UWaveOscillatorCameraShakePattern>(GetRootShakePattern());
-	Pattern->Duration = 0.16f;
+	Pattern->Duration = 0.05f;   // one half wave of the 10 Hz oscillators: up and back, no swing past rest
 	Pattern->BlendInTime = 0.0f;   // the snap is instant; only the settle is eased
-	Pattern->BlendOutTime = 0.12f;
+	Pattern->BlendOutTime = 0.015f;
 
 	// zero start offset: every wave starts at rest and peaks a quarter period (~25 ms) after the shot
-	Pattern->Pitch.Amplitude = 0.6f;   // degrees, muzzle up
+	Pattern->Pitch.Amplitude = 0.75f;  // degrees, muzzle up
 	Pattern->Pitch.Frequency = 10.0f;
 	Pattern->Pitch.InitialOffsetType = EInitialWaveOscillatorOffsetType::Zero;
 	Pattern->Roll.Amplitude = 0.5f;    // degrees, the stock rolls off the shoulder
-	Pattern->Roll.Frequency = 8.0f;
+	Pattern->Roll.Frequency = 10.0f;
 	Pattern->Roll.InitialOffsetType = EInitialWaveOscillatorOffsetType::Zero;
 	Pattern->X.Amplitude = -0.8f;      // cm, back toward the shooter
 	Pattern->X.Frequency = 10.0f;

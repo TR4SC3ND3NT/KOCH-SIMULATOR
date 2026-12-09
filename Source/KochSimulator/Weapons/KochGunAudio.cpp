@@ -30,6 +30,10 @@ void UKochGunAudioSubsystem::PlayShot(const FKochGunSounds& Sounds, const FVecto
 	{
 		UGameplayStatics::PlaySoundAtLocation(World, Sounds.Close, Muzzle, FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f, nullptr, nullptr, Owner);
 	}
+	if (Sounds.Punch)
+	{
+		UGameplayStatics::PlaySoundAtLocation(World, Sounds.Punch, Muzzle, FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f, nullptr, nullptr, Owner);
+	}
 	if (Sounds.Mechanical)
 	{
 		UGameplayStatics::PlaySoundAtLocation(World, Sounds.Mechanical, Muzzle, FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f, nullptr, nullptr, Owner);

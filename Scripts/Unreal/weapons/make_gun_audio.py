@@ -8,7 +8,8 @@
 #   <Gun>_TailIn_01..04  wet-only convolution of the close shot with a synthetic concrete-corridor impulse response
 #                        (early reflections + flutter between parallel walls + two-band exponential decay, RT60 ~1 s)
 #   Case_Unzip, Case_Zip  procedural zipper (teeth clicks at the pull rate over a friction bed) + fabric flap
-#   Frag_Blast, Flash_Bang, Ear_Ringing, Grenade_Bounce_01..03, Grenade_Throw  synthesized (no recording needed)
+#   Frag_Blast, Flash_Bang, Ear_Ringing, Grenade_Bounce_01..03, Grenade_Throw, Shell_Tink_01..03, Hit_Confirm(_Head),
+#   Kill_Confirm  synthesized (no recording needed)
 # Imported by setup_player_weapons.py. Run:
 #   uv run --no-project --python 3.12 --with numpy python Scripts/Unreal/weapons/make_gun_audio.py "<Prepared SFX Library>" <out dir>
 import os
@@ -340,6 +341,38 @@ def grenade_throw():
     return fades(stereo(out, 8), 0.0, 0.05)
 
 
+def shell_tink():
+    """A spent brass case on hard ground: thin bright partials, then a smaller second bounce."""
+    n = int(0.35 * RATE)
+    t = np.arange(n) / RATE
+    out = np.zeros(n)
+    for start, gain in ((0.0, 1.0), (RNG.uniform(0.06, 0.12), 0.45), (RNG.uniform(0.16, 0.24), 0.18)):
+        i = int(start * RATE)
+        tt = t[: n - i]
+        ring = sum(a * np.sin(2 * np.pi * f * RNG.uniform(0.96, 1.04) * tt) * np.exp(-tt / d)
+                   for f, a, d in ((4700, 0.6, 0.05), (7300, 0.4, 0.03), (9900, 0.25, 0.018)))
+        out[i:] += gain * ring
+    return fades(stereo(out, 4), 0.0, 0.05)
+
+
+def hit_confirm(head=False):
+    """Felt more than heard: a dull, short knock (body) or a crisper, higher tick (head)."""
+    n = int(0.12 * RATE)
+    t = np.arange(n) / RATE
+    click = biquad(RNG.standard_normal(n), "band", 2600.0 if head else 1300.0, 1.2) * np.exp(-t / 0.004)
+    tone = np.sin(2 * np.pi * (1900.0 if head else 190.0) * t) * np.exp(-t / (0.02 if head else 0.035))
+    return fades(stereo(1.2 * click + (0.5 if head else 0.9) * tone, 2), 0.0, 0.02)
+
+
+def kill_confirm():
+    """The kill: a low, short thump under a soft click, distinct from the hit tick but not a game-show chime."""
+    n = int(0.25 * RATE)
+    t = np.arange(n) / RATE
+    thump = np.sin(2 * np.pi * np.cumsum(55 + 60 * np.exp(-t / 0.03)) / RATE) * np.exp(-t / 0.07)
+    click = biquad(RNG.standard_normal(n), "band", 1800.0, 1.0) * np.exp(-t / 0.005)
+    return fades(stereo(1.3 * thump + 0.6 * click, 2), 0.0, 0.04)
+
+
 def main(lib, dst):
     os.makedirs(dst, exist_ok=True)
     ir = [corridor_ir() for _ in range(2)]
@@ -357,6 +390,12 @@ def main(lib, dst):
     for i in range(3):
         save(os.path.join(dst, f"Grenade_Bounce_{i + 1:02d}.wav"), grenade_bounce(), -6.0)
     save(os.path.join(dst, "Grenade_Throw.wav"), grenade_throw(), -8.0)
+
+    for i in range(3):
+        save(os.path.join(dst, f"Shell_Tink_{i + 1:02d}.wav"), shell_tink(), -10.0)
+    save(os.path.join(dst, "Hit_Confirm.wav"), hit_confirm(False), -10.0)
+    save(os.path.join(dst, "Hit_Confirm_Head.wav"), hit_confirm(True), -10.0)
+    save(os.path.join(dst, "Kill_Confirm.wav"), kill_confirm(), -8.0)
 
 
 if __name__ == "__main__":

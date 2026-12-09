@@ -4,6 +4,7 @@
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/DamageEvents.h"
 #include "Weapons/KochWeaponData.h"
+#include "Weapons/KochHitConfirm.h"
 #include "GameFramework/Actor.h"
 
 EKochHitSide FKochDamageInfo::GetHitSide(const AActor& Victim, const FVector& ShotDirection)
@@ -87,6 +88,7 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 	Info.bKilled = bDead;
 
 	OnDamaged.Broadcast(Info);
+	KochHitConfirm::Report(Info); // player's hit / kill confirm (Weapons/)
 	if (OutInfo)
 	{
 		*OutInfo = Info;

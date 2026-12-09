@@ -603,7 +603,7 @@ void UKochInventoryComponent::RaiseActive()
 		Slot.Weapon->ActivateWeapon(KochInventory::PlayerNoiseTag);
 		if (const UKochWeaponData* Data = Slot.Weapon->GetWeaponData())
 		{
-			PlayMontage(Data->DrawMontage, 1.0f);
+			PlayMontage(DrawMontageFor(Data), 1.0f);
 			Slot.Weapon->PlayHandlingSound(Data->Sounds.Draw);
 		}
 		RaiseTime = Slot.Weapon->GetDrawTime();
@@ -673,7 +673,7 @@ void UKochInventoryComponent::StartHolster(bool bPackIntoCase)
 			}
 			else
 			{
-				PlayMontage(Data->DrawMontage, -1.0f);
+				PlayMontage(DrawMontageFor(Data), -1.0f);
 			}
 			Slot.Weapon->PlayHandlingSound(Data->Sounds.Holster);
 		}
@@ -823,6 +823,15 @@ void UKochInventoryComponent::EmptyHandsAtOnce()
 	}
 	ActiveIndex = INDEX_NONE;
 	SetState(EKochHandsState::Empty);
+}
+
+UAnimMontage* UKochInventoryComponent::DrawMontageFor(const UKochWeaponData* Data) const
+{
+	if (!Data)
+	{
+		return nullptr;
+	}
+	return (Character && Character->GetFirstPersonBody() && Data->BodyDrawMontage) ? Data->BodyDrawMontage.Get() : Data->DrawMontage.Get();
 }
 
 void UKochInventoryComponent::PlayMontage(UAnimMontage* Montage, float Rate) const

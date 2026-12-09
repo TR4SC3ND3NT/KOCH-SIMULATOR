@@ -16,6 +16,8 @@ class UAnimInstance;
 class UAnimMontage;
 class USoundBase;
 class UTexture2D;
+class UMaterialInterface;
+class UStaticMesh;
 
 /** Trigger behaviour; a weapon cycles through the modes listed in its data (key B). */
 UENUM(BlueprintType)
@@ -35,6 +37,10 @@ struct FKochGunSounds
 	/** Muzzle blast as heard at the gun (3D at the muzzle, long attenuation). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Shot")
 	TObjectPtr<USoundBase> Close;
+
+	/** Low-end punch layered under Close: the chest thump of the blast (optional). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Shot")
+	TObjectPtr<USoundBase> Punch;
 
 	/** Bolt, spring and brass of the action; short range, so only the shooter and people nearby hear it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Shot")
@@ -72,6 +78,69 @@ struct FKochGunSounds
 	/** Spare rounds picked up. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
 	TObjectPtr<USoundBase> AmmoPickup;
+
+	/** Spent case landing (first bounce of each case). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
+	TObjectPtr<USoundBase> ShellTink;
+};
+
+/** What a shot looks like: muzzle flash sprite, smoke after a burst, and the occasional tracer. */
+USTRUCT(BlueprintType)
+struct FKochGunEffects
+{
+	GENERATED_BODY()
+
+	/** Additive flash sprites; one is picked at random per shot (with a random size), shown for MuzzleFlashTime. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Muzzle")
+	TArray<TObjectPtr<UMaterialInterface>> MuzzleFlashes;
+
+	/** Flash sprite size range (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Muzzle")
+	FVector2D MuzzleFlashSize = FVector2D(14.0, 24.0);
+
+	/** Wisp of smoke at the muzzle after a burst of SmokeAfterShots rounds or more (scalar param StartTime is set). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Muzzle")
+	TObjectPtr<UMaterialInterface> Smoke;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Muzzle", meta=(ClampMin=1))
+	int32 SmokeAfterShots = 3;
+
+	/** Unlit HDR streak; every TracerEvery-th round (0: none). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Tracer")
+	TObjectPtr<UMaterialInterface> Tracer;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Tracer", meta=(ClampMin=0))
+	int32 TracerEvery = 0;
+
+	/** Unit streak shape: a 100 cm cylinder along Z (the engine cylinder), scaled to TracerLength x TracerWidth. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Tracer")
+	TObjectPtr<UStaticMesh> TracerMesh;
+
+	/** Streak length and thickness (cm). Short and thin: a glint, not a laser. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Tracer", meta=(Units="cm"))
+	float TracerLength = 90.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Tracer", meta=(Units="cm"))
+	float TracerWidth = 0.6f;
+};
+
+/** How the gun sits on a body (true first person and third person): socket on the hand and the offset from it. */
+USTRUCT(BlueprintType)
+struct FKochWeaponGrip
+{
+	GENERATED_BODY()
+
+	/** Body socket / bone the gun's world mesh attaches to; the first one that exists on the body is used. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	TArray<FName> HandSockets = { FName("weapon_r"), FName("HandGrip_R") };
+
+	/** Gun mesh relative to that socket (cm, degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FTransform Offset;
+
+	/** Where the left hand holds the gun, relative to the gun mesh when it has no "LeftHandIK" socket (cm, degrees). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FTransform LeftHand = FTransform(FVector(25.0, 0.0, 2.0));
 };
 
 /** Procedural first-person handling for guns without (enough) clips: the weapon dips and shifts during a reload,
@@ -157,6 +226,24 @@ public:
 	/** Weapon dip / per-round jolt where there is no clip for it. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
 	FKochHandlingMotion Handling;
+
+	/** True first person: the body plays these on its UpperBody slot instead of the arms-rig montages above. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation|Body")
+	TObjectPtr<UAnimMontage> BodyFireMontage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation|Body")
+	TObjectPtr<UAnimMontage> BodyReloadMontage;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation|Body")
+	TObjectPtr<UAnimMontage> BodyDrawMontage;
+
+	/** Attachment to the hero's body (true first person) and the left-hand grip for IK. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+	FKochWeaponGrip Grip;
+
+	/** Muzzle flash, smoke, tracers. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Effects")
+	FKochGunEffects Effects;
 
 	/** Seconds from the slot key to the first possible shot (raise from the hip/sling). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling", meta=(ClampMin=0, ClampMax=3, Units="s"))

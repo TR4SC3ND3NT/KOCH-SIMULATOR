@@ -126,4 +126,12 @@ public:
 	float GetHitDamage() const { return HitDamage; }
 	TSubclassOf<UDamageType> GetHitDamageType() const { return HitDamageType; }
 
+	/** Flight speed (cm/s), set by the weapon right after spawning: a real round, not the template's foam dart. */
+	void SetSpeed(float Speed);
+
+protected:
+
+	/** Bullets are not seen in flight (tracers are drawn by UKochGunFxSubsystem): the template's foam mesh is hidden. */
+	UPROPERTY(EditAnywhere, Category="Projectile")
+	bool bHideMesh = true;
 };

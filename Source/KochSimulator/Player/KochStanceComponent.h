@@ -46,6 +46,13 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Stance")
 	void ToggleCrouch();
 
+	/** Crouch key down / up: hold-to-crouch, or a toggle when koch.CrouchToggle is 1. */
+	UFUNCTION(BlueprintCallable, Category="Stance")
+	void PressCrouch();
+
+	UFUNCTION(BlueprintCallable, Category="Stance")
+	void ReleaseCrouch();
+
 	/** Aiming needs a weapon in hand; the owner reports draw / holster / death here. */
 	void SetWeaponReady(bool bReady);
 
@@ -205,6 +212,7 @@ private:
 	/** What the player is holding down. */
 	bool bWantsAim = false;
 	bool bWantsSprint = false;
+	bool bCrouchHeld = false;
 
 	/** What is actually happening. */
 	bool bAiming = false;

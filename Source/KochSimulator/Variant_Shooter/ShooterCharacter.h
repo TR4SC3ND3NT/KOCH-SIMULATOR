@@ -17,6 +17,7 @@ class UKochStanceComponent;
 class UKochViewMotionComponent;
 class UKochInventoryComponent;
 class UKochGuitarCaseComponent;
+class USoundBase;
 struct FKochRecoilSpec;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBulletCountUpdatedDelegate, int32, MagazineSize, int32, Bullets);
@@ -104,6 +105,29 @@ protected:
 	/** Name of the third person mesh weapon socket */
 	UPROPERTY(EditAnywhere, Category ="Weapons")
 	FName ThirdPersonWeaponSocket = FName("HandGrip_R");
+
+	/** True first person: the camera sits in the body's head and the body holds the world gun (also on when the
+	 *  arms-only first-person mesh has no mesh asset). Off: the template's arms rig with its own first-person gun. */
+	UPROPERTY(EditAnywhere, Category ="Weapons")
+	bool bTrueFirstPerson = false;
+
+	/** Played (2D, quiet) when the player's round lands on someone; headshots have their own. */
+	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback")
+	TObjectPtr<USoundBase> HitConfirmSound;
+
+	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback")
+	TObjectPtr<USoundBase> HeadshotConfirmSound;
+
+	/** Played when the player's hit kills. */
+	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback")
+	TObjectPtr<USoundBase> KillConfirmSound;
+
+	/** Small camera punch on a kill (scale of UKochCameraPunchShake; 0: none). */
+	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback", meta = (ClampMin = 0, ClampMax = 2))
+	float KillPunchScale = 0.5f;
+
+	/** Hit confirms closer together than this are one (a shotgun's pellets give one tick). */
+	double LastHitConfirmTime = -1.0;
 
 	/** Max distance to use for aim traces */
 	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0, ClampMax = 100000, Units = "cm"))
@@ -236,6 +260,9 @@ public:
 	/** Reload progress: procedural dip / round-in jolt for guns that ask for it in their data */
 	virtual void OnWeaponReloadStep(const AShooterWeapon* Weapon, EKochReloadStep Step) override;
 
+	/** The body mesh in true first person (bTrueFirstPerson, or no arms-only mesh), else null */
+	virtual USkeletalMeshComponent* GetFirstPersonBody() const override;
+
 	/** Calculates and returns the aim location for the weapon */
 	virtual FVector GetWeaponTargetLocation() override;
 
@@ -272,6 +299,9 @@ public:
 
 	/** True if anything is in hand or being drawn / put away (LMB uses it instead of dropping a review mark) */
 	bool HasWeaponDrawn() const;
+
+	/** This player's hit landed (UKochHealthComponent reports every hit through KochHitConfirm::Report): tick / kill sound and punch. */
+	void NotifyDamageDealt(const struct FKochDamageInfo& Info);
 
 	/** Slots and what is in hand */
 	UKochInventoryComponent* GetInventory() const { return InventoryComponent; }
