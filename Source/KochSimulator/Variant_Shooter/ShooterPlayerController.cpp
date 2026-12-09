@@ -83,7 +83,7 @@ void AShooterPlayerController::SetupInputComponent()
 
 		// review marks: raw keys that do not consume the press, so LMB still reaches the pawn's IA_Shoot
 		InputComponent->BindKey(EKeys::LeftMouseButton, IE_Pressed, this, &AShooterPlayerController::OnReviewClick).bConsumeInput = false;
-		InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, ReviewMarks.Get(), &UKochReviewMarksComponent::RemoveLastMark).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::RightMouseButton, IE_Pressed, this, &AShooterPlayerController::OnReviewRightClick).bConsumeInput = false;
 
 		// interaction prompt: E uses what the HUD shows (staff: talk)
 		InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AShooterPlayerController::OnInteractKey).bConsumeInput = false;
@@ -205,6 +205,15 @@ void AShooterPlayerController::OnInteractKey()
 	if (UKochInteractionSubsystem* Interaction = UKochInteractionSubsystem::Get(this))
 	{
 		Interaction->Interact();
+	}
+}
+
+void AShooterPlayerController::OnReviewRightClick()
+{
+	const AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(GetPawn());
+	if (!ShooterCharacter || !ShooterCharacter->HasWeaponDrawn())
+	{
+		ReviewMarks->RemoveLastMark();
 	}
 }
 

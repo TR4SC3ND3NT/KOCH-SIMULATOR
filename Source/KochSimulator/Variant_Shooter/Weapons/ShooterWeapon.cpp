@@ -21,6 +21,8 @@
 #include "KochKillFeedSubsystem.h"
 #include "KochSimulator.h"
 #include "Sound/SoundBase.h"
+#include "Combat/KochBallisticsSubsystem.h"
+#include "Components/PointLightComponent.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -44,6 +46,16 @@ AShooterWeapon::AShooterWeapon()
 	ThirdPersonMesh->SetCollisionProfileName(FName("NoCollision"));
 	ThirdPersonMesh->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
 	ThirdPersonMesh->bOwnerNoSee = true;
+
+	// muzzle flash light: off until a shot, no shadows (it lives for a few frames)
+	MuzzleLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("Muzzle Light"));
+	MuzzleLight->SetupAttachment(FirstPersonMesh);
+	MuzzleLight->SetIntensityUnits(ELightUnits::Candelas);
+	MuzzleLight->SetIntensity(700.0f);
+	MuzzleLight->SetAttenuationRadius(900.0f);
+	MuzzleLight->SetLightColor(FLinearColor(1.0f, 0.72f, 0.42f));
+	MuzzleLight->SetCastShadows(false);
+	MuzzleLight->SetVisibility(false);
 }
 
 void AShooterWeapon::BeginPlay()
@@ -75,6 +87,9 @@ void AShooterWeapon::BeginPlay()
 		Model->RegisterComponent();
 		ThirdPersonMesh->SetVisibility(false, false);
 	}
+
+	// the muzzle socket name is Blueprint data, so the light can only be placed now
+	MuzzleLight->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, MuzzleSocketName);
 }
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -84,6 +99,7 @@ void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
 	// clear the refire and reload timers
 	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
 	GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+	GetWorld()->GetTimerManager().ClearTimer(MuzzleFlashTimer);
 }
 
 void AShooterWeapon::OnOwnerDestroyed(AActor* DestroyedActor)
@@ -197,37 +213,45 @@ void AShooterWeapon::FireCooldownExpired()
 
 void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 {
-	// get the projectile transform
-	const FTransform ProjectileTransform = CalculateProjectileSpawnTransform(TargetLocation);
-	
-	// spawn the projectile(s): shotguns fire several pellets spread in a cone around the aim direction
-	FActorSpawnParameters SpawnParams;
-	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-	SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
-	SpawnParams.Owner = GetOwner();
-	SpawnParams.Instigator = PawnOwner;
-
-	const FVector AimDir = ProjectileTransform.GetRotation().GetForwardVector();
-	const FVector EyeLocation = PawnOwner->GetPawnViewLocation();
-	const FVector EyeDir = (TargetLocation - EyeLocation).GetSafeNormal();
-	for (int32 Pellet = 0; Pellet < ProjectilesPerShot; ++Pellet)
+	if (bUseBallistics)
 	{
-		if (bHitscan)
-		{
-			const bool bSpread = ProjectilesPerShot > 1 && PelletSpread > 0.0f;
-			FireHitscan(EyeLocation, bSpread ? FMath::VRandCone(EyeDir, FMath::DegreesToRadians(PelletSpread)) : EyeDir);
-			continue;
-		}
+		// player: simulated bullet (drop, penetration, hit zones)
+		FireBullet(TargetLocation);
+	}
+	else
+	{
+		// get the projectile transform
+		const FTransform ProjectileTransform = CalculateProjectileSpawnTransform(TargetLocation);
+		
+		// spawn the projectile(s): shotguns fire several pellets spread in a cone around the aim direction
+		FActorSpawnParameters SpawnParams;
+		SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+		SpawnParams.TransformScaleMethod = ESpawnActorScaleMethod::OverrideRootScale;
+		SpawnParams.Owner = GetOwner();
+		SpawnParams.Instigator = PawnOwner;
 
-		FTransform PelletTransform = ProjectileTransform;
-		if (ProjectilesPerShot > 1 && PelletSpread > 0.0f)
+		const FVector AimDir = ProjectileTransform.GetRotation().GetForwardVector();
+		const FVector EyeLocation = PawnOwner->GetPawnViewLocation();
+		const FVector EyeDir = (TargetLocation - EyeLocation).GetSafeNormal();
+		for (int32 Pellet = 0; Pellet < ProjectilesPerShot; ++Pellet)
 		{
-			PelletTransform.SetRotation(FMath::VRandCone(AimDir, FMath::DegreesToRadians(PelletSpread)).ToOrientationQuat());
-		}
-		if (AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(ProjectileClass, PelletTransform, SpawnParams))
-		{
-			Projectile->SetNoiseTag(NoiseOwnerTag);
-			Projectile->SetSourceWeapon(this);
+			if (bHitscan)
+			{
+				const bool bSpread = ProjectilesPerShot > 1 && PelletSpread > 0.0f;
+				FireHitscan(EyeLocation, bSpread ? FMath::VRandCone(EyeDir, FMath::DegreesToRadians(PelletSpread)) : EyeDir);
+				continue;
+			}
+
+			FTransform PelletTransform = ProjectileTransform;
+			if (ProjectilesPerShot > 1 && PelletSpread > 0.0f)
+			{
+				PelletTransform.SetRotation(FMath::VRandCone(AimDir, FMath::DegreesToRadians(PelletSpread)).ToOrientationQuat());
+			}
+			if (AShooterProjectile* Projectile = GetWorld()->SpawnActor<AShooterProjectile>(ProjectileClass, PelletTransform, SpawnParams))
+			{
+				Projectile->SetNoiseTag(NoiseOwnerTag);
+				Projectile->SetSourceWeapon(this);
+			}
 		}
 	}
 
@@ -241,8 +265,21 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	// play the firing montage
 	WeaponOwner->PlayFiringMontage(FiringMontage);
 
+	if (MuzzleFlashTime > 0.0f)
+	{
+		MuzzleLight->SetVisibility(true);
+		GetWorld()->GetTimerManager().SetTimer(MuzzleFlashTimer, this, &AShooterWeapon::EndMuzzleFlash, MuzzleFlashTime, false);
+	}
+
 	// add recoil
-	WeaponOwner->AddWeaponRecoil(FiringRecoil);
+	if (bUseBallistics)
+	{
+		WeaponOwner->AddWeaponKick(Recoil);
+	}
+	else
+	{
+		WeaponOwner->AddWeaponRecoil(FiringRecoil);
+	}
 
 	// eject the spent case
 	EjectShell();
@@ -296,6 +333,53 @@ void AShooterWeapon::FireHitscan(const FVector& Start, const FVector& Direction)
 	{
 		Component->AddImpulseAtLocation(Direction * 100.0f, Hit.ImpactPoint);
 	}
+}
+
+void AShooterWeapon::FireBullet(const FVector& TargetLocation)
+{
+	UKochBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<UKochBallisticsSubsystem>();
+	if (!Ballistics || !PawnOwner)
+	{
+		return;
+	}
+
+	FVector Start = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
+
+	// a muzzle pushed through a wall must not shoot past it: fire from the eyes instead
+	FVector EyeLocation;
+	FRotator EyeRotation;
+	PawnOwner->GetActorEyesViewPoint(EyeLocation, EyeRotation);
+
+	FHitResult Blocked;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(KochMuzzleCheck), true, PawnOwner);
+	if (GetWorld()->LineTraceSingleByChannel(Blocked, EyeLocation, Start, Koch::BulletChannel, Params))
+	{
+		Start = EyeLocation;
+	}
+
+	// spread = (resting spread + heat from recent shots) x the holder's stance; heat cools between shots
+	const float SinceLastShot = GetWorld()->GetTimeSeconds() - TimeOfLastShot;
+	SpreadHeat = FMath::Max(0.0f, SpreadHeat - Recoil.SpreadCoolRate * SinceLastShot);
+	const float Spread = (AimVariance + SpreadHeat) * WeaponOwner->GetWeaponSpreadScale();
+	SpreadHeat = FMath::Min(Recoil.MaxSpreadHeat, SpreadHeat + Recoil.SpreadPerShot);
+
+	FVector Direction = (TargetLocation - Start).GetSafeNormal();
+	if (Spread > 0.0f)
+	{
+		Direction = FMath::VRandCone(Direction, FMath::DegreesToRadians(Spread));
+	}
+
+	Ballistics->FireBullet(BulletSpec, Start, Direction, PawnOwner, NoiseOwnerTag);
+}
+
+FVector AShooterWeapon::GetSightLocation() const
+{
+	return FirstPersonMesh->GetSocketTransform(MuzzleSocketName).TransformPosition(SightOffset);
+}
+
+void AShooterWeapon::EndMuzzleFlash()
+{
+	MuzzleLight->SetVisibility(false);
 }
 
 void AShooterWeapon::StartReload()

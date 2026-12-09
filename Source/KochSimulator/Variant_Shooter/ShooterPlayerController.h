@@ -118,6 +118,9 @@ protected:
 	/** E: uses what the interaction prompt shows */
 	void OnInteractKey();
 
+	/** Right mouse: removes the last review mark unless a weapon is drawn (then it aims) */
+	void OnReviewRightClick();
+
 public:
 
 	/** Assigns a team ID to this player */
