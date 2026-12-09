@@ -1,0 +1,527 @@
+// See KochGateEncounter.h.
+
+#include "AI/KochGateEncounter.h"
+#include "AI/KochAlertSubsystem.h"
+#include "AI/KochAwarenessComponent.h"
+#include "AI/KochDifficultySubsystem.h"
+#include "AI/KochEnemyCharacter.h"
+#include "AI/KochNavigation.h"
+#include "World/KochCheckpointSubsystem.h"
+#include "Narrative/KochNarrativeSubsystem.h"
+#include "Player/KochEquippable.h"
+#include "ShooterProjectile.h"
+#include "ShooterWeapon.h"
+#include "AIController.h"
+#include "Components/BoxComponent.h"
+#include "Components/PointLightComponent.h"
+#include "Engine/Scene.h"
+#include "Components/SceneComponent.h"
+#include "Engine/World.h"
+#include "Kismet/GameplayStatics.h"
+#include "Perception/AIPerceptionSystem.h"
+#include "Perception/AISense_Sight.h"
+#include "Sound/SoundBase.h"
+#include "TimerManager.h"
+#include "KochSimulator.h"
+
+namespace
+{
+	constexpr float KochGateUpdateInterval = 0.1f;    // s
+	constexpr float KochGateArriveSlack = 80.0f;      // cm beyond QuestionDistance that counts as "arrived"
+	constexpr float KochGateGuardNavRadius = 2500.0f; // cm of navmesh around the guard
+	const FName KochGateRefusedEvent(TEXT("Gate.Refused"));
+	const FName KochGateQuestioningEvent(TEXT("Gate.Questioning"));
+	const FName KochGateWonEvent(TEXT("Gate.Won"));
+	const FName KochGateFailedEvent(TEXT("Gate.Failed"));
+}
+
+AKochGateEncounter::AKochGateEncounter()
+{
+	PrimaryActorTick.bCanEverTick = false;
+
+	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	RootComponent = Root;
+
+	RefuseTrigger = CreateDefaultSubobject<UBoxComponent>(TEXT("RefuseTrigger"));
+	RefuseTrigger->SetupAttachment(Root);
+	RefuseTrigger->SetRelativeLocation(FVector(0.0, 170.0, 100.0));
+	RefuseTrigger->InitBoxExtent(FVector(110.0, 160.0, 120.0));
+	RefuseTrigger->SetCollisionProfileName(TEXT("Trigger"));
+	RefuseTrigger->SetCanEverAffectNavigation(false);
+
+	// Blocks pawns only: sight, bullets and the camera pass through.
+	PassageBlocker = CreateDefaultSubobject<UBoxComponent>(TEXT("PassageBlocker"));
+	PassageBlocker->SetupAttachment(Root);
+	PassageBlocker->SetRelativeLocation(FVector(-255.0, 0.0, 150.0));
+	PassageBlocker->InitBoxExtent(FVector(345.0, 15.0, 150.0));
+	PassageBlocker->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	PassageBlocker->SetCollisionObjectType(ECC_WorldStatic);
+	PassageBlocker->SetCollisionResponseToAllChannels(ECR_Ignore);
+	PassageBlocker->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	PassageBlocker->SetCanEverAffectNavigation(false);
+
+	StatusLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("StatusLight"));
+	StatusLight->SetupAttachment(Root);
+	StatusLight->SetRelativeLocation(FVector(0.0, 30.0, 130.0));
+	StatusLight->SetIntensityUnits(ELightUnits::Candelas);
+	StatusLight->SetIntensity(40.0f);
+	StatusLight->SetAttenuationRadius(300.0f);
+	StatusLight->SetCastShadows(false);
+	StatusLight->SetVisibility(false);
+
+	GuardPost = CreateDefaultSubobject<USceneComponent>(TEXT("GuardPost"));
+	GuardPost->SetupAttachment(Root);
+	GuardPost->SetRelativeLocation(FVector(520.0, 80.0, 100.0));
+
+	TurnstileSpeaker = NSLOCTEXT("KochGate", "TurnstileSpeaker", "Turnstile");
+	RefuseLine = NSLOCTEXT("KochGate", "RefuseLine", "TODO_LORE: turnstile display, access denied");
+	GuardSpeaker = NSLOCTEXT("KochGate", "GuardSpeaker", "Guard");
+	ApproachLine = NSLOCTEXT("KochGate", "ApproachLine", "TODO_LORE: guard steps out of the booth and calls him over");
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question1", "TODO_LORE: guard asks for his pass"));
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question2", "TODO_LORE: guard tells him to take the mask off"));
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question3", "TODO_LORE: guard asks what is in the guitar case"));
+	WarningLine = NSLOCTEXT("KochGate", "WarningLine", "TODO_LORE: guard warns him to stay where he is");
+	FailLine = NSLOCTEXT("KochGate", "FailLine", "TODO_LORE: guard draws his pistol and shouts");
+	WinObjective = NSLOCTEXT("KochGate", "WinObjective", "TODO_LORE: objective after the gate (get through the alley to Block C)");
+
+	DrawDelay.Add(EKochDifficulty::Easy, 1.5f);
+	DrawDelay.Add(EKochDifficulty::Medium, 1.0f);
+	DrawDelay.Add(EKochDifficulty::Hard, 0.6f);
+}
+
+void AKochGateEncounter::BeginPlay()
+{
+	Super::BeginPlay();
+	RefuseTrigger->OnComponentBeginOverlap.AddDynamic(this, &AKochGateEncounter::HandleTriggerOverlap);
+	if (UKochCheckpointSubsystem* Checkpoints = UKochCheckpointSubsystem::Get(this))
+	{
+		RespawnHandle = Checkpoints->OnPlayerRespawned.AddUObject(this, &AKochGateEncounter::HandlePlayerRespawned);
+	}
+	PassageBlocker->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+	SetLight(RefuseColor, false);
+	SpawnGuard();
+	GetWorldTimerManager().SetTimer(UpdateTimer, this, &AKochGateEncounter::Update, KochGateUpdateInterval, true);
+}
+
+void AKochGateEncounter::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	GetWorldTimerManager().ClearTimer(UpdateTimer);
+	GetWorldTimerManager().ClearTimer(DrawTimer);
+	if (UKochCheckpointSubsystem* Checkpoints = UKochCheckpointSubsystem::Get(this))
+	{
+		Checkpoints->OnPlayerRespawned.Remove(RespawnHandle);
+	}
+	Super::EndPlay(EndPlayReason);
+}
+
+APawn* AKochGateEncounter::GetPlayer() const
+{
+	return UGameplayStatics::GetPlayerPawn(this, 0);
+}
+
+////////////////////////////////////////////////////////////////////
+// Guard
+
+void AKochGateEncounter::SpawnGuard()
+{
+	if (!GuardClass)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("%s: no GuardClass, the gate encounter is off."), *GetName());
+		return;
+	}
+	FActorSpawnParameters Params;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
+	AKochEnemyCharacter* NewGuard = GetWorld()->SpawnActor<AKochEnemyCharacter>(GuardClass, GuardPost->GetComponentLocation(),
+		FRotator(0.0, GuardPost->GetComponentRotation().Yaw, 0.0), Params);
+	if (!NewGuard)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("%s: could not spawn the gate guard."), *GetName());
+		return;
+	}
+	if (!NewGuard->GetController())
+	{
+		NewGuard->SpawnDefaultController();
+	}
+	NewGuard->SetCalmWalkSpeed(GuardWalkSpeed);
+	NewGuard->ApplyCrowdOptimizations();
+	NewGuard->SetAnchorLocation(GuardPost->GetComponentLocation());
+	NewGuard->OnEnemyDamaged.AddUObject(this, &AKochGateEncounter::HandleGuardDamaged);
+	UKochAwarenessComponent* Awareness = NewGuard->GetAwareness();
+	Awareness->SetPassive(true);
+	Awareness->OnProvoked.AddUObject(this, &AKochGateEncounter::HandleGuardProvoked);
+	KochNavigation::AddInvoker(*NewGuard, KochGateGuardNavRadius);
+	if (APawn* Player = GetPlayer())
+	{
+		// The sight sense starts with the first enemy; a player pawn that existed before is not picked up by itself.
+		UAIPerceptionSystem::RegisterPerceptionStimuliSource(this, UAISense_Sight::StaticClass(), Player);
+	}
+	Guard = NewGuard;
+}
+
+void AKochGateEncounter::DestroyGuard()
+{
+	if (AKochEnemyCharacter* OldGuard = Guard.Get())
+	{
+		OldGuard->OnEnemyDamaged.RemoveAll(this);
+		OldGuard->GetAwareness()->OnProvoked.RemoveAll(this);
+		if (AController* Controller = OldGuard->GetController())
+		{
+			Controller->Destroy();
+		}
+		OldGuard->Destroy();
+	}
+	Guard.Reset();
+}
+
+void AKochGateEncounter::FollowPlayer(const APawn& Player)
+{
+	if (AKochEnemyCharacter* CurrentGuard = Guard.Get())
+	{
+		const FVector PlayerLocation = Player.GetActorLocation();
+		const FVector Away = (CurrentGuard->GetActorLocation() - PlayerLocation).GetSafeNormal2D();
+		CurrentGuard->SetAnchorLocation(PlayerLocation + Away * QuestionDistance); // the awareness goal while Unaware
+	}
+}
+
+////////////////////////////////////////////////////////////////////
+// Flow
+
+void AKochGateEncounter::HandleTriggerOverlap(UPrimitiveComponent* OverlappedComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp,
+	int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
+{
+	const APawn* Pawn = Cast<APawn>(OtherActor);
+	if (State != EKochGateState::Idle || !Pawn || !Pawn->IsPlayerControlled() || !Guard.IsValid())
+	{
+		return;
+	}
+	SetState(EKochGateState::Refused);
+	SetLight(RefuseColor, true);
+	PlayGateSound(RefuseSound);
+	Say(TurnstileSpeaker, RefuseLine);
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->NotifyStoryEvent(KochGateRefusedEvent);
+	}
+}
+
+void AKochGateEncounter::Update()
+{
+	// Level stand-ins stream in with their cell: hide them whenever they show up.
+	for (const TSoftObjectPtr<AActor>& Soft : ReplacedActors)
+	{
+		AActor* StandIn = Soft.Get();
+		if (StandIn && !StandIn->IsHidden())
+		{
+			StandIn->SetActorHiddenInGame(true);
+			StandIn->SetActorEnableCollision(false);
+		}
+	}
+
+	AKochEnemyCharacter* CurrentGuard = Guard.Get();
+	if (State == EKochGateState::Won || !CurrentGuard)
+	{
+		return;
+	}
+	if (!CurrentGuard->IsAlive())
+	{
+		Win(bLastHitByGun);
+		return;
+	}
+	if (CurrentGuard->IsBlinded())
+	{
+		Incapacitate();
+		Win(false);
+		return;
+	}
+	APawn* Player = GetPlayer();
+	if (!Player)
+	{
+		return;
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	const double InState = Now - StateStartTime;
+	const float PlayerDistance = FVector::Dist2D(Player->GetActorLocation(), GetActorLocation());
+	switch (State)
+	{
+	case EKochGateState::Refused:
+		if (InState >= RefuseToApproachDelay)
+		{
+			Say(GuardSpeaker, ApproachLine);
+			if (AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController()))
+			{
+				Controller->SetFocus(Player); // walks out looking at him
+			}
+			SetState(EKochGateState::Approach);
+		}
+		break;
+
+	case EKochGateState::Approach:
+		if (PlayerDistance > GiveUpDistance)
+		{
+			// He left before the guard got to him: back to the post, the turnstile re-arms.
+			CurrentGuard->SetAnchorLocation(GuardPost->GetComponentLocation());
+			if (AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController()))
+			{
+				Controller->ClearFocus(EAIFocusPriority::Gameplay);
+			}
+			SetLight(RefuseColor, false);
+			SetState(EKochGateState::Idle);
+			break;
+		}
+		FollowPlayer(*Player);
+		if (FVector::Dist2D(CurrentGuard->GetActorLocation(), Player->GetActorLocation()) <= QuestionDistance + KochGateArriveSlack
+			|| InState >= ApproachTimeout)
+		{
+			SetState(EKochGateState::Questioning);
+			LineIndex = 0;
+			NextLineTime = Now;
+			bWarned = false;
+			if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+			{
+				Narrative->NotifyStoryEvent(KochGateQuestioningEvent);
+			}
+		}
+		break;
+
+	case EKochGateState::Questioning:
+		if (PlayerDistance > FailDistance)
+		{
+			Fail(); // walked off
+			break;
+		}
+		if (PlayerDistance > WarnDistance && !bWarned)
+		{
+			bWarned = true;
+			Say(GuardSpeaker, WarningLine);
+			NextLineTime = FMath::Max(NextLineTime, Now + LineInterval);
+		}
+		FollowPlayer(*Player);
+		if (Now >= NextLineTime)
+		{
+			if (LineIndex < QuestionLines.Num())
+			{
+				Say(GuardSpeaker, QuestionLines[LineIndex++]);
+				NextLineTime = Now + LineInterval;
+			}
+			else if (Now >= NextLineTime + Patience)
+			{
+				Fail(); // hesitated too long
+			}
+		}
+		break;
+
+	default:
+		break;
+	}
+}
+
+void AKochGateEncounter::SetState(EKochGateState NewState)
+{
+	State = NewState;
+	StateStartTime = GetWorld()->GetTimeSeconds();
+	UE_LOG(LogKochSimulator, Log, TEXT("Gate encounter: %s"), *UEnum::GetValueAsString(NewState));
+}
+
+void AKochGateEncounter::Fail()
+{
+	if (State == EKochGateState::Failed || State == EKochGateState::Won)
+	{
+		return;
+	}
+	SetState(EKochGateState::Failed);
+	SetLight(RefuseColor, true);
+	Say(GuardSpeaker, FailLine);
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->NotifyStoryEvent(KochGateFailedEvent);
+	}
+	const float* Delay = DrawDelay.Find(UKochDifficultySubsystem::GetCurrent(this));
+	GetWorldTimerManager().SetTimer(DrawTimer, this, &AKochGateEncounter::DrawAndEngage, FMath::Max(Delay ? *Delay : 1.0f, 0.05f), false);
+}
+
+void AKochGateEncounter::DrawAndEngage()
+{
+	AKochEnemyCharacter* CurrentGuard = Guard.Get();
+	APawn* Player = GetPlayer();
+	if (State != EKochGateState::Failed || !CurrentGuard || !CurrentGuard->IsAlive() || CurrentGuard->IsBlinded() || !Player)
+	{
+		return;
+	}
+	if (AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController()))
+	{
+		Controller->ClearFocus(EAIFocusPriority::Gameplay); // the fight tasks aim on their own
+	}
+	CurrentGuard->GetAwareness()->ForceEngage(Player);
+	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+	{
+		Alert->RaiseAlert(EKochAlertLevel::Alarm, Player->GetActorLocation(), CurrentGuard);
+	}
+}
+
+void AKochGateEncounter::Incapacitate()
+{
+	AKochEnemyCharacter* CurrentGuard = Guard.Get();
+	if (bIncapacitated || !CurrentGuard)
+	{
+		return;
+	}
+	// Pepper spray: doubled over and out of the fight for the rest of the run.
+	bIncapacitated = true;
+	GetWorldTimerManager().ClearTimer(DrawTimer);
+	CurrentGuard->GetAwareness()->SetPassive(true);
+	CurrentGuard->SetAnchorLocation(CurrentGuard->GetActorLocation());
+	if (AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController()))
+	{
+		Controller->StopMovement();
+		Controller->ClearFocus(EAIFocusPriority::Gameplay);
+	}
+	CurrentGuard->Crouch();
+}
+
+void AKochGateEncounter::Win(bool bLoud)
+{
+	if (State == EKochGateState::Won)
+	{
+		return;
+	}
+	SetState(EKochGateState::Won);
+	GetWorldTimerManager().ClearTimer(DrawTimer);
+	SetPassageOpen(true);
+	SetLight(OpenColor, true);
+	PlayGateSound(OpenSound);
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		if (!WinObjective.IsEmpty())
+		{
+			Narrative->SetObjective(WinObjective);
+		}
+		Narrative->NotifyStoryEvent(KochGateWonEvent);
+	}
+	AKochEnemyCharacter* CurrentGuard = Guard.Get();
+	if (bLoud)
+	{
+		if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+		{
+			Alert->RaiseAlert(EKochAlertLevel::Alarm, CurrentGuard ? CurrentGuard->GetActorLocation() : GetActorLocation(), this);
+		}
+	}
+	if (CurrentGuard && CurrentGuard->IsAlive())
+	{
+		if (AAIController* Controller = Cast<AAIController>(CurrentGuard->GetController()))
+		{
+			Controller->ClearFocus(EAIFocusPriority::Gameplay);
+		}
+	}
+}
+
+void AKochGateEncounter::ResetEncounter()
+{
+	GetWorldTimerManager().ClearTimer(DrawTimer);
+	DestroyGuard();
+	SetPassageOpen(false);
+	SetLight(RefuseColor, false);
+	State = EKochGateState::Idle;
+	StateStartTime = GetWorld()->GetTimeSeconds();
+	LineIndex = 0;
+	bWarned = false;
+	bLastHitByGun = false;
+	bIncapacitated = false;
+	SpawnGuard();
+}
+
+////////////////////////////////////////////////////////////////////
+// Events
+
+void AKochGateEncounter::HandleGuardDamaged(AKochEnemyCharacter* Enemy, float Damage, AController* DamageInstigator, AActor* Causer)
+{
+	bLastHitByGun = IsGunDamage(Causer);
+	if (State == EKochGateState::Won || !Enemy)
+	{
+		return;
+	}
+	if (!Enemy->IsAlive())
+	{
+		Win(bLastHitByGun);
+		return;
+	}
+	if (State != EKochGateState::Failed && !Enemy->IsBlinded())
+	{
+		Fail(); // wounded, not stopped
+	}
+}
+
+void AKochGateEncounter::HandleGuardProvoked(UKochAwarenessComponent* Source, const FVector& NoiseLocation)
+{
+	if (State != EKochGateState::Won && !bIncapacitated)
+	{
+		Fail(); // shots near the gate
+	}
+}
+
+void AKochGateEncounter::HandlePlayerRespawned(APawn* NewPawn)
+{
+	if (State != EKochGateState::Won)
+	{
+		ResetEncounter();
+	}
+}
+
+bool AKochGateEncounter::IsGunDamage(const AActor* Causer)
+{
+	if (!Causer)
+	{
+		return false;
+	}
+	if (Causer->IsA<AShooterWeapon>() || Causer->IsA<AShooterProjectile>())
+	{
+		return true;
+	}
+	if (const IKochEquippable* Item = Cast<IKochEquippable>(Causer))
+	{
+		const EKochItemSlot Slot = Item->GetItemSlot();
+		return Slot == EKochItemSlot::Primary || Slot == EKochItemSlot::Sidearm;
+	}
+	return Causer->IsA<APawn>(); // UKochBallisticsSubsystem passes the shooting pawn as the causer
+}
+
+////////////////////////////////////////////////////////////////////
+// Presentation
+
+void AKochGateEncounter::SetLight(const FLinearColor& Color, bool bOn)
+{
+	StatusLight->SetLightColor(Color);
+	StatusLight->SetVisibility(bOn);
+}
+
+void AKochGateEncounter::SetPassageOpen(bool bOpen)
+{
+	PassageBlocker->SetCollisionEnabled(bOpen ? ECollisionEnabled::NoCollision : ECollisionEnabled::QueryAndPhysics);
+	for (const TSoftObjectPtr<AActor>& Soft : PassageActors)
+	{
+		if (AActor* Blocker = Soft.Get())
+		{
+			Blocker->SetActorEnableCollision(!bOpen);
+		}
+	}
+}
+
+void AKochGateEncounter::Say(const FText& Speaker, const FText& Line)
+{
+	if (Line.IsEmpty())
+	{
+		return;
+	}
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->ShowSubtitle(Speaker, Line, 0.0f);
+	}
+}
+
+void AKochGateEncounter::PlayGateSound(USoundBase* Sound) const
+{
+	if (Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, StatusLight->GetComponentLocation(), 1.0f, 1.0f, 0.0f, SoundAttenuation);
+	}
+}
