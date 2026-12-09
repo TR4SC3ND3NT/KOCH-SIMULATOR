@@ -970,6 +970,19 @@ bool UKochPopulationSubsystem::IsGateBeatActive() const
 		|| GateState == EKochGateState::Questioning;
 }
 
+void UKochPopulationSubsystem::ClearGuardsNear(const FVector& Location, float Radius)
+{
+	for (const TWeakObjectPtr<AKochGuardSpawner>& Weak : Spawners)
+	{
+		AKochGuardSpawner* Spawner = Weak.Get();
+		if (Spawner && FVector::Dist(Spawner->GetActorLocation(), Location) < Radius)
+		{
+			DespawnGuard(*Spawner);
+			Spawner->bKilled = true; // stays away for this run
+		}
+	}
+}
+
 void UKochPopulationSubsystem::BarkFallBack(const AActor& Speaker)
 {
 	Bark(static_cast<uint8>(EKochPopBark::FallBack), Speaker);

@@ -39,6 +39,9 @@ public:
 	 */
 	static bool IsPlayerShielded(const UObject* WorldContextObject);
 
+	/** Removes spawned guards near Location for the rest of the run (boss arena: a duel, not a crowd). */
+	void ClearGuardsNear(const FVector& Location, float Radius);
+
 	/** "Falling back" bark (hurt enemy), throttled like the others. */
 	void BarkFallBack(const AActor& Speaker);
 
