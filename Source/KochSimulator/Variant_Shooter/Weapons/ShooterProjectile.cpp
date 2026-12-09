@@ -15,6 +15,7 @@
 #include "KochKillFeedSubsystem.h"
 #include "ShooterWeapon.h"
 #include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
 
 AShooterProjectile::AShooterProjectile()
 {
@@ -45,6 +46,27 @@ void AShooterProjectile::BeginPlay()
 	
 	// ignore the pawn that shot this projectile
 	CollisionComponent->IgnoreActorWhenMoving(GetInstigator(), true);
+
+	if (bHideMesh)
+	{
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(this);
+		for (UStaticMeshComponent* Mesh : Meshes)
+		{
+			Mesh->SetVisibility(false);
+		}
+	}
+}
+
+void AShooterProjectile::SetSpeed(float Speed)
+{
+	if (Speed <= 0.0f)
+	{
+		return;
+	}
+	ProjectileMovement->InitialSpeed = Speed;
+	ProjectileMovement->MaxSpeed = Speed;
+	ProjectileMovement->bShouldBounce = false;   // a round does not bounce like the foam dart
+	ProjectileMovement->Velocity = ProjectileMovement->Velocity.GetSafeNormal() * Speed;
 }
 
 void AShooterProjectile::EndPlay(EEndPlayReason::Type EndPlayReason)

@@ -43,6 +43,45 @@ class KOCHSIMULATOR_API AShooterWeapon : public AActor
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	UPointLightComponent* MuzzleLight;
 
+	/** Flash sprite and post-burst smoke at the muzzle */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<class UKochMuzzleFxComponent> MuzzleFx;
+
+protected:
+
+	/** Optional static model drawn instead of the first-person skeletal mesh (which keeps providing the sockets). */
+	UPROPERTY(EditAnywhere, Category="Mesh")
+	TObjectPtr<UStaticMesh> FirstPersonModel;
+
+	/** Places FirstPersonModel relative to the first-person skeletal mesh. */
+	UPROPERTY(EditAnywhere, Category="Mesh")
+	FTransform FirstPersonModelTransform;
+
+	/** The real muzzle relative to MuzzleSocketName (socket space, cm): a model on a template skeleton rarely ends exactly there. */
+	UPROPERTY(EditAnywhere, Category="Aim")
+	FVector MuzzleSocketOffset = FVector::ZeroVector;
+
+	/** Flight speed of spawned projectiles (cm/s; 0 keeps the projectile's own). Enemy pistols ~25000: a round, not a foam dart. */
+	UPROPERTY(EditAnywhere, Category="Ammo", meta=(ClampMin=0, Units="cm/s"))
+	float ProjectileSpeed = 25000.0f;
+
+	/** Guns without data (enemies): every n-th round draws a tracer with the shared effects (0: never). */
+	UPROPERTY(EditAnywhere, Category="Effects", meta=(ClampMin=0))
+	int32 TracerEveryWithoutData = 3;
+
+	/** Rounds since the trigger went down (smoke after a burst) and since spawn (tracer cadence). */
+	int32 ShotsInBurst = 0;
+	int32 ShotCounter = 0;
+
+	/** The holder is a true-first-person body: its world gun mesh is the one everybody, the owner included, sees. */
+	bool bBodyView = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> FirstPersonModelComponent;
+
+	UPROPERTY(Transient)
+	TObjectPtr<class UStaticMeshComponent> ThirdPersonModelComponent;
+
 protected:
 
 	/** Cast pointer to the weapon owner */
@@ -319,7 +358,7 @@ protected:
 	/** One instant shot along Direction from the shooter's eyes; applies point damage to a hit character. */
 	void FireHitscan(const FVector& Start, const FVector& Direction);
 	/** Fire one simulated round towards the target location (bUseBallistics); ProjectilesPerShot pellets in a PelletSpread cone */
-	void FireBullet(const FVector& TargetLocation);
+	FVector FireBullet(const FVector& TargetLocation);
 
 	/** Switches the muzzle light off again */
 	void EndMuzzleFlash();
@@ -337,6 +376,21 @@ public:
 
 	/** World location of the sight point on the first person mesh (see SightOffset) */
 	FVector GetSightLocation() const;
+
+	/** The muzzle the rounds leave from: socket of the gameplay gun mesh plus MuzzleSocketOffset. */
+	FTransform GetMuzzleTransform() const;
+
+	/** Where the left hand holds the gun (world): a "LeftHandIK" socket on the visible mesh, else WeaponData->Grip.LeftHand. */
+	UFUNCTION(BlueprintPure, Category="Weapon")
+	FTransform GetLeftHandIKTransform() const;
+
+	/** The mesh everything is measured on: the world mesh in true first person / for AI, else the first-person one. */
+	USkeletalMeshComponent* GetGameplayMesh() const;
+
+	/** Testing aid (koch.WeaponTune): live sight / muzzle offsets while aiming, to copy the values into the setup script. */
+	void SetTuning(const FVector* InSightOffset, const FVector* InMuzzleOffset);
+	FVector GetSightOffset() const { return SightOffset; }
+	FVector GetMuzzleSocketOffset() const { return MuzzleSocketOffset; }
 
 	/** Returns the first person mesh */
 	UFUNCTION(BlueprintPure, Category="Weapon")
@@ -393,4 +447,14 @@ protected:
 	int32 ReserveAmmo = 0;
 
 	bool bDropped = false;
+
+	/** Effects of this gun: its data's, else the ones shared by the first data-driven gun (enemies). Null: none yet. */
+	const FKochGunEffects* GetEffects() const;
+
+	/** First bounce of a spent case: brass tink. */
+	UFUNCTION()
+	void OnShellHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit);
+
+	/** The trigger went up after a string of rounds: smoke wisp. */
+	void EndBurst();
 };

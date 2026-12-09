@@ -26,6 +26,44 @@
 #include "Weapons/KochGunAudio.h"
 #include "Weapons/KochWeaponPickups.h"
 #include "ShooterNPC.h"
+#include "ShooterCharacter.h"
+#include "Weapons/KochGunFx.h"
+#include "Weapons/KochInventoryComponent.h"
+#include "HAL/IConsoleManager.h"
+
+namespace KochWeaponTune
+{
+	/** koch.WeaponTune [sight|muzzle X Y Z]: live offsets of the gun in hand (socket space, cm); prints the current ones. */
+	void Run(const TArray<FString>& Args, UWorld* World)
+	{
+		const AShooterCharacter* Player = Cast<AShooterCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+		AShooterWeapon* Weapon = Player && Player->GetInventory() ? Player->GetInventory()->GetHeldWeapon() : nullptr;
+		if (!Weapon)
+		{
+			UE_LOG(LogKochSimulator, Warning, TEXT("koch.WeaponTune: no gun in hand"));
+			return;
+		}
+		if (Args.Num() >= 4)
+		{
+			const FVector Value(FCString::Atod(*Args[1]), FCString::Atod(*Args[2]), FCString::Atod(*Args[3]));
+			if (Args[0].Equals(TEXT("sight"), ESearchCase::IgnoreCase))
+			{
+				Weapon->SetTuning(&Value, nullptr);
+			}
+			else if (Args[0].Equals(TEXT("muzzle"), ESearchCase::IgnoreCase))
+			{
+				Weapon->SetTuning(nullptr, &Value);
+			}
+		}
+		UE_LOG(LogKochSimulator, Display, TEXT("koch.WeaponTune %s: sight_offset (%.2f, %.2f, %.2f), muzzle_socket_offset (%.2f, %.2f, %.2f)"),
+			*Weapon->GetClass()->GetName(), Weapon->GetSightOffset().X, Weapon->GetSightOffset().Y, Weapon->GetSightOffset().Z,
+			Weapon->GetMuzzleSocketOffset().X, Weapon->GetMuzzleSocketOffset().Y, Weapon->GetMuzzleSocketOffset().Z);
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs Command(TEXT("koch.WeaponTune"),
+		TEXT("Testing: koch.WeaponTune sight|muzzle X Y Z sets the held gun's aim-sight / muzzle offset live (cm, muzzle-socket space) and prints both."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Run));
+}
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -59,6 +97,9 @@ AShooterWeapon::AShooterWeapon()
 	MuzzleLight->SetLightColor(FLinearColor(1.0f, 0.72f, 0.42f));
 	MuzzleLight->SetCastShadows(false);
 	MuzzleLight->SetVisibility(false);
+
+	MuzzleFx = CreateDefaultSubobject<UKochMuzzleFxComponent>(TEXT("Muzzle Fx"));
+	MuzzleFx->SetupAttachment(RootComponent);
 }
 
 void AShooterWeapon::BeginPlay()
@@ -88,24 +129,158 @@ void AShooterWeapon::BeginPlay()
 		NPC->OnPawnDeath.AddDynamic(this, &AShooterWeapon::OnHolderDied);
 	}
 
+	// true first person: the owner sees the body and the gun in its hand, drawn like the body is drawn
+	const USkeletalMeshComponent* Body = WeaponOwner->GetFirstPersonBody();
+	bBodyView = Body != nullptr;
+
 	// attach the meshes to the owner
 	WeaponOwner->AttachWeaponMeshes(this);
 
-	if (ThirdPersonModel)
+	auto MakeModel = [this](UStaticMesh* Mesh, USkeletalMeshComponent* Parent, const FTransform& Transform)
 	{
 		UStaticMeshComponent* Model = NewObject<UStaticMeshComponent>(this);
-		Model->SetStaticMesh(ThirdPersonModel);
+		Model->SetStaticMesh(Mesh);
 		Model->SetCollisionProfileName(FName("NoCollision"));
-		Model->SetOwnerNoSee(true);
-		Model->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
-		Model->SetupAttachment(ThirdPersonMesh);
-		Model->SetRelativeTransform(ThirdPersonModelTransform);
+		Model->SetupAttachment(Parent);
+		Model->SetRelativeTransform(Transform);
 		Model->RegisterComponent();
-		ThirdPersonMesh->SetVisibility(false, false);
+		Parent->SetVisibility(false, false);   // the skeletal mesh keeps providing the sockets
+		return Model;
+	};
+	if (ThirdPersonModel)
+	{
+		ThirdPersonModelComponent = MakeModel(ThirdPersonModel, ThirdPersonMesh, ThirdPersonModelTransform);
+	}
+	if (FirstPersonModel)
+	{
+		FirstPersonModelComponent = MakeModel(FirstPersonModel, FirstPersonMesh, FirstPersonModelTransform);
 	}
 
-	// the muzzle socket name is Blueprint data, so the light can only be placed now
-	MuzzleLight->AttachToComponent(FirstPersonMesh, FAttachmentTransformRules::SnapToTargetNotIncludingScale, MuzzleSocketName);
+	if (bBodyView)
+	{
+		// one gun, the world one, seen by everybody; the first-person gun is not used
+		for (UPrimitiveComponent* Part : { static_cast<UPrimitiveComponent*>(ThirdPersonMesh), static_cast<UPrimitiveComponent*>(ThirdPersonModelComponent.Get()) })
+		{
+			if (Part)
+			{
+				Part->SetFirstPersonPrimitiveType(Body->FirstPersonPrimitiveType);
+				Part->SetOwnerNoSee(Body->bOwnerNoSee);
+			}
+		}
+		FirstPersonMesh->SetVisibility(false, true);
+	}
+	else
+	{
+		for (UPrimitiveComponent* Part : { static_cast<UPrimitiveComponent*>(FirstPersonModelComponent.Get()) })
+		{
+			if (Part)
+			{
+				Part->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::FirstPerson);
+				Part->SetOnlyOwnerSee(true);
+			}
+		}
+		if (ThirdPersonModelComponent)
+		{
+			ThirdPersonModelComponent->SetFirstPersonPrimitiveType(EFirstPersonPrimitiveType::WorldSpaceRepresentation);
+			ThirdPersonModelComponent->SetOwnerNoSee(true);
+		}
+	}
+
+	// the muzzle socket name is Blueprint data, so the light and the flash can only be placed now.
+	// The player sees them on the gun they see; everybody else on the world gun.
+	const bool bPlayerHeld = Cast<AShooterCharacter>(GetOwner()) != nullptr;
+	USkeletalMeshComponent* FlashMesh = (bPlayerHeld && !bBodyView) ? FirstPersonMesh : ThirdPersonMesh;
+	MuzzleLight->AttachToComponent(GetGameplayMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, MuzzleSocketName);
+	MuzzleLight->SetRelativeLocation(MuzzleSocketOffset);
+	MuzzleFx->Setup(FlashMesh, MuzzleSocketName, MuzzleSocketOffset, FlashMesh == FirstPersonMesh, false);
+
+	// enemies borrow the player's flash, smoke and tracer look
+	if (WeaponData)
+	{
+		if (UKochGunFxSubsystem* Fx = GetWorld()->GetSubsystem<UKochGunFxSubsystem>())
+		{
+			Fx->RegisterDefaults(WeaponData->Effects);
+		}
+	}
+}
+
+USkeletalMeshComponent* AShooterWeapon::GetGameplayMesh() const
+{
+	return bBodyView ? ThirdPersonMesh : FirstPersonMesh;
+}
+
+FTransform AShooterWeapon::GetMuzzleTransform() const
+{
+	const FTransform Socket = GetGameplayMesh()->GetSocketTransform(MuzzleSocketName);
+	return FTransform(Socket.GetRotation(), Socket.TransformPosition(MuzzleSocketOffset), Socket.GetScale3D());
+}
+
+FTransform AShooterWeapon::GetLeftHandIKTransform() const
+{
+	static const FName LeftHandSocket(TEXT("LeftHandIK"));
+	const UStaticMeshComponent* Model = bBodyView ? ThirdPersonModelComponent.Get() : FirstPersonModelComponent.Get();
+	if (Model && Model->DoesSocketExist(LeftHandSocket))
+	{
+		return Model->GetSocketTransform(LeftHandSocket);
+	}
+	USkeletalMeshComponent* Mesh = bBodyView ? ThirdPersonMesh : FirstPersonMesh;
+	if (Mesh->DoesSocketExist(LeftHandSocket))
+	{
+		return Mesh->GetSocketTransform(LeftHandSocket);
+	}
+	const FTransform Offset = WeaponData ? WeaponData->Grip.LeftHand : FTransform(FVector(25.0, 0.0, 2.0));
+	return Offset * Mesh->GetComponentTransform();
+}
+
+const FKochGunEffects* AShooterWeapon::GetEffects() const
+{
+	if (WeaponData)
+	{
+		return &WeaponData->Effects;
+	}
+	const UKochGunFxSubsystem* Fx = GetWorld()->GetSubsystem<UKochGunFxSubsystem>();
+	return Fx ? Fx->GetDefaults() : nullptr;
+}
+
+void AShooterWeapon::SetTuning(const FVector* InSightOffset, const FVector* InMuzzleOffset)
+{
+	if (InSightOffset)
+	{
+		SightOffset = *InSightOffset;
+	}
+	if (InMuzzleOffset)
+	{
+		MuzzleSocketOffset = *InMuzzleOffset;
+		MuzzleLight->SetRelativeLocation(MuzzleSocketOffset);
+		MuzzleFx->SetRelativeLocation(MuzzleSocketOffset);
+	}
+}
+
+void AShooterWeapon::EndBurst()
+{
+	// a short string keeps counting (quick semi-auto taps add up until a pause of half a second)
+	const FKochGunEffects* Effects = GetEffects();
+	if (Effects && ShotsInBurst >= Effects->SmokeAfterShots)
+	{
+		MuzzleFx->OnBurstEnd(*Effects, ShotsInBurst);
+		ShotsInBurst = 0;
+	}
+}
+
+void AShooterWeapon::OnShellHit(UPrimitiveComponent* HitComponent, AActor* OtherActor, UPrimitiveComponent* OtherComp, FVector NormalImpulse, const FHitResult& Hit)
+{
+	// one tink per case: the first landing is the one heard
+	if (HitComponent)
+	{
+		HitComponent->OnComponentHit.RemoveDynamic(this, &AShooterWeapon::OnShellHit);
+	}
+	USoundBase* Tink = WeaponData ? WeaponData->Sounds.ShellTink.Get() : nullptr;
+	if (Tink && HitComponent)
+	{
+		const float Speed = HitComponent->GetPhysicsLinearVelocity().Size();
+		UGameplayStatics::PlaySoundAtLocation(this, Tink, Hit.ImpactPoint, FRotator::ZeroRotator, FMath::Clamp(Speed / 400.0f, 0.3f, 1.0f),
+			FMath::FRandRange(0.94f, 1.08f));
+	}
 }
 
 void AShooterWeapon::EndPlay(EEndPlayReason::Type EndPlayReason)
@@ -261,6 +436,7 @@ void AShooterWeapon::StopFiring()
 {
 	// lower the firing flag
 	bIsFiring = false;
+	EndBurst();
 
 	// a queued press and a running burst still complete; full auto stops with the trigger
 	if (!bShotQueued && BurstShotsLeft <= 0)
@@ -342,10 +518,14 @@ void AShooterWeapon::FireCooldownExpired()
 
 void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 {
+	// the line the tracer (if this round has one) follows, and how fast
+	FVector ShotDirection = FVector::ZeroVector;
+	float ShotSpeed = 0.0f;
 	if (bUseBallistics)
 	{
 		// player: simulated bullet (drop, penetration, hit zones)
-		FireBullet(TargetLocation);
+		ShotDirection = FireBullet(TargetLocation);
+		ShotSpeed = BulletSpec.MuzzleSpeed;
 	}
 	else
 	{
@@ -362,6 +542,8 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 		const FVector AimDir = ProjectileTransform.GetRotation().GetForwardVector();
 		const FVector EyeLocation = PawnOwner->GetPawnViewLocation();
 		const FVector EyeDir = (TargetLocation - EyeLocation).GetSafeNormal();
+		ShotDirection = AimDir;
+		ShotSpeed = bHitscan ? 60000.0f : ProjectileSpeed;
 		for (int32 Pellet = 0; Pellet < ProjectilesPerShot; ++Pellet)
 		{
 			if (bHitscan)
@@ -380,6 +562,27 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 			{
 				Projectile->SetNoiseTag(NoiseOwnerTag);
 				Projectile->SetSourceWeapon(this);
+				Projectile->SetSpeed(ProjectileSpeed);
+			}
+		}
+	}
+
+	// look of the shot: flash every round, a tracer now and then
+	if (TimeOfLastShot <= 0.0f || GetWorld()->GetTimeSeconds() - TimeOfLastShot > 0.5f)
+	{
+		ShotsInBurst = 0;
+	}
+	++ShotsInBurst;
+	++ShotCounter;
+	if (const FKochGunEffects* Effects = GetEffects())
+	{
+		MuzzleFx->OnShot(*Effects, MuzzleFlashTime);
+		const int32 Every = WeaponData ? Effects->TracerEvery : TracerEveryWithoutData;
+		if (Every > 0 && ShotCounter % Every == 0 && !ShotDirection.IsNearlyZero())
+		{
+			if (UKochGunFxSubsystem* Fx = GetWorld()->GetSubsystem<UKochGunFxSubsystem>())
+			{
+				Fx->SpawnTracer(*Effects, GetMuzzleTransform().GetLocation(), ShotDirection, ShotSpeed, PawnOwner);
 			}
 		}
 	}
@@ -398,7 +601,7 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	}
 
 	// play the firing montage
-	WeaponOwner->PlayFiringMontage(FiringMontage);
+	WeaponOwner->PlayFiringMontage(bBodyView && WeaponData && WeaponData->BodyFireMontage ? WeaponData->BodyFireMontage.Get() : FiringMontage);
 
 	if (MuzzleFlashTime > 0.0f)
 	{
@@ -470,15 +673,15 @@ void AShooterWeapon::FireHitscan(const FVector& Start, const FVector& Direction)
 	}
 }
 
-void AShooterWeapon::FireBullet(const FVector& TargetLocation)
+FVector AShooterWeapon::FireBullet(const FVector& TargetLocation)
 {
 	UKochBallisticsSubsystem* Ballistics = GetWorld()->GetSubsystem<UKochBallisticsSubsystem>();
 	if (!Ballistics || !PawnOwner)
 	{
-		return;
+		return FVector::ZeroVector;
 	}
 
-	FVector Start = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
+	FVector Start = GetMuzzleTransform().GetLocation();
 
 	// a muzzle pushed through a wall must not shoot past it: fire from the eyes instead
 	FVector EyeLocation;
@@ -511,11 +714,12 @@ void AShooterWeapon::FireBullet(const FVector& TargetLocation)
 		const FVector PelletDirection = PelletCone > 0.0f ? FMath::VRandCone(Direction, PelletCone) : Direction;
 		Ballistics->FireBullet(BulletSpec, Start, PelletDirection, PawnOwner, NoiseOwnerTag);
 	}
+	return Direction;
 }
 
 FVector AShooterWeapon::GetSightLocation() const
 {
-	return FirstPersonMesh->GetSocketTransform(MuzzleSocketName).TransformPosition(SightOffset);
+	return GetGameplayMesh()->GetSocketTransform(MuzzleSocketName).TransformPosition(SightOffset);
 }
 
 void AShooterWeapon::EndMuzzleFlash()
@@ -539,6 +743,7 @@ void AShooterWeapon::StartReload()
 
 	// a burst in progress ends; the trigger has to be pulled again after the reload
 	bIsFiring = false;
+	EndBurst();
 	bShotQueued = false;
 	BurstShotsLeft = 0;
 	bRefireLooping = false;
@@ -557,7 +762,7 @@ void AShooterWeapon::StartReload()
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, ReloadSound, ThirdPersonMesh->GetComponentLocation());
 	}
-	WeaponOwner->PlayFiringMontage(ReloadMontage);
+	WeaponOwner->PlayFiringMontage(bBodyView && WeaponData && WeaponData->BodyReloadMontage ? WeaponData->BodyReloadMontage.Get() : ReloadMontage);
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::FinishReload, ReloadTime, false);
 }
 
@@ -668,7 +873,7 @@ void AShooterWeapon::EjectShell()
 	const FVector Forward = View.GetUnitAxis(EAxis::X);
 	const FVector Right = View.GetUnitAxis(EAxis::Y);
 	const FVector Up = View.GetUnitAxis(EAxis::Z);
-	const FVector Muzzle = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
+	const FVector Muzzle = GetMuzzleTransform().GetLocation();
 	const FVector Loc = Muzzle + Forward * ShellEjectOffset.X + Right * ShellEjectOffset.Y + Up * ShellEjectOffset.Z;
 
 	FActorSpawnParameters SpawnParams;
@@ -689,17 +894,25 @@ void AShooterWeapon::EjectShell()
 	Mesh->SetCastShadow(false);
 	Mesh->SetSimulatePhysics(true);
 	Mesh->SetMassOverrideInKg(NAME_None, 0.01f, true);
+	Mesh->SetUseCCD(true);   // a 4 cm case at 3+ m/s would otherwise tunnel through thin floors
 	const FVector Velocity = Right * FMath::FRandRange(0.8f, 1.2f) * ShellEjectSpeed.X
 		+ Up * FMath::FRandRange(0.8f, 1.2f) * ShellEjectSpeed.Y
 		- Forward * FMath::FRandRange(0.0f, 60.0f) + PawnOwner->GetVelocity();
 	Mesh->SetPhysicsLinearVelocity(Velocity);
 	Mesh->SetPhysicsAngularVelocityInDegrees(FMath::VRand() * FMath::FRandRange(400.0f, 1200.0f));
+
+	// brass tink on landing
+	if (WeaponData && WeaponData->Sounds.ShellTink)
+	{
+		Mesh->SetNotifyRigidBodyCollision(true);
+		Mesh->OnComponentHit.AddDynamic(this, &AShooterWeapon::OnShellHit);
+	}
 }
 
 FTransform AShooterWeapon::CalculateProjectileSpawnTransform(const FVector& TargetLocation) const
 {
 	// find the muzzle location
-	const FVector MuzzleLoc = FirstPersonMesh->GetSocketLocation(MuzzleSocketName);
+	const FVector MuzzleLoc = GetMuzzleTransform().GetLocation();
 
 	// calculate the spawn location ahead of the muzzle
 	const FVector SpawnLoc = MuzzleLoc + ((TargetLocation - MuzzleLoc).GetSafeNormal() * MuzzleOffset);
