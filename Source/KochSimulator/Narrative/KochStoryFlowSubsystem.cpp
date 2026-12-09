@@ -17,6 +17,19 @@ namespace
 		TEXT("1: the prologue starts without the intro card (testing)."),
 		ECVF_Default);
 
+	// testing aid: play the flow without the encounters, e.g. "koch.StoryEvent Gate.Refused"
+	FAutoConsoleCommandWithWorldAndArgs KochStoryEventCommand(
+		TEXT("koch.StoryEvent"),
+		TEXT("Fires a story event through the narrative subsystem, e.g. koch.StoryEvent Gate.Refused (testing)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+		{
+			UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(World);
+			if (Narrative && Args.Num() > 0)
+			{
+				Narrative->NotifyStoryEvent(FName(*Args[0]));
+			}
+		}));
+
 	const FName StoryEventGateRefused(TEXT("Gate.Refused"));
 	const FName StoryEventGateQuestioning(TEXT("Gate.Questioning"));
 	const FName StoryEventGateWon(TEXT("Gate.Won"));
