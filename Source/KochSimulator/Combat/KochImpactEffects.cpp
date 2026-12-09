@@ -7,6 +7,7 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
+#include "Combat/KochPhysicalMaterial.h"
 #include "Materials/MaterialInterface.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
@@ -77,7 +78,15 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 	const FVector Location = Hit.ImpactPoint;
 	const bool bFlesh = Surface == EKochSurface::Flesh;
 
-	SpawnFX(Effect.Particles, Location, Hit.ImpactNormal.Rotation());
+	// sparks skim off metal; everything else is thrown back out of the surface
+	FVector Out = Hit.ImpactNormal;
+	if (Effect.bAlongRicochet && !ShotDirection.IsNearlyZero())
+	{
+		const FVector Ricochet = ShotDirection - 2.0 * FVector::DotProduct(ShotDirection, Hit.ImpactNormal) * Hit.ImpactNormal;
+		Out = (Hit.ImpactNormal + Ricochet).GetSafeNormal();
+	}
+	SpawnFX(Effect.Particles, Location, Out.Rotation());
+	SpawnFX(Effect.Debris, Location, Out.Rotation());
 
 	if (Effect.Sound)
 	{
@@ -134,6 +143,84 @@ void UKochImpactSubsystem::SpawnBloodDrip(const UKochImpactEffectSet& Effects, c
 	{
 		SpawnDecal(Drip, Radius, nullptr, NAME_None, Ground.ImpactPoint, Ground.ImpactNormal, Decals, NextDecal, MaxDecals);
 	}
+}
+
+EKochSurface UKochImpactSubsystem::ResolveSurface(const FHitResult& Hit)
+{
+	if (const UKochPhysicalMaterial* Physical = Cast<UKochPhysicalMaterial>(Hit.PhysMaterial.Get()))
+	{
+		return Physical->Surface;
+	}
+	const UPrimitiveComponent* Component = Hit.GetComponent();
+	if (!Component)
+	{
+		return EKochSurface::Default;
+	}
+	if (Component->GetClass()->GetName().Contains(TEXT("Landscape")))
+	{
+		return EKochSurface::Dirt;
+	}
+
+	UMaterialInterface* Material = nullptr;
+	if (Hit.FaceIndex != INDEX_NONE)
+	{
+		int32 Section = 0;
+		Material = Component->GetMaterialFromCollisionFaceIndex(Hit.FaceIndex, Section);
+	}
+	if (!Material)
+	{
+		Material = Component->GetMaterial(0);
+	}
+	if (!Material)
+	{
+		return EKochSurface::Default;
+	}
+	if (const EKochSurface* Cached = SurfaceCache.Find(Material))
+	{
+		return *Cached;
+	}
+
+	// first match wins: the specific words before the generic ones (Ground_Grass is grass, Block_RockFace is brick)
+	struct FSurfaceWord
+	{
+		const TCHAR* Word;
+		EKochSurface Surface;
+	};
+	static const FSurfaceWord Words[] = {
+		{TEXT("glass"), EKochSurface::Glass}, {TEXT("mirror"), EKochSurface::Glass}, {TEXT("window"), EKochSurface::Glass},
+		{TEXT("grass"), EKochSurface::Grass}, {TEXT("hedge"), EKochSurface::Grass}, {TEXT("leaf"), EKochSurface::Grass},
+		{TEXT("leaves"), EKochSurface::Grass}, {TEXT("foliage"), EKochSurface::Grass}, {TEXT("shrub"), EKochSurface::Grass},
+		{TEXT("twig"), EKochSurface::Grass}, {TEXT("lawn"), EKochSurface::Grass},
+		{TEXT("dirt"), EKochSurface::Dirt}, {TEXT("soil"), EKochSurface::Dirt}, {TEXT("sand"), EKochSurface::Dirt},
+		{TEXT("gravel"), EKochSurface::Dirt}, {TEXT("mud"), EKochSurface::Dirt}, {TEXT("ground"), EKochSurface::Dirt},
+		{TEXT("steel"), EKochSurface::Metal}, {TEXT("alu"), EKochSurface::Metal}, {TEXT("chrome"), EKochSurface::Metal},
+		{TEXT("brass"), EKochSurface::Metal}, {TEXT("metal"), EKochSurface::Metal}, {TEXT("iron"), EKochSurface::Metal},
+		{TEXT("sheet"), EKochSurface::Metal}, {TEXT("radiator"), EKochSurface::Metal}, {TEXT("fence"), EKochSurface::Metal},
+		{TEXT("grating"), EKochSurface::Metal}, {TEXT("casing"), EKochSurface::Metal}, {TEXT("gutter"), EKochSurface::Metal},
+		{TEXT("wood"), EKochSurface::Wood}, {TEXT("oak"), EKochSurface::Wood}, {TEXT("beech"), EKochSurface::Wood},
+		{TEXT("laminate"), EKochSurface::Wood}, {TEXT("plank"), EKochSurface::Wood}, {TEXT("timber"), EKochSurface::Wood},
+		{TEXT("bark"), EKochSurface::Wood}, {TEXT("tree"), EKochSurface::Wood},
+		{TEXT("brick"), EKochSurface::Brick}, {TEXT("rockface"), EKochSurface::Brick}, {TEXT("terracotta"), EKochSurface::Brick},
+		{TEXT("clay"), EKochSurface::Brick},
+		{TEXT("concrete"), EKochSurface::Concrete}, {TEXT("asphalt"), EKochSurface::Concrete}, {TEXT("paver"), EKochSurface::Concrete},
+		{TEXT("paving"), EKochSurface::Concrete}, {TEXT("granite"), EKochSurface::Concrete}, {TEXT("terrazzo"), EKochSurface::Concrete},
+		{TEXT("tile"), EKochSurface::Concrete}, {TEXT("render"), EKochSurface::Concrete}, {TEXT("kerb"), EKochSurface::Concrete},
+		{TEXT("block"), EKochSurface::Concrete}, {TEXT("plaster"), EKochSurface::Concrete}, {TEXT("ceramic"), EKochSurface::Concrete},
+		{TEXT("stone"), EKochSurface::Concrete}, {TEXT("road"), EKochSurface::Concrete}, {TEXT("paint"), EKochSurface::Concrete},
+		{TEXT("facade"), EKochSurface::Concrete}, {TEXT("greybox"), EKochSurface::Concrete},
+	};
+	const FString Name = Material->GetName().ToLower();
+	EKochSurface Surface = EKochSurface::Default;
+	for (const FSurfaceWord& Entry : Words)
+	{
+		if (Name.Contains(Entry.Word))
+		{
+			Surface = Entry.Surface;
+			break;
+		}
+	}
+	SurfaceCache.Add(Material, Surface);
+	return Surface;
 }
 
 void UKochImpactSubsystem::GetStats(int32& OutDecals, int32& OutPools, int32& OutRecentFX) const

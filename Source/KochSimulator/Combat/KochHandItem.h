@@ -40,6 +40,9 @@ public:
 	UTexture2D* GetKillFeedIcon() const { return KillFeedIcon; }
 
 	ACharacter* GetHolder() const { return Holder.Get(); }
+
+	/** Skips the draw motion: the item is in view at once (quick melee). */
+	void SnapIntoView() { DrawAlpha = 1.0f; }
 	bool IsEquipped() const { return Holder.IsValid(); }
 
 	/** "koch.Equip Knife|Spray|None" (debug): spawns and equips a separate item on the first local player and binds LMB to it. */

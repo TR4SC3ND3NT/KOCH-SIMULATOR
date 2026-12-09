@@ -10,6 +10,8 @@
 #   Items/SM_KochKnife, Items/SM_KochPepperSpray, Items/M_KochItem + MIs, Items/BP_KochKnife, Items/BP_KochPepperSpray
 #   DA_KochVoice_Default + Audio/A_Voice_* (phase B: pain, scream, death, choke, dying breath, call for help, surrender placeholders)
 #   Items/M_KochKnifeBlade (phase B: blood on the blade; AKochKnife applies it at runtime)
+#   FX/M_KochSpark, FX/NS_KochImpact_* (sparks, dust, brick dust, chips, splinters, glass, dirt, flesh), FX/MI_KochDust_* / MI_KochDebris_*,
+#   Audio/A_BulletImpact_<Surface>_* (+ cues), A_HeadshotCrunch, A_BodyFallHeavy; DA_KochImpactEffects surfaces rewritten (impacts)
 # Inputs (outside the repo): C:/Dev/KOCH-ASSETS/kills/audio (Scripts/Unreal/Combat/synth_kills_sfx.py),
 #   C:/Dev/KOCH-ASSETS/kills/models (Scripts/Blender/make_hand_items.py), and Kenney Impact Sounds (CC0) in <project>/_local.
 # Idempotent: existing assets are kept and re-tuned. Touches no existing (LFS-locked) asset.
@@ -18,6 +20,7 @@
 # Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/Combat/setup_kills.py"      (everything)
 #                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" fx       (only the two mists)
 #                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" phaseb   (only the phase B assets; new files)
+#                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" impacts  (bullet impacts; lock DA_KochImpactEffects first)
 import os
 import sys
 
@@ -661,7 +664,129 @@ def phase_b():
     unreal.log("setup_kills: phase B done (DA_KochVoice_Default, M_KochKnifeBlade)")
 
 
+# ---------------------------------------------------------------- bullet impacts per surface (playtest: "plastic toys")
+# Real impacts are small, fast and short: a puff of the material's dust, chips that fly and fall, sparks only off metal,
+# a crack-and-ring sound without a soft tail. Systems come from the same DirectionalBurst template as the mists.
+
+SPARK_HLSL = """float2 d = UV * 2.0 - 1.0;
+float r = saturate(1.0 - dot(d * float2(1.0, 0.35), d * float2(1.0, 0.35)));
+return r * r * r * Alpha;"""
+
+
+def spark_material():
+    """Hot sparks: additive, unlit, a bright core along the sprite's long (velocity) axis."""
+    path = f"{FX}/M_KochSpark"
+    if exists(path):
+        return L(path)
+    m = create_asset("M_KochSpark", FX, unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_ADDITIVE)
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("used_with_niagara_sprites", True)
+    color = expr(m, unreal.MaterialExpressionParticleColor, -900, 0)
+    uv = expr(m, unreal.MaterialExpressionTextureCoordinate, -900, 200)
+    glow = expr(m, unreal.MaterialExpressionVectorParameter, -900, -200, parameter_name="Glow", default_value=unreal.LinearColor(8.0, 3.2, 0.7, 1.0))
+    mask = custom(m, -600, 150, SPARK_HLSL, ["UV", "Alpha"], unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    link(uv, "", mask, "UV")
+    link(color, "A", mask, "Alpha")
+    emissive = expr(m, unreal.MaterialExpressionMultiply, -350, 0)
+    link(glow, "", emissive, "A")
+    link(mask, "", emissive, "B")
+    unreal.MaterialEditingLibrary.connect_material_property(emissive, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    unreal.MaterialEditingLibrary.recompile_material(m)
+    save(m)
+    return m
+
+
+def impact_system(name, material, tuning, velocity_aligned=False):
+    system = mist_system(name, material, tuning)
+    unreal.KochFXEditorLibrary.set_sprite_velocity_aligned(system, velocity_aligned)
+    save(system)
+    return system
+
+
+def burst(count, life, size, speed, cone, gravity):
+    """Template inputs of one burst. life (s), size (cm, scalar or (width, length) for streaks), speed (cm/s), cone (deg), gravity (cm/s^2)."""
+    lo, hi = size
+    return {
+        "InitializeParticle.Color": (1.0, 1.0, 1.0, 1.0),
+        "InitializeParticle.Lifetime Min": life[0], "InitializeParticle.Lifetime Max": life[1],
+        "InitializeParticle.Sprite Size Min": lo, "InitializeParticle.Sprite Size Max": hi,
+        "ScaleSpriteSizeBySpeed.Min Scale Factor": 1.0, "ScaleSpriteSizeBySpeed.Max Scale Factor": 1.0,
+        "SpawnBurst_Instantaneous.Spawn Count": count,
+        "AddVelocityInCone.Cone Angle": cone, "AddVelocityInCone.Cone Axis": (1.0, 0.0, 0.0),
+        "GravityForce.Gravity": (0.0, 0.0, gravity),
+        "GenerateLocationEvent.Event Probability": 0.0,
+        "speed": speed,
+    }
+
+
+def make_impact_fx():
+    master = mist_material()
+    dust = lambda name, rgb, opacity: mist_instance(name, master, rgb, opacity, 15.0, 40.0)
+    out = {
+        "sparks": impact_system("NS_KochImpact_Sparks", spark_material(), burst(14, (0.08, 0.22), ((0.25, 2.0), (0.5, 5.0)), (600.0, 1400.0), 35.0, -980.0), True),
+        "dust": impact_system("NS_KochImpact_Dust", dust("MI_KochDust_Concrete", (0.32, 0.31, 0.29), 0.45), burst(12, (0.35, 0.8), (6.0, 18.0), (80.0, 260.0), 30.0, -60.0)),
+        "dust_brick": impact_system("NS_KochImpact_DustBrick", dust("MI_KochDust_Brick", (0.36, 0.17, 0.11), 0.45), burst(12, (0.35, 0.8), (6.0, 18.0), (80.0, 260.0), 30.0, -60.0)),
+        "chips": impact_system("NS_KochImpact_Chips", dust("MI_KochDebris_Stone", (0.2, 0.2, 0.19), 1.0), burst(10, (0.25, 0.6), (0.4, 1.2), (300.0, 700.0), 45.0, -980.0)),
+        "splinters": impact_system("NS_KochImpact_Splinters", dust("MI_KochDebris_Wood", (0.36, 0.23, 0.12), 1.0), burst(10, (0.3, 0.6), ((0.3, 1.5), (0.6, 3.0)), (250.0, 600.0), 40.0, -980.0), True),
+        "glass": impact_system("NS_KochImpact_Glass", dust("MI_KochDebris_Glass", (0.72, 0.78, 0.82), 0.75), burst(22, (0.4, 0.8), (0.4, 1.5), (200.0, 600.0), 50.0, -980.0)),
+        "dirt": impact_system("NS_KochImpact_Dirt", dust("MI_KochDust_Dirt", (0.22, 0.16, 0.1), 0.8), burst(18, (0.4, 0.9), (2.0, 10.0), (150.0, 450.0), 25.0, -700.0)),
+        "flesh": impact_system("NS_KochImpact_Flesh", dust("MI_KochImpact_Flesh", (0.09, 0.0, 0.0), 0.95), burst(18, (0.12, 0.28), (0.6, 2.0), (150.0, 380.0), 25.0, -800.0)),
+    }
+    return out
+
+
+def make_impact_sounds():
+    att = f"{AUDIO}/ATT_Impact" if exists(f"{AUDIO}/ATT_Impact") else attenuation("ATT_Impact", 200.0, 5000.0)
+    out = {}
+    for surface in ("concrete", "metal", "wood", "dirt", "glass", "flesh"):
+        waves = [wave(os.path.join(SYNTH, f"impact_{surface}_{i:02d}.wav"), f"A_BulletImpact_{surface.capitalize()}_{i:02d}", att) for i in range(1, 5)]
+        out[surface] = cue(f"A_BulletImpact_{surface.capitalize()}_Cue", waves, att, 1.0, (0.9, 1.1))
+    # fixed names: UKochKillFeelSubsystem loads these by path
+    wave(os.path.join(SYNTH, "headshot_crunch.wav"), "A_HeadshotCrunch", att)
+    wave(os.path.join(SYNTH, "bodyfall_heavy.wav"), "A_BodyFallHeavy", att)
+    return out
+
+
+def make_impacts():
+    """Per-surface impacts written into DA_KochImpactEffects (LFS-locked: lock it first, or the change stays in memory)."""
+    fx = make_impact_fx()
+    sounds = make_impact_sounds()
+    da = L(f"{ROOT}/DA_KochImpactEffects")
+    holes = [L(f"{ROOT}/Materials/MI_Decal_BulletHole_{i:02d}") for i in range(1, 4)]
+    wound = [L(f"{ROOT}/Materials/MI_Decal_BloodWound_01")]
+
+    def effect(particles, debris, decals, radius, sound, ricochet=False):
+        e = unreal.KochImpactEffect()
+        e.set_editor_property("particles", particles)
+        e.set_editor_property("debris", debris)
+        e.set_editor_property("decals", decals)
+        e.set_editor_property("decal_radius", unreal.Vector2D(radius[0], radius[1]))
+        e.set_editor_property("sound", sound)
+        e.set_editor_property("along_ricochet", ricochet)
+        return e
+
+    # decal radii (cm): a rifle round leaves a 2-5 cm spall in concrete, a clean ~1.5 cm hole in steel, ~2 cm in wood
+    concrete = effect(fx["dust"], fx["chips"], holes, (1.5, 2.6), sounds["concrete"])
+    da.set_editor_property("default", concrete)
+    da.set_editor_property("surfaces", {
+        unreal.KochSurface.CONCRETE: concrete,
+        unreal.KochSurface.BRICK: effect(fx["dust_brick"], fx["chips"], holes, (1.6, 2.8), sounds["concrete"]),
+        unreal.KochSurface.METAL: effect(fx["sparks"], None, holes, (0.5, 0.8), sounds["metal"], True),
+        unreal.KochSurface.WOOD: effect(fx["splinters"], None, holes, (0.8, 1.3), sounds["wood"]),
+        unreal.KochSurface.GLASS: effect(fx["glass"], None, holes, (1.8, 3.2), sounds["glass"]),
+        unreal.KochSurface.DIRT: effect(fx["dirt"], None, holes, (1.2, 2.0), sounds["dirt"]),
+        unreal.KochSurface.GRASS: effect(fx["dirt"], None, [], (1.0, 1.0), sounds["dirt"]),
+        unreal.KochSurface.FLESH: effect(fx["flesh"], None, wound, (1.0, 1.8), sounds["flesh"]),
+    })
+    save(da)
+    unreal.log("setup_kills: impacts done (8 Niagara systems, 6 impact cues, crunch, heavy fall, DA_KochImpactEffects surfaces)")
+
+
 def main():
+    if "impacts" in sys.argv[1:]:
+        make_impacts()
+        return
     if "phaseb" in sys.argv[1:]:
         phase_b()
         return
@@ -677,6 +802,7 @@ def main():
     make_reactions(audio, blood_mist)
     make_items(audio, pepper_mist)
     phase_b()
+    make_impacts()
     unreal.log("setup_kills: done (DA_KochHitReactions, FX, hurt post-process, BP_KochKnife, BP_KochPepperSpray)")
 
 

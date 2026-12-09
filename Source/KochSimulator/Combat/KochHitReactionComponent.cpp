@@ -3,6 +3,7 @@
 #include "Combat/KochHitReactionComponent.h"
 #include "Combat/KochDamageTypes.h"
 #include "Combat/KochImpactEffects.h"
+#include "Combat/KochKillFeel.h"
 #include "Combat/KochVoice.h"
 #include "HAL/IConsoleManager.h"
 #include "KochSimulator.h"
@@ -379,7 +380,7 @@ void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 	{
 		Timers.SetTimer(BloodPoolTimer, this, &UKochHitReactionComponent::SpawnBloodPool, BloodPoolDelay, false);
 	}
-	if (Reactions && Reactions->BodyFallSound && !bWasDowned)
+	if (!bWasDowned)
 	{
 		Timers.SetTimer(BodyFallTimer, this, &UKochHitReactionComponent::PlayBodyFall, bInstant ? 0.45f : HoldTime + LimpTime + 0.2f, false);
 	}
@@ -415,7 +416,6 @@ void UKochHitReactionComponent::StartDyingFall(const FKochDamageInfo& Info)
 	BeginRagdoll(Info, false, false);
 	SetComponentTickEnabled(true);
 
-	if (Reactions && Reactions->BodyFallSound)
 	{
 		World->GetTimerManager().SetTimer(BodyFallTimer, this, &UKochHitReactionComponent::PlayBodyFall, HoldTime + LimpTime, false);
 	}
@@ -638,9 +638,19 @@ void UKochHitReactionComponent::SpawnBloodPool()
 
 void UKochHitReactionComponent::PlayBodyFall()
 {
-	if (Mesh && Reactions && Reactions->BodyFallSound)
+	if (!Mesh)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, Reactions->BodyFallSound, Mesh->GetSocketLocation(RagdollRootBone));
+		return;
+	}
+	const FVector Floor = Mesh->GetSocketLocation(RagdollRootBone);
+	if (Reactions && Reactions->BodyFallSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Reactions->BodyFallSound, Floor);
+	}
+	// the weight of a man and his gear on the floor
+	if (const UKochKillFeelSubsystem* KillFeel = GetWorld()->GetSubsystem<UKochKillFeelSubsystem>())
+	{
+		KillFeel->PlayBodyFall(Floor);
 	}
 }
 

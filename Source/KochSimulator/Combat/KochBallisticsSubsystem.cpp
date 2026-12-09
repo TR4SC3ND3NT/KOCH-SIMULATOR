@@ -84,6 +84,7 @@ bool UKochBallisticsSubsystem::StepBullet(FKochBullet& Bullet, float DeltaTime)
 	// complex trace: exact surface on static meshes (and their render-material physical material); skeletal meshes still answer with physics-asset bodies
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochBullet), true, Bullet.Shooter.Get());
 	Params.bReturnPhysicalMaterial = true;
+	Params.bReturnFaceIndex = true; // the render material of the face picks the impact when there is no KOCH physical material
 
 	float TimeLeft = DeltaTime;
 	for (int32 HitCount = 0; HitCount < MaxHitsPerStep && TimeLeft > UE_KINDA_SMALL_NUMBER; ++HitCount)
@@ -140,8 +141,12 @@ bool UKochBallisticsSubsystem::HandleImpact(FKochBullet& Bullet, const FHitResul
 
 	// pawns bleed whatever their physics asset says
 	const bool bFlesh = Cast<APawn>(HitActor) != nullptr;
-	const EKochSurface Surface = bFlesh ? EKochSurface::Flesh : (Material ? Material->Surface : EKochSurface::Default);
-	UKochImpactSubsystem* Impacts = Spec.ImpactEffects ? GetWorld()->GetSubsystem<UKochImpactSubsystem>() : nullptr;
+	UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>();
+	const EKochSurface Surface = bFlesh ? EKochSurface::Flesh : (Impacts ? Impacts->ResolveSurface(Hit) : EKochSurface::Default);
+	if (!Spec.ImpactEffects)
+	{
+		Impacts = nullptr;
+	}
 
 	// effects and the exit test run before damage: damage may ragdoll or destroy what was hit.
 	// Gore follows the round's energy and the range it flew (same scale as FKochDamageInfo::GetGoreScale).

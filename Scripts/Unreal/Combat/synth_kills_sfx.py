@@ -8,6 +8,8 @@ Writes 48 kHz mono 16-bit WAVs to C:/Dev/KOCH-ASSETS/kills/audio (or argv[1]); s
   knife_swish_01..03  blade through air (band-passed noise sweeping up)
   cough_01..04        male cough placeholders (formant-filtered bursts) until the team records voices
   voice_*             pain / scream / death / choke / dying breath / call for help / surrender placeholders (formant synthesis)
+  impact_<surface>_*  bullet impacts: concrete, metal (ping, some ricochets), wood, dirt, glass, flesh
+  headshot_crunch     bone crack and wet slap; bodyfall_heavy: body, limbs and kit hitting the floor
 Run: uv run --no-project python Scripts/Unreal/Combat/synth_kills_sfx.py
 Filters are textbook RBJ biquads (Audio EQ Cookbook, R. Bristow-Johnson).
 """
@@ -312,6 +314,136 @@ VOICE_JOBS = {
     **{f"voice_surrender_{i:02d}": (lambda i=i: surrender(700 + i)) for i in range(1, 4)},
 }
 
+# ---------------------------------------------------------------- bullet impacts, headshot crunch, heavy body fall
+# A supersonic round hitting something is a very short broadband crack (< 2 ms), the material's own ring or thud, and the
+# debris that follows. Modelled per surface from those three parts; all short, no soft tails ("plastic" = too long, too dull).
+
+
+def crack(rng, length=0.002, gain=1.0):
+    n = int(length * RATE)
+    return [rng.uniform(-1.0, 1.0) * gain * (1.0 - i / n) ** 2 for i in range(n)]
+
+
+def mix(*layers):
+    n = max(len(layer) for layer in layers)
+    out = [0.0] * n
+    for layer in layers:
+        for i, s in enumerate(layer):
+            out[i] += s
+    return out
+
+
+def noise_burst(rng, length, kind, freq, q, decay, gain=1.0, delay=0.0):
+    f = Biquad().set(kind, freq, q)
+    pad = int(delay * RATE)
+    n = int(length * RATE)
+    return [0.0] * pad + [f(rng.uniform(-1.0, 1.0)) * gain * math.exp(-i / RATE / decay) for i in range(n)]
+
+
+def tone(freq, length, decay, gain=1.0, delay=0.0, drop=0.0):
+    pad = int(delay * RATE)
+    n = int(length * RATE)
+    out = [0.0] * pad
+    phase = 0.0
+    for i in range(n):
+        t = i / RATE
+        phase += 2 * math.pi * freq * (1.0 - drop * t / length) / RATE
+        out.append(math.sin(phase) * gain * math.exp(-t / decay))
+    return out
+
+
+def patter(rng, length, count, freq, gain):
+    """Debris landing: scattered tiny clicks, sparser and quieter over time."""
+    n = int(length * RATE)
+    out = [0.0] * n
+    f = Biquad().set("bp", freq, 2.0)
+    for _ in range(count):
+        at = int((rng.random() ** 1.7) * (n - 200))
+        amp = gain * rng.uniform(0.3, 1.0) * (1.0 - at / n)
+        for k in range(int(0.002 * RATE)):
+            out[at + k] += rng.uniform(-1.0, 1.0) * amp * (1.0 - k / (0.002 * RATE))
+    return [f(s) for s in out]
+
+
+def impact_concrete(seed):
+    rng = random.Random(seed)
+    return mix(crack(rng, 0.0015, 1.0),
+               noise_burst(rng, 0.09, "bp", rng.uniform(1800, 2600), 1.2, 0.018, 0.9),
+               tone(rng.uniform(110, 150), 0.08, 0.02, 0.5),
+               patter(rng, 0.35, rng.randint(10, 18), 3500, 0.35))
+
+
+def impact_metal(seed):
+    rng = random.Random(seed)
+    base = rng.uniform(1500, 2300)
+    rings = [tone(base * ratio, 0.6, rng.uniform(0.08, 0.22), gain) for ratio, gain in ((1.0, 0.5), (1.59, 0.35), (2.41, 0.25), (3.3, 0.15))]
+    layers = [crack(rng, 0.001, 1.0), noise_burst(rng, 0.03, "hp", 4000, 0.7, 0.006, 0.6)] + rings
+    if rng.random() < 0.4:  # ricochet: the round leaves whining
+        layers.append(tone(rng.uniform(3000, 4200), 0.45, 0.25, 0.25, delay=0.01, drop=0.6))
+    return mix(*layers)
+
+
+def impact_wood(seed):
+    rng = random.Random(seed)
+    return mix(crack(rng, 0.0015, 0.8),
+               noise_burst(rng, 0.1, "bp", rng.uniform(500, 800), 3.0, 0.03, 1.0),
+               noise_burst(rng, 0.06, "bp", 2400, 1.5, 0.01, 0.4),
+               patter(rng, 0.2, rng.randint(4, 8), 2000, 0.25))
+
+
+def impact_dirt(seed):
+    rng = random.Random(seed)
+    return mix(tone(rng.uniform(70, 100), 0.12, 0.035, 0.9),
+               noise_burst(rng, 0.25, "lp", 900, 0.7, 0.06, 0.8),
+               patter(rng, 0.4, rng.randint(14, 24), 1500, 0.3))
+
+
+def impact_glass(seed):
+    rng = random.Random(seed)
+    tinkles = [tone(rng.uniform(3500, 8000), 0.25, rng.uniform(0.03, 0.08), rng.uniform(0.08, 0.2), delay=rng.uniform(0.0, 0.4))
+               for _ in range(rng.randint(10, 18))]
+    return mix(crack(rng, 0.002, 1.0), noise_burst(rng, 0.05, "hp", 3000, 0.7, 0.012, 0.9), *tinkles)
+
+
+def impact_flesh(seed):
+    """Wet, dull and short: a slap through a low resonance and a body thump; no ring at all."""
+    rng = random.Random(seed)
+    return mix(noise_burst(rng, 0.08, "bp", rng.uniform(280, 420), 2.0, 0.018, 1.0),
+               noise_burst(rng, 0.05, "bp", 1400, 1.0, 0.008, 0.35),
+               tone(rng.uniform(75, 95), 0.1, 0.03, 0.8))
+
+
+def headshot_crunch(seed):
+    """Bone giving way: a hard dry crack, a crunch of small cracks, then a wet slap."""
+    rng = random.Random(seed)
+    crunch = patter(rng, 0.06, 14, 2800, 0.9)
+    return mix(crack(rng, 0.003, 1.0),
+               crunch,
+               noise_burst(rng, 0.12, "bp", 350, 2.0, 0.03, 0.9, delay=0.02),
+               tone(85, 0.12, 0.04, 0.6, delay=0.015))
+
+
+def body_fall_heavy(seed):
+    """A man and his gear hitting the floor: the body thump, the limbs after it, and the kit rattling."""
+    rng = random.Random(seed)
+    return mix(tone(rng.uniform(48, 60), 0.3, 0.08, 1.0),
+               noise_burst(rng, 0.25, "lp", 400, 0.7, 0.06, 0.6),
+               tone(rng.uniform(70, 90), 0.2, 0.05, 0.5, delay=0.13),
+               noise_burst(rng, 0.2, "lp", 500, 0.7, 0.05, 0.4, delay=0.13),
+               patter(rng, 0.5, 12, 2500, 0.2))
+
+
+IMPACT_JOBS = {
+    **{f"impact_concrete_{i:02d}": (lambda i=i: impact_concrete(800 + i)) for i in range(1, 5)},
+    **{f"impact_metal_{i:02d}": (lambda i=i: impact_metal(810 + i)) for i in range(1, 5)},
+    **{f"impact_wood_{i:02d}": (lambda i=i: impact_wood(820 + i)) for i in range(1, 5)},
+    **{f"impact_dirt_{i:02d}": (lambda i=i: impact_dirt(830 + i)) for i in range(1, 5)},
+    **{f"impact_glass_{i:02d}": (lambda i=i: impact_glass(840 + i)) for i in range(1, 5)},
+    **{f"impact_flesh_{i:02d}": (lambda i=i: impact_flesh(850 + i)) for i in range(1, 5)},
+    "headshot_crunch": lambda: headshot_crunch(860),
+    "bodyfall_heavy": lambda: body_fall_heavy(870),
+}
+
 
 def main():
     dest = sys.argv[1] if len(sys.argv) > 1 else "C:/Dev/KOCH-ASSETS/kills/audio"
@@ -330,6 +462,7 @@ def main():
         "cough_04": cough(34, 2),
     }
     jobs.update({name: make() for name, make in VOICE_JOBS.items()})
+    jobs.update({name: make() for name, make in IMPACT_JOBS.items()})
     for name, samples in jobs.items():
         path = os.path.join(dest, name + ".wav")
         write_wav(path, samples, 0.6 if name == "tinnitus" else 0.55 if "dyingbreath" in name else 0.89)

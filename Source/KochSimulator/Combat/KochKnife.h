@@ -11,6 +11,14 @@
 #include "KochKnife.generated.h"
 
 class AShooterNPC;
+
+/** What the melee key would do to the man in front: nothing, a stealth takedown (behind / unaware) or a finisher (reeling). */
+enum class EKochTakedownKind : uint8
+{
+	None,
+	Takedown,
+	Finish
+};
 class UKochImpactEffectSet;
 class UMaterialInstanceDynamic;
 class UMaterialInterface;
@@ -25,6 +33,15 @@ class KOCHSIMULATOR_API AKochKnife : public AKochHandItem
 public:
 
 	AKochKnife();
+
+	/** Takedown or finisher available on what Viewer looks at (for the "[F] Finish" prompt; no side effects). */
+	EKochTakedownKind PeekTakedown(const ACharacter& Viewer) const;
+
+	/** True while a swing or a takedown is playing. */
+	bool IsBusy() const { return Phase != EPhase::Idle; }
+
+	/** True while a takedown is playing (input is locked). */
+	bool IsInTakedown() const { return Phase == EPhase::Takedown; }
 
 	//~Begin IKochEquippable
 	virtual void StartPrimaryUse() override;
@@ -164,6 +181,9 @@ private:
 
 	/** Starts a takedown if an enemy in reach qualifies. */
 	bool TryTakedown();
+
+	/** The enemy in reach and what can be done to him (shared by TryTakedown and PeekTakedown). */
+	EKochTakedownKind FindTakedown(const ACharacter& Viewer, const FVector& Eye, const FRotator& View, AShooterNPC*& OutVictim, bool& bOutBehind) const;
 
 	void StartAttack();
 

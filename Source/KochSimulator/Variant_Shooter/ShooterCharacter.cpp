@@ -23,6 +23,7 @@
 #include "Weapons/KochInventoryComponent.h"
 #include "Weapons/KochWeaponData.h"
 #include "Player/KochHurtFeedbackComponent.h"
+#include "Combat/KochQuickMeleeComponent.h"
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
@@ -41,6 +42,7 @@ AShooterCharacter::AShooterCharacter()
 	InventoryComponent = CreateDefaultSubobject<UKochInventoryComponent>(TEXT("Inventory"));
 	GuitarCase = CreateDefaultSubobject<UKochGuitarCaseComponent>(TEXT("Guitar Case"));
 	GuitarCase->SetupAttachment(GetMesh());
+	CreateDefaultSubobject<UKochQuickMeleeComponent>(TEXT("Quick Melee")); // F / V: knife stab, takedown or finisher (Combat/)
 
 	// configure movement
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 600.0f, 0.0f);

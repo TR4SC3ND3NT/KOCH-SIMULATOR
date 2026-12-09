@@ -20,6 +20,7 @@ void UKochStatusComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	{
 		World->GetTimerManager().ClearTimer(BlindTimer);
 		World->GetTimerManager().ClearTimer(StaggerTimer);
+		World->GetTimerManager().ClearTimer(FinishableTimer);
 	}
 	Super::EndPlay(EndPlayReason);
 }
@@ -70,6 +71,27 @@ void UKochStatusComponent::Stagger(float Duration)
 	}
 }
 
+void UKochStatusComponent::SetFinishable(float Duration)
+{
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (Duration <= 0.0f || (bFinishable && Timers.GetTimerRemaining(FinishableTimer) >= Duration))
+	{
+		return;
+	}
+	Timers.SetTimer(FinishableTimer, this, &UKochStatusComponent::EndFinishable, Duration, false);
+	if (!bFinishable)
+	{
+		bFinishable = true;
+		OnStatusChanged.Broadcast(this);
+	}
+}
+
+void UKochStatusComponent::EndFinishable()
+{
+	bFinishable = false;
+	OnStatusChanged.Broadcast(this);
+}
+
 void UKochStatusComponent::SetDisarmed(AActor* Weapon)
 {
 	if (DroppedWeapon.Get() == Weapon)
@@ -109,9 +131,11 @@ void UKochStatusComponent::ClearAll()
 	FTimerManager& Timers = GetWorld()->GetTimerManager();
 	Timers.ClearTimer(BlindTimer);
 	Timers.ClearTimer(StaggerTimer);
-	const bool bChanged = bBlinded || bStaggered || bDowned || bSurrendered || DroppedWeapon.IsValid();
+	Timers.ClearTimer(FinishableTimer);
+	const bool bChanged = bBlinded || bStaggered || bFinishable || bDowned || bSurrendered || DroppedWeapon.IsValid();
 	bBlinded = false;
 	bStaggered = false;
+	bFinishable = false;
 	bDowned = false;
 	bSurrendered = false;
 	DroppedWeapon = nullptr;
