@@ -85,6 +85,9 @@ private:
 	EStep Step = EStep::Wait;
 	double StepStartTime = 0.0;
 	bool bRunning = false;
+
+	/** koch.AutoplayRecordAudio: the main output is being recorded and is written out when the run stops. */
+	bool bRecordingAudio = false;
 	bool bStepAction = false;     // per-step one-shot (slot selected, fire started)
 	double QuestioningSeenTime = -1.0;
 

@@ -4,6 +4,7 @@
 #include "AI/KochAwarenessComponent.h"
 #include "AI/KochEnemyCharacter.h"
 #include "AI/KochGateEncounter.h"
+#include "AudioMixerBlueprintLibrary.h"
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "UI/KochUISettings.h"
 #include "Weapons/KochInventoryComponent.h"
@@ -34,6 +35,11 @@ namespace
 	TAutoConsoleVariable<int32> CVarKochAutoplayGod(
 		TEXT("koch.AutoplayGod"), 0,
 		TEXT("1: autoplay runs with koch.God 1 and a fixed random seed, so a recorded run repeats."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarKochAutoplayRecordAudio(
+		TEXT("koch.AutoplayRecordAudio"), 0,
+		TEXT("1: autoplay records the game's audio output and writes Saved/BouncedWavFiles/KochAutoplay.wav when it stops (for the run video)."),
 		ECVF_Default);
 
 	FAutoConsoleCommandWithWorldAndArgs KochAutoplayCommand(
@@ -71,7 +77,7 @@ namespace
 	constexpr float KochAutoplayStuckDistance = 40.0f;      // cm
 	constexpr float KochAutoplayCombatRange = 3000.0f;      // cm
 	constexpr float KochAutoplayViewCos = 0.17f;            // cos(80 deg): roughly on screen
-	constexpr double KochAutoplayQuestionWait = 9.5;        // s of questioning before acting (all lines heard)
+	constexpr double KochAutoplayQuestionWait = 7.5;        // s of questioning before acting: last line (3 x 3.5 s) heard, well before the 5 s patience runs out
 	constexpr double KochAutoplaySprayTime = 1.0;           // s
 	constexpr float KochAutoplayKnifeRange = 110.0f;        // cm, 2D, inside the takedown reach
 	constexpr double KochAutoplayEndWait = 10.0;            // s at the hall waiting for Prologue.End
@@ -150,6 +156,7 @@ void UKochAutoplaySubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 void UKochAutoplaySubsystem::Deinitialize()
 {
+	StopAutoplay(TEXT("world ends")); // also writes the audio recording if one is running
 	bRunning = false;
 	Super::Deinitialize();
 }
@@ -177,6 +184,13 @@ void UKochAutoplaySubsystem::StartAutoplay()
 		FMath::SRandInit(20261210);
 	}
 #endif
+#if !UE_BUILD_SHIPPING
+	if (CVarKochAutoplayRecordAudio.GetValueOnGameThread() != 0)
+	{
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(World, 900.0f); // main output; the duration only sizes the buffer
+		bRecordingAudio = true;
+	}
+#endif
 	bRunning = true;
 	Pawn.Reset(); // the first tick picks up the pawn and the starting step
 	Step = EStep::Wait;
@@ -193,6 +207,11 @@ void UKochAutoplaySubsystem::StopAutoplay(const TCHAR* Reason)
 	if (AShooterCharacter* Player = Pawn.Get())
 	{
 		ReleaseInputs(*Player);
+	}
+	if (bRecordingAudio)
+	{
+		bRecordingAudio = false;
+		UAudioMixerBlueprintLibrary::StopRecordingOutput(GetWorld(), EAudioRecordingExportType::WavFile, TEXT("KochAutoplay"), FString());
 	}
 	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: stopped (%s)."), Reason);
 }
