@@ -1,6 +1,7 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 // KOCH: base of every enemy (AKochEnemyCharacter, AKochGuard, staff). Owns the shared damage wiring: zoned health,
-// hit reactions, deaths that leave a corpse, and the blind/stagger status the AI reads.
+// hit reactions, deaths that leave a corpse (or a slow death on the floor), knee-shot surrender, arm-shot disarm, pain voices,
+// and the status the AI reads (blinded, staggered, disarmed, downed, surrendered).
 
 #pragma once
 
@@ -13,9 +14,12 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPawnDeathDelegate);
 
 class AShooterWeapon;
+class UKochDyingComponent;
 class UKochHealthComponent;
 class UKochHitReactionComponent;
 class UKochStatusComponent;
+class UKochVoiceSet;
+enum class EKochVoiceCue : uint8;
 
 /**
  *  A simple AI-controlled shooter game NPC
@@ -35,9 +39,13 @@ class KOCHSIMULATOR_API AShooterNPC : public AKochSimulatorCharacter, public ISh
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UKochHitReactionComponent> HitReactionComponent;
 
-	/** Blinded / staggered state, read by the AI. */
+	/** Blinded / staggered / disarmed / downed / surrendered state, read by the AI. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UKochStatusComponent> StatusComponent;
+
+	/** Slow deaths (clutching, crawling, bleeding out) and surrender pleas. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UKochDyingComponent> DyingComponent;
 
 public:
 
@@ -60,6 +68,21 @@ protected:
 	/** A leg hit buckles the knee (crouch) for this long (s), slowing him to a limp. */
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, Units="s"))
 	float KneeBuckleTime = 1.4f;
+
+	/** Share of non-lethal arm hits that knock the gun out of his hands (upper arm / forearm and hand). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, ClampMax=1))
+	float WeaponDropChanceArm = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, ClampMax=1))
+	float WeaponDropChanceHand = 0.6f;
+
+	/** A dropped gun this close (cm) is picked up again by himself; farther away the AI decides (TryPickUpWeapon). */
+	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, Units="cm"))
+	float WeaponPickupReach = 200.0f;
+
+	/** Pain and death voice. Default: /Game/KochSimulator/Combat/DA_KochVoice_Default (Scripts/Unreal/Combat/setup_kills.py). */
+	UPROPERTY(EditAnywhere, Category="Damage")
+	TSoftObjectPtr<UKochVoiceSet> VoiceSetAsset;
 
 	/** Pointer to the equipped weapon */
 	TObjectPtr<AShooterWeapon> Weapon;
@@ -109,8 +132,25 @@ public:
 	UKochHealthComponent* GetHealthComponent() const { return HealthComponent; }
 	UKochHitReactionComponent* GetHitReactionComponent() const { return HitReactionComponent; }
 	UKochStatusComponent* GetStatusComponent() const { return StatusComponent; }
+	UKochDyingComponent* GetDyingComponent() const { return DyingComponent; }
 
+	/** Out of the fight: dead, or dying on the floor (then IsDying is also true). */
 	bool IsDead() const { return bIsDead; }
+
+	/** Bleeding out on the floor; one more hit finishes him. */
+	bool IsDying() const;
+
+	/** Kneeling with hands up after a knee shot. */
+	bool IsSurrendered() const;
+
+	/** Gun lying on the floor while disarmed (null otherwise). */
+	AActor* GetDroppedWeapon() const;
+
+	/** Disarmed and the gun within WeaponPickupReach: bends down and takes it (about 0.7 s). False when it is out of reach. */
+	bool TryPickUpWeapon();
+
+	/** Voices Cue from his voice set (pain, death, call for help...), within the world's voice cap. */
+	void Speak(EKochVoiceCue Cue) const;
 
 	/** Pepper spray in the eyes: cannot aim or see. */
 	bool IsBlinded() const;
@@ -166,8 +206,8 @@ public:
 
 protected:
 
-	/** Called when HP is depleted and the character should die */
-	void Die();
+	/** HP is gone: out of the fight. bSlowly: he goes down and bleeds out (UKochDyingComponent) instead of dying at once. */
+	void Die(bool bSlowly = false);
 
 	/** Last step of Die(): drops the weapon and starts the death reaction (powered ragdoll, or limp at once for a headshot). */
 	virtual void StartDeathPhysics();
@@ -188,9 +228,42 @@ private:
 	void HandleStatusChanged(UKochStatusComponent* Status);
 
 	void StopAIMovement() const;
+	void StopAILogic() const;
 	void EndKneeBuckle();
 
+	/** Knocks the gun out of the hands; bAutoPickUp: he tries to take it back when it lands at his feet. */
+	void DropWeapon(const FVector& Push, bool bAutoPickUp);
+	void RetryPickUp();
+	void FinishPickUp();
+
+	/** Knee shot: kneels, drops the gun, begs. */
+	void StartSurrender();
+
+	/** A hit on a man already down: it finishes him. */
+	void FinishOff(const FKochDamageInfo& Info);
+
+	void HandleBledOut();
+
+	/** The voice line for a death that is instant (silence for most headshots, gurgling for the throat). */
+	void SpeakDeath(const FKochDamageInfo& Info) const;
+
 	FTimerHandle KneeBuckleTimer;
+	FTimerHandle PickupTimer;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UKochVoiceSet> VoiceSet;
+
+	/** His own pitch inside the voice set's range. */
+	float VoicePitch = 1.0f;
+
+	/** Collision profile of the gun mesh before it was dropped, restored on pick-up. */
+	FName GunCollisionProfile;
+	int32 PickupTries = 0;
+	bool bPickingUp = false;
+	bool bSurrendered = false;
+
+	/** The gun is out of his hands (dropped, knocked away, or fallen with him). */
+	bool bGunDropped = false;
 
 	bool bKneeBuckled = false;
 	bool bWasBlinded = false;

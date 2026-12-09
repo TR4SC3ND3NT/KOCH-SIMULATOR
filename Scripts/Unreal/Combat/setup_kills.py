@@ -8,13 +8,16 @@
 #   FX/M_PP_KochHurt               player-hurt post-process (screen-edge blood, low-health desaturation)
 #   Audio/A_Heartbeat, A_Tinnitus, A_Cough_01..04, A_SprayHiss, A_SprayEmpty, A_KnifeSwish_01..03 (+ cues), ATT_Voice, ATT_Melee
 #   Items/SM_KochKnife, Items/SM_KochPepperSpray, Items/M_KochItem + MIs, Items/BP_KochKnife, Items/BP_KochPepperSpray
+#   DA_KochVoice_Default + Audio/A_Voice_* (phase B: pain, scream, death, choke, dying breath, call for help, surrender placeholders)
+#   Items/M_KochKnifeBlade (phase B: blood on the blade; AKochKnife applies it at runtime)
 # Inputs (outside the repo): C:/Dev/KOCH-ASSETS/kills/audio (Scripts/Unreal/Combat/synth_kills_sfx.py),
 #   C:/Dev/KOCH-ASSETS/kills/models (Scripts/Blender/make_hand_items.py), and Kenney Impact Sounds (CC0) in <project>/_local.
 # Idempotent: existing assets are kept and re-tuned. Touches no existing (LFS-locked) asset.
 # Gotchas (5.8.4): no module-level aliases of unreal classes or bound methods (Python GC crash); compile a Blueprint after
 # changing its defaults; load_asset returns None while PIE runs, so run this outside PIE.
 # Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/Combat/setup_kills.py"      (everything)
-#                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" fx   (only the two mists)
+#                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" fx       (only the two mists)
+#                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" phaseb   (only the phase B assets; new files)
 import os
 import sys
 
@@ -532,9 +535,136 @@ def make_items(audio, pepper_mist):
     c.set_editor_property("empty_sound", audio["empty"])
     del c, view
     apply_defaults(spray)
+# ---------------------------------------------------------------- phase B: voices and the bloody blade
+
+VOICE_FILES = {
+    # cue: (wave prefix, count)
+    "PAIN": ("voice_pain", 6),
+    "PAIN_HEAVY": ("voice_painheavy", 4),
+    "DEATH": ("voice_death", 3),
+    "CHOKE": ("voice_choke", 3),
+    "DYING_BREATH": ("voice_dyingbreath", 5),
+    "CALL_FOR_HELP": ("voice_help", 3),
+    "SURRENDER": ("voice_surrender", 3),
+}
+
+
+def make_voice():
+    """DA_KochVoice_Default: synthesized placeholder lines per cue (replace the waves with recordings, keep the asset)."""
+    att_voice = attenuation("ATT_Voice", 300.0, 2500.0)
+    lines = {}
+    for cue_name, (prefix, count) in VOICE_FILES.items():
+        waves = []
+        for i in range(1, count + 1):
+            stem = f"{prefix}_{i:02d}"
+            asset_name = "A_Voice_" + "".join(part.capitalize() for part in stem.split("_")[1:])
+            waves.append(wave(os.path.join(SYNTH, stem + ".wav"), asset_name, att_voice))
+        entry = unreal.KochVoiceLines()
+        entry.set_editor_property("sounds", waves)
+        lines[getattr(unreal.KochVoiceCue, cue_name)] = entry
+    coughs = [L(f"{AUDIO}/A_Cough_{i:02d}") for i in range(1, 5)]
+    if all(coughs):
+        entry = unreal.KochVoiceLines()
+        entry.set_editor_property("sounds", coughs)
+        lines[unreal.KochVoiceCue.COUGH] = entry
+
+    path = f"{ROOT}/DA_KochVoice_Default"
+    if exists(path):
+        da = L(path)
+    else:
+        factory = unreal.DataAssetFactory()
+        factory.set_editor_property("data_asset_class", unreal.KochVoiceSet)
+        da = create_asset("DA_KochVoice_Default", ROOT, unreal.KochVoiceSet, factory)
+    da.set_editor_property("lines", lines)
+    da.set_editor_property("pitch_range", unreal.Vector2D(0.93, 1.07))
+    save(da)
+    return da
+
+
+BLADE_COVER_HLSL = """float x = dot(P, Axis.xyz);
+float start = Tip - Length;
+float wave = 0.75 + 0.25 * sin(P.y * 1.7 + P.z * 2.3 + x * 0.45);
+float edge = Tip - Blood * Length * wave;
+return saturate((x - edge) * 0.5) * saturate((x - start) * 2.0) * saturate(Blood * 5.0);"""
+
+
+def knife_axis():
+    """Long axis and tip direction of SM_KochKnife in its own space, as a unit vector, and the tip distance (cm)."""
+    mesh = find_static_mesh(ITEMS, "Knife")
+    if mesh is None:
+        return (1.0, 0.0, 0.0), 22.8
+    box = mesh.get_bounding_box()
+    lo, hi = [box.min.x, box.min.y, box.min.z], [box.max.x, box.max.y, box.max.z]
+    extents = [h - l for h, l in zip(hi, lo)]
+    axis = extents.index(max(extents))
+    plus = hi[axis] >= -lo[axis]
+    v = [0.0, 0.0, 0.0]
+    v[axis] = 1.0 if plus else -1.0
+    return tuple(v), (hi[axis] if plus else -lo[axis])
+
+
+def blade_material():
+    """M_KochKnifeBlade: brushed steel; Blood (0..1) creeps from the tip toward the guard, wet and dark red when fresh (Wetness 1),
+    brown and matte when dry. AKochKnife puts it on the steel slots at runtime and drives both scalars."""
+    path = f"{ITEMS}/M_KochKnifeBlade"
+    axis, tip = knife_axis()
+    if exists(path):
+        m = L(path)
+    else:
+        m = create_asset("M_KochKnifeBlade", ITEMS, unreal.Material, unreal.MaterialFactoryNew())
+        pos = expr(m, unreal.MaterialExpressionLocalPosition, -1300, 0)
+        # the blade runs from TipDistance back over BladeLength along BladeAxis (mesh space, from the imported bounds)
+        axis_p = expr(m, unreal.MaterialExpressionVectorParameter, -1300, 150, parameter_name="BladeAxis", default_value=unreal.LinearColor(axis[0], axis[1], axis[2], 0.0))
+        tip_p = expr(m, unreal.MaterialExpressionScalarParameter, -1300, 300, parameter_name="TipDistance", default_value=tip)
+        len_p = expr(m, unreal.MaterialExpressionScalarParameter, -1300, 400, parameter_name="BladeLength", default_value=16.5)
+        blood = expr(m, unreal.MaterialExpressionScalarParameter, -1300, 500, parameter_name="Blood", default_value=0.0)
+        wet = expr(m, unreal.MaterialExpressionScalarParameter, -1300, 600, parameter_name="Wetness", default_value=1.0)
+        cover = custom(m, -950, 200, BLADE_COVER_HLSL, ["P", "Axis", "Tip", "Length", "Blood"], unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+        link(pos, "", cover, "P")
+        link(axis_p, "", cover, "Axis")
+        link(tip_p, "", cover, "Tip")
+        link(len_p, "", cover, "Length")
+        link(blood, "", cover, "Blood")
+
+        steel = expr(m, unreal.MaterialExpressionVectorParameter, -950, -400, parameter_name="SteelColor", default_value=unreal.LinearColor(0.56, 0.57, 0.58, 1.0))
+        wet_c = expr(m, unreal.MaterialExpressionVectorParameter, -950, -250, parameter_name="WetBlood", default_value=unreal.LinearColor(0.09, 0.0, 0.0, 1.0))
+        dry_c = expr(m, unreal.MaterialExpressionVectorParameter, -950, -100, parameter_name="DryBlood", default_value=unreal.LinearColor(0.035, 0.012, 0.008, 1.0))
+        blood_c = expr(m, unreal.MaterialExpressionLinearInterpolate, -650, -200)
+        link(dry_c, "", blood_c, "A")
+        link(wet_c, "", blood_c, "B")
+        link(wet, "", blood_c, "Alpha")
+        base = expr(m, unreal.MaterialExpressionLinearInterpolate, -400, -300)
+        link(steel, "", base, "A")
+        link(blood_c, "", base, "B")
+        link(cover, "", base, "Alpha")
+
+        metal = expr(m, unreal.MaterialExpressionLinearInterpolate, -400, 0, const_a=1.0, const_b=0.0)
+        link(cover, "", metal, "Alpha")
+        blood_r = expr(m, unreal.MaterialExpressionLinearInterpolate, -650, 300, const_a=0.6, const_b=0.08)
+        link(wet, "", blood_r, "Alpha")
+        rough = expr(m, unreal.MaterialExpressionLinearInterpolate, -400, 300, const_a=0.3)
+        link(blood_r, "", rough, "B")
+        link(cover, "", rough, "Alpha")
+
+        unreal.MaterialEditingLibrary.connect_material_property(base, "", unreal.MaterialProperty.MP_BASE_COLOR)
+        unreal.MaterialEditingLibrary.connect_material_property(metal, "", unreal.MaterialProperty.MP_METALLIC)
+        unreal.MaterialEditingLibrary.connect_material_property(rough, "", unreal.MaterialProperty.MP_ROUGHNESS)
+        unreal.MaterialEditingLibrary.recompile_material(m)
+        save(m)
+    unreal.log(f"setup_kills: M_KochKnifeBlade blade axis {axis}, tip at {tip:.1f} cm")
+    return m
+
+
+def phase_b():
+    make_voice()
+    blade_material()
+    unreal.log("setup_kills: phase B done (DA_KochVoice_Default, M_KochKnifeBlade)")
 
 
 def main():
+    if "phaseb" in sys.argv[1:]:
+        phase_b()
+        return
     if "fx" in sys.argv[1:]:
         make_fx()
         unreal.log("setup_kills: fx done (NS_KochBloodMist, NS_KochPepperMist)")
@@ -546,6 +676,7 @@ def main():
     blood_mist, pepper_mist = make_fx()
     make_reactions(audio, blood_mist)
     make_items(audio, pepper_mist)
+    phase_b()
     unreal.log("setup_kills: done (DA_KochHitReactions, FX, hurt post-process, BP_KochKnife, BP_KochPepperSpray)")
 
 

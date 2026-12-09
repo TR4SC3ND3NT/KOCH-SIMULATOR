@@ -29,6 +29,9 @@ public:
 	 */
 	float HandleDamage(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator, FKochDamageInfo* OutInfo = nullptr);
 
+	/** Resolves a hit (zone, bone, direction, scaled damage) without applying it: hits on a body that is already dying or dead. */
+	FKochDamageInfo DescribeHit(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator) const;
+
 	/** Zone of a bone: the nearest ancestor (or the bone itself) listed in BoneZones. */
 	EKochHitZone FindZone(const USkinnedMeshComponent* Mesh, FName BoneName) const;
 

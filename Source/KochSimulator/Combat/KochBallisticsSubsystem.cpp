@@ -143,10 +143,14 @@ bool UKochBallisticsSubsystem::HandleImpact(FKochBullet& Bullet, const FHitResul
 	const EKochSurface Surface = bFlesh ? EKochSurface::Flesh : (Material ? Material->Surface : EKochSurface::Default);
 	UKochImpactSubsystem* Impacts = Spec.ImpactEffects ? GetWorld()->GetSubsystem<UKochImpactSubsystem>() : nullptr;
 
-	// effects and the exit test run before damage: damage may ragdoll or destroy what was hit
+	// effects and the exit test run before damage: damage may ragdoll or destroy what was hit.
+	// Gore follows the round's energy and the range it flew (same scale as FKochDamageInfo::GetGoreScale).
+	FKochDamageInfo Gore;
+	Gore.BaseDamage = Spec.Damage * Bullet.Energy;
+	Gore.ShotDistance = Spec.MaxRange - Bullet.RangeLeft;
 	if (Impacts)
 	{
-		Impacts->PlayImpact(*Spec.ImpactEffects, Hit, Direction, Surface);
+		Impacts->PlayImpact(*Spec.ImpactEffects, Hit, Direction, Surface, Gore.GetGoreScale());
 	}
 
 	// > 0: the bullet goes through and keeps this share of its energy

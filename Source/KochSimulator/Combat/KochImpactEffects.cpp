@@ -70,7 +70,7 @@ bool UKochImpactSubsystem::SpawnFX(UNiagaraSystem* System, const FVector& Locati
 	return true;
 }
 
-void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface)
+void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface, float GoreScale)
 {
 	UWorld* World = GetWorld();
 	const FKochImpactEffect& Effect = Effects.FindEffect(Surface);
@@ -86,7 +86,8 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 
 	if (UMaterialInterface* Decal = PickImpactDecal(Effect.Decals))
 	{
-		SpawnDecal(Decal, FMath::FRandRange(Effect.DecalRadius.X, Effect.DecalRadius.Y), Hit.GetComponent(), Hit.BoneName, Location, Hit.ImpactNormal, Decals, NextDecal, MaxDecals);
+		const float Scale = bFlesh ? FMath::Sqrt(GoreScale) : 1.0f;
+		SpawnDecal(Decal, FMath::FRandRange(Effect.DecalRadius.X, Effect.DecalRadius.Y) * Scale, Hit.GetComponent(), Hit.BoneName, Location, Hit.ImpactNormal, Decals, NextDecal, MaxDecals);
 	}
 
 	UMaterialInterface* Splatter = bFlesh ? PickImpactDecal(Effects.BloodSplatterDecals) : nullptr;
@@ -95,13 +96,63 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 		// spray leaves along the shot, sagging a little; it lands on the first non-pawn surface behind the victim
 		FHitResult Behind;
 		const FCollisionQueryParams Params(SCENE_QUERY_STAT(KochBloodSplatter), true, Hit.GetActor());
+		// a rifle at close range paints the wall far and wide; a pistol from across the yard barely reaches it
 		const FVector SprayDirection = (ShotDirection + FVector(0.0, 0.0, -0.15)).GetSafeNormal();
-		if (World->LineTraceSingleByChannel(Behind, Location, Location + SprayDirection * Effects.BloodSplatterDistance, Koch::BulletChannel, Params)
+		const float Reach = Effects.BloodSplatterDistance * GoreScale;
+		if (World->LineTraceSingleByChannel(Behind, Location, Location + SprayDirection * Reach, Koch::BulletChannel, Params)
 			&& !Cast<APawn>(Behind.GetActor()))
 		{
-			SpawnDecal(Splatter, FMath::FRandRange(Effects.BloodSplatterRadius.X, Effects.BloodSplatterRadius.Y), Behind.GetComponent(), Behind.BoneName,
+			// farther surfaces get a wider, thinner spray
+			const float Spread = FMath::Lerp(0.8f, 1.25f, Behind.Time);
+			SpawnDecal(Splatter, FMath::FRandRange(Effects.BloodSplatterRadius.X, Effects.BloodSplatterRadius.Y) * GoreScale * Spread, Behind.GetComponent(), Behind.BoneName,
 				Behind.ImpactPoint, Behind.ImpactNormal, Decals, NextDecal, MaxDecals);
 		}
+	}
+}
+
+void UKochImpactSubsystem::SpawnWound(const UKochImpactEffectSet& Effects, UPrimitiveComponent* Body, FName Bone, const FVector& Location, const FVector& Normal, float RadiusScale)
+{
+	const FKochImpactEffect& Flesh = Effects.FindEffect(EKochSurface::Flesh);
+	if (UMaterialInterface* Decal = PickImpactDecal(Flesh.Decals))
+	{
+		SpawnDecal(Decal, FMath::FRandRange(Flesh.DecalRadius.X, Flesh.DecalRadius.Y) * RadiusScale, Body, Bone, Location, Normal, Decals, NextDecal, MaxDecals);
+	}
+}
+
+void UKochImpactSubsystem::SpawnBloodDrip(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor, float Radius)
+{
+	UMaterialInterface* Drip = PickImpactDecal(Effects.BloodPoolDecals);
+	if (!Drip)
+	{
+		return;
+	}
+
+	FHitResult Ground;
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(KochBloodDrip), true, IgnoredActor);
+	if (GetWorld()->LineTraceSingleByChannel(Ground, Location + FVector(0.0, 0.0, 20.0), Location - FVector(0.0, 0.0, 120.0), Koch::BulletChannel, Params)
+		&& !Cast<APawn>(Ground.GetActor()))
+	{
+		SpawnDecal(Drip, Radius, nullptr, NAME_None, Ground.ImpactPoint, Ground.ImpactNormal, Decals, NextDecal, MaxDecals);
+	}
+}
+
+void UKochImpactSubsystem::GetStats(int32& OutDecals, int32& OutPools, int32& OutRecentFX) const
+{
+	OutDecals = 0;
+	for (const TWeakObjectPtr<UDecalComponent>& Decal : Decals)
+	{
+		OutDecals += Decal.IsValid() ? 1 : 0;
+	}
+	OutPools = 0;
+	for (const TWeakObjectPtr<UDecalComponent>& Pool : Pools)
+	{
+		OutPools += Pool.IsValid() ? 1 : 0;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	OutRecentFX = 0;
+	for (const double Start : FXStartTimes)
+	{
+		OutRecentFX += Now - Start < FXSlotTime ? 1 : 0;
 	}
 }
 
