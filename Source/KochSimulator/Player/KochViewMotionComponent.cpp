@@ -6,6 +6,7 @@
 #include "Components/SceneComponent.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/Controller.h"
 #include "ShooterWeapon.h"
 
 UKochViewMotionComponent::UKochViewMotionComponent()
@@ -44,6 +45,12 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 {
 	CurrentWeapon = Weapon;
 	bHasLastViewRotation = false;
+
+	// after the controller has processed input, so a shot's jolt shows in the frame of the click
+	if (AController* Controller = Character ? Character->GetController() : nullptr)
+	{
+		AddTickPrerequisiteActor(Controller);
+	}
 
 	// with no weapon the tick runs on until everything is back at rest
 	SetComponentTickEnabled(true);

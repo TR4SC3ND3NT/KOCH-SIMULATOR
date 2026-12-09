@@ -18,11 +18,45 @@
 #include "InputAction.h"
 #include "InputMappingContext.h"
 #include "TimerManager.h"
+#include "Weapons/KochTestEquippable.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
 
 namespace KochInventory
 {
 	constexpr int32 NumSlots = 4;
 	const FName PlayerNoiseTag(TEXT("Player"));
+
+	/** koch.GiveItem [class path]: testing aid for items without a pickup yet (agent items, the test box). */
+	void GiveItem(const TArray<FString>& Args, UWorld* World)
+	{
+		const AShooterCharacter* Player = Cast<AShooterCharacter>(UGameplayStatics::GetPlayerPawn(World, 0));
+		UKochInventoryComponent* Inventory = Player ? Player->GetInventory() : nullptr;
+		if (!Inventory)
+		{
+			UE_LOG(LogKochSimulator, Warning, TEXT("koch.GiveItem: no player inventory"));
+			return;
+		}
+		UClass* Class = Args.Num() > 0 ? LoadClass<AActor>(nullptr, *Args[0]) : AKochTestEquippable::StaticClass();
+		if (!Class)
+		{
+			UE_LOG(LogKochSimulator, Warning, TEXT("koch.GiveItem: no actor class at %s (use /Game/.../BP_X.BP_X_C)"), *Args[0]);
+			return;
+		}
+		if (Class->IsChildOf(AShooterWeapon::StaticClass()))
+		{
+			Inventory->AddWeapon(Class, true);
+		}
+		else
+		{
+			Inventory->AddItem(Class, true);
+		}
+	}
+
+	FAutoConsoleCommandWithWorldAndArgs GiveItemCommand(
+		TEXT("koch.GiveItem"),
+		TEXT("Testing: puts an item or gun into the player's inventory and draws it. Arg: class path; none = the test box (Tool slot)."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&GiveItem));
 }
 
 UKochInventoryComponent::UKochInventoryComponent()
