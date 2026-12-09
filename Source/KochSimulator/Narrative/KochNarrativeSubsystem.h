@@ -10,6 +10,7 @@
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKochObjectiveChanged, const FText&, Objective);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FKochSubtitleDelegate, const FText&, Speaker, const FText&, Line, float, Seconds);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKochStoryEventDelegate, FName, EventName);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FKochBossHealthDelegate, const FText&, BossName, float, Fraction);
 
 UCLASS()
 class KOCHSIMULATOR_API UKochNarrativeSubsystem : public UWorldSubsystem
@@ -47,6 +48,18 @@ public:
 
 	UPROPERTY(BlueprintAssignable, Category="Koch|Narrative")
 	FKochStoryEventDelegate OnStoryEvent;
+
+	/** Boss fight health for the HUD bar: Fraction 0..1 shows or updates it (call on every change). Owner of the call: the boss (R3). */
+	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
+	void SetBossHealth(const FText& BossName, float Fraction);
+
+	/** Fight over (boss dead, player left or died): hides the bar. */
+	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
+	void HideBossHealth();
+
+	/** Fraction < 0 means hidden. */
+	UPROPERTY(BlueprintAssignable, Category="Koch|Narrative")
+	FKochBossHealthDelegate OnBossHealthChanged;
 
 protected:
 
