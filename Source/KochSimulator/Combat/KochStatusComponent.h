@@ -58,7 +58,7 @@ public:
 	UFUNCTION(BlueprintPure, Category="Koch|Status")
 	bool IsStaggered() const { return bStaggered; }
 
-	/** Reeling and open to a finisher (melee key): the HUD shows "[F] Finish". */
+	/** Reeling and open to a finisher (melee key): the HUD shows "[V] Finish". */
 	UFUNCTION(BlueprintPure, Category="Koch|Status")
 	bool IsFinishable() const { return bFinishable; }
 

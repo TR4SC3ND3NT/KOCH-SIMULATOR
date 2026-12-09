@@ -34,7 +34,7 @@ public:
 
 	AKochKnife();
 
-	/** Takedown or finisher available on what Viewer looks at (for the "[F] Finish" prompt; no side effects). */
+	/** Takedown or finisher available on what Viewer looks at (for the "[V] Finish" prompt; no side effects). */
 	EKochTakedownKind PeekTakedown(const ACharacter& Viewer) const;
 
 	/** True while a swing or a takedown is playing. */

@@ -69,7 +69,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, Units="s"))
 	float KneeBuckleTime = 1.4f;
 
-	/** Seconds a leg, arm or blade hit leaves him open to a finisher (the player's melee key; "[F] Finish"). */
+	/** Seconds a leg, arm or blade hit leaves him open to a finisher (the player's melee key; "[V] Finish"). */
 	UPROPERTY(EditAnywhere, Category="Damage", meta=(ClampMin=0, Units="s"))
 	float FinishableTime = 1.6f;
 

@@ -1,5 +1,5 @@
-// Quick melee on its own key (F, V or right stick click) for the player, whatever is in hand: a knife flashes in for a stab,
-// or for a takedown / finisher when the man in front is reeling, blinded, unaware or turned away ("[F] Finish" prompt).
+// Quick melee on its own key (V, mouse thumb button or right stick click; F is the flashbang) for the player, whatever is in hand: a knife flashes in for a stab,
+// or for a takedown / finisher when the man in front is reeling, blinded, unaware or turned away ("[V] Finish" prompt).
 // The gun in hand is hidden meanwhile and cannot fire. With the knife already in hand, the key simply uses it.
 // Owner: AShooterCharacter (one line in its constructor). Input is bound here (own action, mapping context and input component).
 
@@ -42,7 +42,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Quick Melee")
 	TSoftClassPtr<AKochKnife> KnifeClass;
 
-	/** Optional input assets; empty: created in code with F, V and the right stick click. */
+	/** Optional input assets; empty: created in code with V, the mouse thumb button and the right stick click. */
 	UPROPERTY(EditAnywhere, Category="Quick Melee")
 	TObjectPtr<UInputAction> MeleeAction;
 

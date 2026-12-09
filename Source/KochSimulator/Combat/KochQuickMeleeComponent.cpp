@@ -25,7 +25,7 @@ namespace
 {
 	const TCHAR* QuickMeleeKnifePath = TEXT("/Game/KochSimulator/Combat/Items/BP_KochKnife.BP_KochKnife_C");
 
-	/** Above the inventory's context (0), so F / V never collide with its bindings. */
+	/** Above the inventory's context (0); V is not bound anywhere else. */
 	constexpr int32 QuickMeleeMappingPriority = 2;
 
 	/** Seconds between checks whether the quick knife has finished. */
@@ -89,8 +89,9 @@ void UKochQuickMeleeComponent::SetupForPlayer()
 	if (!MappingContext)
 	{
 		MappingContext = NewObject<UInputMappingContext>(this, TEXT("IMC_KochQuickMelee"));
-		MappingContext->MapKey(MeleeAction, EKeys::F);
+		// F throws the flashbang (inventory): melee is V, or the mouse thumb button
 		MappingContext->MapKey(MeleeAction, EKeys::V);
+		MappingContext->MapKey(MeleeAction, EKeys::ThumbMouseButton);
 		MappingContext->MapKey(MeleeAction, EKeys::Gamepad_RightThumbstick);
 	}
 	if (const ULocalPlayer* Local = Player->GetLocalPlayer())
@@ -314,10 +315,10 @@ void UKochQuickMeleeComponent::UpdatePrompt()
 	switch (Knife->PeekTakedown(*Character))
 	{
 	case EKochTakedownKind::Finish:
-		Prompt->SetPrompt(LOCTEXT("Finish", "[F] Finish"));
+		Prompt->SetPrompt(LOCTEXT("Finish", "[V] Finish"));
 		break;
 	case EKochTakedownKind::Takedown:
-		Prompt->SetPrompt(LOCTEXT("Takedown", "[F] Takedown"));
+		Prompt->SetPrompt(LOCTEXT("Takedown", "[V] Takedown"));
 		break;
 	default:
 		Prompt->SetPrompt(FText::GetEmpty());

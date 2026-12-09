@@ -1,4 +1,4 @@
-// Tiny HUD hint under the crosshair: "[F] Finish" / "[F] Takedown" when the melee key would kill the man in front.
+// Tiny HUD hint under the crosshair: "[V] Finish" / "[V] Takedown" when the melee key would kill the man in front.
 // Plain Slate inside a UUserWidget, so it needs no Blueprint. Shown by UKochQuickMeleeComponent. (UI owner may restyle it.)
 
 #pragma once

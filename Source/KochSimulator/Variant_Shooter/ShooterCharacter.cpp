@@ -42,7 +42,7 @@ AShooterCharacter::AShooterCharacter()
 	InventoryComponent = CreateDefaultSubobject<UKochInventoryComponent>(TEXT("Inventory"));
 	GuitarCase = CreateDefaultSubobject<UKochGuitarCaseComponent>(TEXT("Guitar Case"));
 	GuitarCase->SetupAttachment(GetMesh());
-	CreateDefaultSubobject<UKochQuickMeleeComponent>(TEXT("Quick Melee")); // F / V: knife stab, takedown or finisher (Combat/)
+	CreateDefaultSubobject<UKochQuickMeleeComponent>(TEXT("Quick Melee")); // V: knife stab, takedown or finisher (Combat/)
 
 	// configure movement
 	GetCharacterMovement()->RotationRate = FRotator(0.0f, 600.0f, 0.0f);
