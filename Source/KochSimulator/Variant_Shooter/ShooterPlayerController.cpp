@@ -17,6 +17,23 @@
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/PlayerState.h"
 #include "HAL/PlatformProcess.h"
+#include "Combat/KochKillFeedSubsystem.h"
+#include "Narrative/KochNarrativeSubsystem.h"
+#include "Narrative/KochPlaytestLog.h"
+#include "Narrative/KochStoryFlowSubsystem.h"
+#include "UI/KochCardWidget.h"
+#include "UI/KochGameUserSettings.h"
+#include "UI/KochHUDWidget.h"
+#include "UI/KochLookInputModifier.h"
+#include "UI/KochPauseMenuWidget.h"
+#include "UI/KochUISettings.h"
+
+#define LOCTEXT_NAMESPACE "ShooterPlayerController"
+
+namespace
+{
+	const FName ControllerPlayerDiedEvent(TEXT("Player.Died"));
+}
 
 AShooterPlayerController::AShooterPlayerController()
 {
@@ -37,6 +54,61 @@ void AShooterPlayerController::BeginPlay()
 			GameMode->ChangeName(this, Name.Left(24), false);
 		}
 	}
+
+	if (!IsLocalPlayerController())
+	{
+		return;
+	}
+
+	// saved volumes, upscaler and render scale (FOV and look settings are read live)
+	UKochGameUserSettings::Get()->ApplyKochSettings(this);
+
+	// coming from the main menu the cursor is visible and the UI has focus
+	RestoreGameInput();
+
+	if (!HUDWidget)
+	{
+		HUDWidget = CreateWidget<UKochHUDWidget>(this, UKochHUDWidget::StaticClass());
+		HUDWidget->AddToPlayerScreen(0);
+	}
+
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->OnStoryEvent.AddUniqueDynamic(this, &AShooterPlayerController::OnStoryEvent);
+	}
+	if (UKochKillFeedSubsystem* KillFeedSubsystem = GetWorld()->GetSubsystem<UKochKillFeedSubsystem>())
+	{
+		KillFeedSubsystem->OnKill.AddUniqueDynamic(this, &AShooterPlayerController::OnKillReported);
+	}
+	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
+	{
+		Flow->OnCardRequested.AddUObject(this, &AShooterPlayerController::ShowStoryCard);
+		if (Flow->ConsumeIntro())
+		{
+			ShowStoryCard(EKochStoryCard::Intro);
+		}
+		else
+		{
+			Flow->IntroFinished();
+		}
+	}
+}
+
+void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
+{
+	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
+	{
+		Flow->OnCardRequested.RemoveAll(this);
+	}
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->OnStoryEvent.RemoveDynamic(this, &AShooterPlayerController::OnStoryEvent);
+	}
+	if (UKochKillFeedSubsystem* KillFeedSubsystem = GetWorld() ? GetWorld()->GetSubsystem<UKochKillFeedSubsystem>() : nullptr)
+	{
+		KillFeedSubsystem->OnKill.RemoveDynamic(this, &AShooterPlayerController::OnKillReported);
+	}
+	Super::EndPlay(EndPlayReason);
 }
 
 void AShooterPlayerController::SetupInputComponent()
@@ -46,21 +118,32 @@ void AShooterPlayerController::SetupInputComponent()
 	// only add IMCs for local player controllers
 	if (IsLocalPlayerController())
 	{
-		// add the input mapping contexts
+		// add the input mapping contexts; look mappings get the sensitivity/invert modifier on transient copies
 		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(GetLocalPlayer()))
 		{
-			for (UInputMappingContext* CurrentContext : DefaultMappingContexts)
+			for (UInputMappingContext* Context : TunedMappingContexts)
 			{
-				Subsystem->AddMappingContext(CurrentContext, 0);
+				Subsystem->RemoveMappingContext(Context);
 			}
+			TunedMappingContexts.Reset();
+
+			auto AddContexts = [this, Subsystem](const TArray<UInputMappingContext*>& Contexts)
+			{
+				for (UInputMappingContext* CurrentContext : Contexts)
+				{
+					if (UInputMappingContext* Tuned = UKochLookInputModifier::MakeTunedCopy(CurrentContext, this))
+					{
+						Subsystem->AddMappingContext(Tuned, 0);
+						TunedMappingContexts.Add(Tuned);
+					}
+				}
+			};
+			AddContexts(DefaultMappingContexts);
 
 			// only add these IMCs if we're not using mobile touch input
 			if (!ShouldUseTouchControls())
 			{
-				for (UInputMappingContext* CurrentContext : MobileExcludedMappingContexts)
-				{
-					Subsystem->AddMappingContext(CurrentContext, 0);
-				}
+				AddContexts(MobileExcludedMappingContexts);
 			}
 		}
 
@@ -88,6 +171,13 @@ void AShooterPlayerController::SetupInputComponent()
 		// interaction prompt: E uses what the HUD shows (staff: talk)
 		InputComponent->BindKey(EKeys::E, IE_Pressed, this, &AShooterPlayerController::OnInteractKey).bConsumeInput = false;
 
+		// pause menu: Esc (packaged / standalone; in PIE the editor takes Esc to stop), P anywhere, gamepad Start.
+		// Must run while paused to close the menu again.
+		for (const FKey& PauseKey : { EKeys::Escape, EKeys::P, EKeys::Gamepad_Special_Right })
+		{
+			InputComponent->BindKey(PauseKey, IE_Pressed, this, &AShooterPlayerController::TogglePause).bExecuteWhenPaused = true;
+		}
+
 		// kill feed: survives pawn respawns, so it is created once per local controller
 		if (!KillFeed)
 		{
@@ -98,17 +188,20 @@ void AShooterPlayerController::SetupInputComponent()
 			}
 		}
 
-		// create the bullet counter widget and add it to the screen
-		BulletCounterUI = CreateWidget<UShooterBulletCounterUI>(this, BulletCounterUIClass);
-
-		if (BulletCounterUI)
+		// the template bullet counter is replaced by the KOCH HUD unless asked for
+		if (bUseLegacyBulletCounter && !BulletCounterUI)
 		{
-			BulletCounterUI->AddToPlayerScreen(0);
+			BulletCounterUI = CreateWidget<UShooterBulletCounterUI>(this, BulletCounterUIClass);
 
-		} else {
+			if (BulletCounterUI)
+			{
+				BulletCounterUI->AddToPlayerScreen(0);
 
-			UE_LOG(LogKochSimulator, Error, TEXT("Could not spawn bullet counter widget."));
+			} else {
 
+				UE_LOG(LogKochSimulator, Error, TEXT("Could not spawn bullet counter widget."));
+
+			}
 		}
 	}
 }
@@ -119,6 +212,14 @@ void AShooterPlayerController::OnPossess(APawn* InPawn)
 
 	// subscribe to the pawn's OnDestroyed delegate
 	InPawn->OnDestroyed.AddDynamic(this, &AShooterPlayerController::OnPawnDestroyed);
+
+	// a new (or revived) body: the death screen goes away
+	bDeathHandled = false;
+	LastDeathCause = FText::GetEmpty();
+	if (HUDWidget)
+	{
+		HUDWidget->HideDeath();
+	}
 
 	// is this a shooter character?
 	if (AShooterCharacter* ShooterCharacter = Cast<AShooterCharacter>(InPawn))
@@ -144,6 +245,10 @@ void AShooterPlayerController::OnPawnDestroyed(AActor* DestroyedActor)
 	if (IsValid(BulletCounterUI))
 	{
 		BulletCounterUI->BP_UpdateBulletCounter(0, 0);
+	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetAmmo(0, 0);
 	}
 
 	AActor* Start = nullptr;
@@ -190,6 +295,10 @@ void AShooterPlayerController::OnBulletCountUpdated(int32 MagazineSize, int32 Bu
 	{
 		BulletCounterUI->BP_UpdateBulletCounter(MagazineSize, Bullets);
 	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetAmmo(MagazineSize, Bullets);
+	}
 }
 
 void AShooterPlayerController::OnPawnDamaged(float LifePercent)
@@ -198,6 +307,178 @@ void AShooterPlayerController::OnPawnDamaged(float LifePercent)
 	{
 		BulletCounterUI->BP_Damaged(LifePercent);
 	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetHealth(LifePercent);
+	}
+	if (LifePercent <= 0.0f)
+	{
+		HandlePlayerDeath(true);
+	}
+}
+
+void AShooterPlayerController::OnKillReported(const FKochKillInfo& Kill)
+{
+	// arrives just before the player's Die(): remember who did it for the death screen
+	if (Kill.bVictimIsPlayer)
+	{
+		LastDeathCause = Kill.KillerName.IsEmpty() ? FText::GetEmpty() : FText::Format(LOCTEXT("KilledBy", "Killed by {0}"), Kill.KillerName);
+	}
+}
+
+void AShooterPlayerController::OnStoryEvent(FName EventName)
+{
+	if (EventName == ControllerPlayerDiedEvent)
+	{
+		HandlePlayerDeath(false);
+	}
+}
+
+void AShooterPlayerController::HandlePlayerDeath(bool bNotifyStory)
+{
+	if (bDeathHandled)
+	{
+		return;
+	}
+	bDeathHandled = true;
+	if (HUDWidget)
+	{
+		HUDWidget->ShowDeath(LastDeathCause);
+	}
+	// the controller is the one place that sees every player death; it reports the story event unless someone did
+	if (bNotifyStory)
+	{
+		if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+		{
+			Narrative->NotifyStoryEvent(ControllerPlayerDiedEvent);
+		}
+	}
+}
+
+void AShooterPlayerController::TogglePause()
+{
+	if (Card)
+	{
+		return; // cards own the input until they close
+	}
+	if (PauseMenu)
+	{
+		if (!PauseMenu->IsInSettings())
+		{
+			ClosePauseMenu();
+		}
+		return;
+	}
+	OpenPauseMenu();
+}
+
+void AShooterPlayerController::OpenPauseMenu()
+{
+	if (!SetPause(true))
+	{
+		return;
+	}
+	PauseMenu = CreateWidget<UKochPauseMenuWidget>(this, UKochPauseMenuWidget::StaticClass());
+	PauseMenu->OnResume.AddUObject(this, &AShooterPlayerController::ClosePauseMenu);
+	PauseMenu->OnMainMenu.AddUObject(this, &AShooterPlayerController::ReturnToMainMenu);
+	PauseMenu->AddToPlayerScreen(20);
+
+	// game and UI: unhandled keys (Esc / P) still reach TogglePause
+	FInputModeGameAndUI Mode;
+	Mode.SetWidgetToFocus(PauseMenu->TakeWidget());
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+	Mode.SetHideCursorDuringCapture(false);
+	SetInputMode(Mode);
+	SetShowMouseCursor(true);
+
+	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
+	{
+		Log->LogEvent(TEXT("Pause"));
+	}
+}
+
+void AShooterPlayerController::ClosePauseMenu()
+{
+	if (!PauseMenu)
+	{
+		return;
+	}
+	PauseMenu->RemoveFromParent();
+	PauseMenu = nullptr;
+	SetPause(false);
+	RestoreGameInput();
+
+	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
+	{
+		Log->LogEvent(TEXT("Resume"));
+	}
+}
+
+void AShooterPlayerController::ReturnToMainMenu()
+{
+	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
+	{
+		Log->LogEvent(TEXT("Menu.Return"));
+	}
+	UGameplayStatics::OpenLevelBySoftObjectPtr(this, GetDefault<UKochUISettings>()->MainMenuMap);
+}
+
+void AShooterPlayerController::ShowStoryCard(EKochStoryCard StoryCard)
+{
+	if (Card)
+	{
+		return;
+	}
+	if (PauseMenu)
+	{
+		PauseMenu->RemoveFromParent();
+		PauseMenu = nullptr;
+	}
+
+	FText Title, Body;
+	UKochStoryFlowSubsystem::GetCardText(StoryCard, Title, Body);
+	ShownCard = StoryCard;
+	Card = CreateWidget<UKochCardWidget>(this, UKochCardWidget::StaticClass());
+	// seconds before a key can close it, then auto-close (0 = waits): the intro waits for the reader
+	const bool bIntro = StoryCard == EKochStoryCard::Intro;
+	Card->Setup(Title, Body, bIntro ? 2.0f : 3.0f, bIntro ? 0.0f : 12.0f);
+	Card->OnFinished.AddUObject(this, &AShooterPlayerController::OnStoryCardFinished);
+	Card->AddToPlayerScreen(50);
+
+	SetPause(true);
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(Card->TakeWidget());
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::LockAlways);
+	SetInputMode(Mode);
+	SetShowMouseCursor(false);
+}
+
+void AShooterPlayerController::OnStoryCardFinished()
+{
+	if (!Card)
+	{
+		return;
+	}
+	Card->RemoveFromParent();
+	Card = nullptr;
+	SetPause(false);
+
+	if (ShownCard == EKochStoryCard::PrologueEnd)
+	{
+		ReturnToMainMenu();
+		return;
+	}
+	RestoreGameInput();
+	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
+	{
+		Flow->IntroFinished();
+	}
+}
+
+void AShooterPlayerController::RestoreGameInput()
+{
+	SetInputMode(FInputModeGameOnly());
+	SetShowMouseCursor(false);
 }
 
 void AShooterPlayerController::OnInteractKey()
@@ -242,3 +523,5 @@ void AShooterPlayerController::SetTeam(uint8 Team)
 		ShooterCharacter->SetTeam(Team);
 	}
 }
+
+#undef LOCTEXT_NAMESPACE

@@ -1,0 +1,141 @@
+// See KochGameUserSettings.h.
+
+#include "UI/KochGameUserSettings.h"
+#include "UI/KochUISettings.h"
+#include "AudioDevice.h"
+#include "Engine/Engine.h"
+#include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/AudioSettings.h"
+#include "Sound/SoundClass.h"
+#include "Sound/SoundMix.h"
+#include "KochSimulator.h"
+
+FKochSettingsApplied UKochGameUserSettings::OnApplied;
+
+UKochGameUserSettings::UKochGameUserSettings()
+{
+}
+
+UKochGameUserSettings* UKochGameUserSettings::Get()
+{
+	if (UKochGameUserSettings* Settings = GEngine ? Cast<UKochGameUserSettings>(GEngine->GetGameUserSettings()) : nullptr)
+	{
+		return Settings;
+	}
+	static bool bWarned = false;
+	if (!bWarned)
+	{
+		bWarned = true;
+		UE_LOG(LogKochSimulator, Warning, TEXT("GameUserSettingsClassName is not KochGameUserSettings (DefaultEngine.ini); KOCH settings use the class defaults."));
+	}
+	return GetMutableDefault<UKochGameUserSettings>();
+}
+
+void UKochGameUserSettings::SetToDefaults()
+{
+	Super::SetToDefaults();
+	FieldOfView = DesignFieldOfView;
+	LookSensitivity = 1.0f;
+	bInvertLookY = false;
+	bSubtitles = true;
+	Upscaler = EKochUpscaler::TSR;
+	RenderScale = 0.0f;
+	MasterVolume = 1.0f;
+	MusicVolume = 0.8f;
+	EffectsVolume = 1.0f;
+	VoiceVolume = 1.0f;
+}
+
+void UKochGameUserSettings::SaveAll()
+{
+	UKochGameUserSettings* Koch = Get();
+	UGameUserSettings* Engine = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+	if (Engine)
+	{
+		Engine->SaveSettings();
+	}
+	if (Koch != Engine)
+	{
+		Koch->SaveConfig();
+	}
+}
+
+float UKochGameUserSettings::GetVolume(EKochVolume Channel) const
+{
+	switch (Channel)
+	{
+	case EKochVolume::Master: return MasterVolume;
+	case EKochVolume::Music: return MusicVolume;
+	case EKochVolume::Effects: return EffectsVolume;
+	case EKochVolume::Voice: return VoiceVolume;
+	}
+	return 1.0f;
+}
+
+void UKochGameUserSettings::SetVolume(EKochVolume Channel, float Value)
+{
+	Value = FMath::Clamp(Value, 0.0f, 1.0f);
+	switch (Channel)
+	{
+	case EKochVolume::Master: MasterVolume = Value; break;
+	case EKochVolume::Music: MusicVolume = Value; break;
+	case EKochVolume::Effects: EffectsVolume = Value; break;
+	case EKochVolume::Voice: VoiceVolume = Value; break;
+	}
+}
+
+void UKochGameUserSettings::ApplyKochSettings(const UObject* WorldContextObject)
+{
+	// r.AntiAliasingMethod: 4 = TSR, 2 = TAA. Game-setting priority wins over the project default.
+	if (IConsoleVariable* AntiAliasing = IConsoleManager::Get().FindConsoleVariable(TEXT("r.AntiAliasingMethod")))
+	{
+		AntiAliasing->Set(Upscaler == EKochUpscaler::TAA ? 2 : 4, ECVF_SetByGameSetting);
+	}
+
+	// the render scale lives in the engine settings object (ScalabilityQuality.ResolutionQuality); 0 = upscaler default
+	if (UGameUserSettings* Engine = GEngine ? GEngine->GetGameUserSettings() : nullptr)
+	{
+		Engine->SetResolutionScaleValueEx(RenderScale);
+		Engine->ApplyNonResolutionSettings();
+	}
+
+	if (UWorld* World = GEngine ? GEngine->GetWorldFromContextObject(WorldContextObject, EGetWorldErrorMode::ReturnNull) : nullptr)
+	{
+		ApplyAudio(World);
+	}
+	OnApplied.Broadcast();
+}
+
+void UKochGameUserSettings::ApplyAudio(UWorld* World)
+{
+	if (FAudioDevice* Device = World->GetAudioDeviceRaw())
+	{
+		Device->SetTransientPrimaryVolume(MasterVolume);
+	}
+
+	if (!VolumeMix)
+	{
+		VolumeMix = NewObject<USoundMix>(this, TEXT("KochVolumeMix"), RF_Transient);
+	}
+
+	const UKochUISettings* UISettings = GetDefault<UKochUISettings>();
+	const TPair<USoundClass*, float> Channels[] =
+	{
+		// Effects: the default sound class, i.e. every sound that names no class (all current SFX)
+		{ Cast<USoundClass>(GetDefault<UAudioSettings>()->DefaultSoundClassName.TryLoad()), EffectsVolume },
+		{ UISettings->MusicSoundClass.LoadSynchronous(), MusicVolume },
+		{ UISettings->VoiceSoundClass.LoadSynchronous(), VoiceVolume },
+	};
+	for (const TPair<USoundClass*, float>& Channel : Channels)
+	{
+		if (Channel.Key)
+		{
+			UGameplayStatics::SetSoundMixClassOverride(World, VolumeMix, Channel.Key, Channel.Value, 1.0f, 0.0f, true);
+		}
+	}
+	// pop first so repeated applies keep exactly one active push of the mix
+	UGameplayStatics::PopSoundMixModifier(World, VolumeMix);
+	UGameplayStatics::PushSoundMixModifier(World, VolumeMix);
+}

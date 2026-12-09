@@ -1,0 +1,387 @@
+// See KochHUDWidget.h.
+
+#include "UI/KochHUDWidget.h"
+#include "UI/KochGameUserSettings.h"
+#include "UI/KochUIStyle.h"
+#include "Narrative/KochNarrativeSubsystem.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/Border.h"
+#include "Components/CanvasPanel.h"
+#include "Components/CanvasPanelSlot.h"
+#include "Components/HorizontalBox.h"
+#include "Components/HorizontalBoxSlot.h"
+#include "Components/ProgressBar.h"
+#include "Components/SizeBox.h"
+#include "Components/TextBlock.h"
+#include "Components/VerticalBox.h"
+#include "Components/VerticalBoxSlot.h"
+#include "Engine/World.h"
+#include "TimerManager.h"
+
+#define LOCTEXT_NAMESPACE "KochHUD"
+
+namespace
+{
+	constexpr float HudFadeStep = 1.0f / 30.0f;   // s; the fade timer only runs while something fades
+	constexpr float HudLowHealth = 0.3f;          // fraction where the bar turns red
+	const FLinearColor HudSearchOrange(FColor(255, 122, 28));
+
+	UCanvasPanelSlot* HudPlace(UCanvasPanel* Canvas, UWidget* Widget, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
+	{
+		UCanvasPanelSlot* PlaceSlot = Canvas->AddChildToCanvas(Widget);
+		PlaceSlot->SetAnchors(Anchors);
+		PlaceSlot->SetAlignment(Alignment);
+		PlaceSlot->SetPosition(Position);
+		PlaceSlot->SetAutoSize(true);
+		return PlaceSlot;
+	}
+
+	FLinearColor HudAlertColor(EKochAlertLevel Level)
+	{
+		switch (Level)
+		{
+		case EKochAlertLevel::Suspicious: return KochUI::Amber;
+		case EKochAlertLevel::Alarm: return KochUI::Danger;
+		case EKochAlertLevel::Search: return HudSearchOrange;
+		default: return KochUI::TextDim;
+		}
+	}
+}
+
+void UKochHUDWidget::NativeOnInitialized()
+{
+	Super::NativeOnInitialized();
+
+	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
+	WidgetTree->RootWidget = Canvas;
+
+	// Layout follows the team's CP4 UI mockup: alert top left, objective top centre, health bottom left, ammo bottom right.
+
+	// --- objective, top centre: a dark plate with OBJECTIVE / text
+	{
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		Column->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("Objective", "OBJECTIVE"), KochUI::Font("BoldCondensed", 14, 300), KochUI::Amber));
+		ObjectiveText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("Medium", 21), KochUI::Text);
+		ObjectiveText->SetAutoWrapText(true);
+		USizeBox* TextSize = WidgetTree->ConstructWidget<USizeBox>();
+		TextSize->SetMaxDesiredWidth(560.0f);
+		TextSize->SetContent(ObjectiveText);
+		Column->AddChildToVerticalBox(TextSize)->SetPadding(FMargin(0.0f, 2.0f, 0.0f, 0.0f));
+
+		UBorder* Plate = WidgetTree->ConstructWidget<UBorder>();
+		Plate->SetBrush(KochUI::Brush(KochUI::Plate, 6.0f));
+		Plate->SetPadding(FMargin(20.0f, 10.0f, 24.0f, 12.0f));
+		Plate->SetContent(Column);
+
+		ObjectiveBlock = Plate;
+		ObjectiveBlock->SetVisibility(ESlateVisibility::Collapsed);
+		HudPlace(Canvas, Plate, FAnchors(0.5f, 0.0f), FVector2D(0.5, 0.0), FVector2D(0.0, 36.0));
+	}
+
+	// --- alert meter, top left: KOCH ALERT [####] CALM
+	{
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		UTextBlock* Label = KochUI::MakeText(WidgetTree, LOCTEXT("Security", "KOCH ALERT"), KochUI::Font("BoldCondensed", 13, 300), KochUI::TextDim);
+		Column->AddChildToVerticalBox(Label);
+
+		UHorizontalBox* Segments = WidgetTree->ConstructWidget<UHorizontalBox>();
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			UBorder* Segment = WidgetTree->ConstructWidget<UBorder>();
+			Segment->SetBrush(KochUI::Brush(FLinearColor::White, 1.0f));
+			USizeBox* SegmentSize = WidgetTree->ConstructWidget<USizeBox>();
+			SegmentSize->SetWidthOverride(34.0f);
+			SegmentSize->SetHeightOverride(5.0f);
+			SegmentSize->SetContent(Segment);
+			Segments->AddChildToHorizontalBox(SegmentSize)->SetPadding(FMargin(2.0f, 0.0f));
+			AlertSegments.Add(Segment);
+		}
+		Column->AddChildToVerticalBox(Segments)->SetPadding(FMargin(-2.0f, 5.0f, 0.0f, 4.0f));
+
+		AlertText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("BoldCondensed", 16, 300), KochUI::TextDim);
+		Column->AddChildToVerticalBox(AlertText);
+
+		AlertBlock = Column;
+		HudPlace(Canvas, Column, FAnchors(0.0f, 0.0f), FVector2D(0.0, 0.0), FVector2D(48.0, 40.0));
+	}
+
+	// --- subtitles, bottom centre: SPEAKER  line
+	{
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		SubtitleSpeaker = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("BoldCondensed", 17, 200), KochUI::Amber);
+		SubtitleSpeaker->SetJustification(ETextJustify::Center);
+		Column->AddChildToVerticalBox(SubtitleSpeaker)->SetHorizontalAlignment(HAlign_Center);
+		SubtitleLine = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("Regular", 22), KochUI::Text);
+		SubtitleLine->SetJustification(ETextJustify::Center);
+		SubtitleLine->SetWrapTextAt(880.0f);
+		Column->AddChildToVerticalBox(SubtitleLine)->SetHorizontalAlignment(HAlign_Center);
+
+		SubtitlePlate = WidgetTree->ConstructWidget<UBorder>();
+		SubtitlePlate->SetBrush(KochUI::Brush(KochUI::Plate, 4.0f));
+		SubtitlePlate->SetPadding(FMargin(22.0f, 10.0f));
+		SubtitlePlate->SetContent(Column);
+		SubtitlePlate->SetVisibility(ESlateVisibility::Collapsed);
+		HudPlace(Canvas, SubtitlePlate, FAnchors(0.5f, 0.86f), FVector2D(0.5, 1.0), FVector2D::ZeroVector);
+	}
+
+	// --- health, bottom left
+	{
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		Column->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("Health", "HEALTH"), KochUI::Font("BoldCondensed", 13, 300), KochUI::TextDim))
+			->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
+		HealthBar = WidgetTree->ConstructWidget<UProgressBar>();
+		FProgressBarStyle BarStyle;
+		BarStyle.SetBackgroundImage(KochUI::Brush(FLinearColor(1.0f, 1.0f, 1.0f, 0.18f), 1.0f));
+		BarStyle.SetFillImage(KochUI::Brush(FLinearColor::White, 1.0f));
+		HealthBar->SetWidgetStyle(BarStyle);
+		HealthBar->SetFillColorAndOpacity(KochUI::Text);
+		HealthBar->SetPercent(1.0f);
+		USizeBox* BarSize = WidgetTree->ConstructWidget<USizeBox>();
+		BarSize->SetWidthOverride(280.0f);
+		BarSize->SetHeightOverride(7.0f);
+		BarSize->SetContent(HealthBar);
+		Column->AddChildToVerticalBox(BarSize);
+		HudPlace(Canvas, Column, FAnchors(0.0f, 1.0f), FVector2D(0.0, 1.0), FVector2D(48.0, -44.0));
+	}
+
+	// --- ammo, bottom right: 24 / 30
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		AmmoText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("BoldCondensed", 44), KochUI::Text);
+		Row->AddChildToHorizontalBox(AmmoText)->SetVerticalAlignment(VAlign_Bottom);
+		MagazineText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("BoldCondensed", 22), KochUI::TextDim);
+		Row->AddChildToHorizontalBox(MagazineText)->SetPadding(FMargin(8.0f, 0.0f, 0.0f, 7.0f));
+		Cast<UHorizontalBoxSlot>(MagazineText->Slot)->SetVerticalAlignment(VAlign_Bottom);
+		AmmoBlock = Row;
+		AmmoBlock->SetVisibility(ESlateVisibility::Collapsed);
+		HudPlace(Canvas, Row, FAnchors(1.0f, 1.0f), FVector2D(1.0, 1.0), FVector2D(-48.0, -36.0));
+	}
+
+	// --- death screen
+	{
+		DeathPlate = WidgetTree->ConstructWidget<UBorder>();
+		DeathPlate->SetBrush(KochUI::Brush(FLinearColor(0.06f, 0.0f, 0.0f, 0.72f)));
+		DeathPlate->SetHorizontalAlignment(HAlign_Center);
+		DeathPlate->SetVerticalAlignment(VAlign_Center);
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		UTextBlock* Title = KochUI::MakeText(WidgetTree, LOCTEXT("Died", "YOU DIED"), KochUI::Font("Black", 72, 500), KochUI::Danger);
+		Title->SetJustification(ETextJustify::Center);
+		Column->AddChildToVerticalBox(Title)->SetHorizontalAlignment(HAlign_Center);
+		DeathCause = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("Medium", 20), KochUI::Text);
+		DeathCause->SetJustification(ETextJustify::Center);
+		Column->AddChildToVerticalBox(DeathCause)->SetHorizontalAlignment(HAlign_Center);
+		DeathPlate->SetContent(Column);
+		DeathPlate->SetVisibility(ESlateVisibility::Collapsed);
+		UCanvasPanelSlot* DeathSlot = Canvas->AddChildToCanvas(DeathPlate);
+		DeathSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+		DeathSlot->SetOffsets(FMargin(0.0f));
+	}
+
+	SetVisibility(ESlateVisibility::HitTestInvisible);
+}
+
+void UKochHUDWidget::NativeConstruct()
+{
+	Super::NativeConstruct();
+
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->OnObjectiveChanged.AddUniqueDynamic(this, &UKochHUDWidget::HandleObjective);
+		Narrative->OnSubtitle.AddUniqueDynamic(this, &UKochHUDWidget::HandleSubtitle);
+		if (!Narrative->GetObjective().IsEmpty())
+		{
+			HandleObjective(Narrative->GetObjective());
+		}
+	}
+	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+	{
+		Alert->OnAlertChanged.AddUniqueDynamic(this, &UKochHUDWidget::HandleAlert);
+		ShowAlert(Alert->GetAlertLevel());
+	}
+	else
+	{
+		AlertBlock->SetVisibility(ESlateVisibility::Collapsed);
+	}
+}
+
+void UKochHUDWidget::NativeDestruct()
+{
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->OnObjectiveChanged.RemoveDynamic(this, &UKochHUDWidget::HandleObjective);
+		Narrative->OnSubtitle.RemoveDynamic(this, &UKochHUDWidget::HandleSubtitle);
+	}
+	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+	{
+		Alert->OnAlertChanged.RemoveDynamic(this, &UKochHUDWidget::HandleAlert);
+	}
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearAllTimersForObject(this);
+	}
+	Super::NativeDestruct();
+}
+
+void UKochHUDWidget::HandleObjective(const FText& Objective)
+{
+	if (Objective.IsEmpty())
+	{
+		ObjectiveBlock->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	ObjectiveText->SetText(Objective);
+	ObjectiveBlock->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Fade(ObjectiveBlock, 0.0f, 1.0f, 0.8f);
+}
+
+void UKochHUDWidget::HandleSubtitle(const FText& Speaker, const FText& Line, float Seconds)
+{
+	if (!UKochGameUserSettings::Get()->GetSubtitlesEnabled())
+	{
+		return;
+	}
+	SubtitleSpeaker->SetText(Speaker);
+	SubtitleSpeaker->SetVisibility(Speaker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	SubtitleLine->SetText(Line);
+	SubtitlePlate->SetVisibility(ESlateVisibility::HitTestInvisible);
+	SubtitlePlate->SetRenderOpacity(1.0f);
+	GetWorld()->GetTimerManager().SetTimer(SubtitleTimer, this, &UKochHUDWidget::HideSubtitle, FMath::Max(Seconds, 0.5f), false);
+}
+
+void UKochHUDWidget::HideSubtitle()
+{
+	SubtitlePlate->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UKochHUDWidget::HandleAlert(EKochAlertLevel NewLevel, EKochAlertLevel OldLevel)
+{
+	ShowAlert(NewLevel);
+	Fade(AlertBlock, 0.3f, 1.0f, 0.4f);
+}
+
+void UKochHUDWidget::ShowAlert(EKochAlertLevel Level)
+{
+	static const FText Names[] =
+	{
+		LOCTEXT("Calm", "CALM"),
+		LOCTEXT("Suspicious", "SUSPICIOUS"),
+		LOCTEXT("Alarm", "ALARM"),
+		LOCTEXT("Search", "SEARCHING"),
+	};
+	// segments lit by severity: Calm 1, Suspicious 2, Search 3, Alarm 4
+	static const int32 Lit[] = { 1, 2, 4, 3 };
+	const int32 LevelIndex = FMath::Clamp(int32(Level), 0, 3);
+	const FLinearColor Color = HudAlertColor(Level);
+
+	AlertText->SetText(Names[LevelIndex]);
+	AlertText->SetColorAndOpacity(FSlateColor(Color));
+	for (int32 Index = 0; Index < AlertSegments.Num(); ++Index)
+	{
+		AlertSegments[Index]->SetBrushColor(Index < Lit[LevelIndex] ? Color : FLinearColor(1.0f, 1.0f, 1.0f, 0.15f));
+	}
+	AlertBlock->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (Level == EKochAlertLevel::Alarm)
+	{
+		Timers.SetTimer(AlarmBlinkTimer, this, &UKochHUDWidget::BlinkAlarm, 0.45f, true);
+	}
+	else
+	{
+		Timers.ClearTimer(AlarmBlinkTimer);
+		AlertText->SetRenderOpacity(1.0f);
+	}
+}
+
+void UKochHUDWidget::BlinkAlarm()
+{
+	AlertText->SetRenderOpacity(AlertText->GetRenderOpacity() > 0.6f ? 0.35f : 1.0f);
+}
+
+void UKochHUDWidget::SetHealth(float LifePercent)
+{
+	LifePercent = FMath::Clamp(LifePercent, 0.0f, 1.0f);
+	HealthBar->SetPercent(LifePercent);
+	HealthBar->SetFillColorAndOpacity(LifePercent <= HudLowHealth ? KochUI::Danger : KochUI::Text);
+	if (LifePercent < LastHealth - UE_KINDA_SMALL_NUMBER)
+	{
+		Fade(HealthBar, 0.25f, 1.0f, 0.35f);
+	}
+	LastHealth = LifePercent;
+}
+
+void UKochHUDWidget::SetAmmo(int32 MagazineSize, int32 Bullets)
+{
+	if (MagazineSize <= 0)
+	{
+		AmmoBlock->SetVisibility(ESlateVisibility::Collapsed);
+		return;
+	}
+	AmmoBlock->SetVisibility(ESlateVisibility::HitTestInvisible);
+	AmmoText->SetText(FText::AsNumber(Bullets));
+	// last quarter of the magazine in amber, empty in red: a reload cue without a prompt
+	AmmoText->SetColorAndOpacity(FSlateColor(Bullets == 0 ? KochUI::Danger : (Bullets * 4 <= MagazineSize ? KochUI::Amber : KochUI::Text)));
+	MagazineText->SetText(FText::Format(LOCTEXT("MagFmt", "/ {0}"), FText::AsNumber(MagazineSize)));
+}
+
+void UKochHUDWidget::ShowDeath(const FText& Cause)
+{
+	if (bDeathShown)
+	{
+		return;
+	}
+	bDeathShown = true;
+	DeathCause->SetText(Cause);
+	DeathPlate->SetVisibility(ESlateVisibility::HitTestInvisible);
+	Fade(DeathPlate, 0.0f, 1.0f, 1.2f);
+	SubtitlePlate->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UKochHUDWidget::HideDeath()
+{
+	bDeathShown = false;
+	DeathPlate->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UKochHUDWidget::Fade(UWidget* Widget, float From, float To, float Seconds)
+{
+	if (!Widget)
+	{
+		return;
+	}
+	Fades.RemoveAll([Widget](const FFade& Existing) { return Existing.Widget == Widget; });
+	Widget->SetRenderOpacity(From);
+	Fades.Add({ Widget, From, To, FMath::Max(Seconds, 0.01f), 0.0f });
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (!Timers.IsTimerActive(FadeTimer))
+	{
+		Timers.SetTimer(FadeTimer, this, &UKochHUDWidget::StepFades, HudFadeStep, true);
+	}
+}
+
+void UKochHUDWidget::StepFades()
+{
+	for (int32 Index = Fades.Num() - 1; Index >= 0; --Index)
+	{
+		FFade& Entry = Fades[Index];
+		UWidget* Widget = Entry.Widget.Get();
+		if (!Widget)
+		{
+			Fades.RemoveAtSwap(Index);
+			continue;
+		}
+		Entry.Elapsed += HudFadeStep;
+		const float Alpha = FMath::Clamp(Entry.Elapsed / Entry.Duration, 0.0f, 1.0f);
+		Widget->SetRenderOpacity(FMath::Lerp(Entry.From, Entry.To, FMath::InterpEaseOut(0.0f, 1.0f, Alpha, 2.0f)));
+		if (Alpha >= 1.0f)
+		{
+			Fades.RemoveAtSwap(Index);
+		}
+	}
+	if (Fades.IsEmpty())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(FadeTimer);
+	}
+}
+
+#undef LOCTEXT_NAMESPACE
