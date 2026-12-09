@@ -40,6 +40,10 @@ void UKochCheckpointSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	{
 		KillFeed->OnKill.AddUniqueDynamic(this, &UKochCheckpointSubsystem::HandleKill);
 	}
+	if (UKochNarrativeSubsystem* Narrative = InWorld.GetSubsystem<UKochNarrativeSubsystem>())
+	{
+		Narrative->OnStoryEvent.AddUniqueDynamic(this, &UKochCheckpointSubsystem::HandleStoryEvent);
+	}
 	TryBindPlayerController();
 	if (!BoundController.IsValid())
 	{
@@ -89,6 +93,14 @@ void UKochCheckpointSubsystem::HandleKill(const FKochKillInfo& Kill)
 	if (Kill.bVictimIsPlayer)
 	{
 		ReportPlayerDied();
+	}
+}
+
+void UKochCheckpointSubsystem::HandleStoryEvent(FName EventName)
+{
+	if (EventName == KochCheckpointPlayerDiedEvent)
+	{
+		bDeathReported = true;
 	}
 }
 

@@ -134,11 +134,11 @@ protected:
 
 	/** The guard stops this far from the player. */
 	UPROPERTY(EditAnywhere, Category = "Koch|Gate|Tuning", meta = (ClampMin = 50, Units = "cm"))
-	float QuestionDistance = 170.0f;
+	float QuestionDistance = 200.0f;
 
-	/** Questioning starts at the latest this long after he set off. */
+	/** Questioning starts at the latest this long after he set off (he keeps walking over meanwhile). */
 	UPROPERTY(EditAnywhere, Category = "Koch|Gate|Tuning", meta = (ClampMin = 1, Units = "s"))
-	float ApproachTimeout = 10.0f;
+	float ApproachTimeout = 15.0f;
 
 	UPROPERTY(EditAnywhere, Category = "Koch|Gate|Tuning", meta = (ClampMin = 0, Units = "cm"))
 	float WarnDistance = 450.0f;
@@ -173,7 +173,10 @@ private:
 	void DrawAndEngage();
 	void Win(bool bLoud);
 	void Incapacitate();
-	void FollowPlayer(const APawn& Player);
+	/** Keeps the guard on a spot QuestionDistance in front of the player, in his view, retrying failed moves; faces him once stopped. */
+	void FollowPlayer(const APawn& Player, double Now);
+	FVector PickApproachSpot(const APawn& Player, const AKochEnemyCharacter& CurrentGuard) const;
+	void ResetApproach();
 	void SetLight(const FLinearColor& Color, bool bOn);
 	void SetPassageOpen(bool bOpen);
 	void Say(const FText& Speaker, const FText& Line);
@@ -194,6 +197,10 @@ private:
 	bool bWarned = false;
 	bool bLastHitByGun = false;
 	bool bIncapacitated = false;
+	FVector ApproachSpot = FVector::ZeroVector;
+	FVector ApproachSpotPlayerLocation = FVector::ZeroVector;
+	bool bHasApproachSpot = false;
+	double NextMoveRetryTime = 0.0;
 	FTimerHandle UpdateTimer;
 	FTimerHandle DrawTimer;
 	FDelegateHandle RespawnHandle;

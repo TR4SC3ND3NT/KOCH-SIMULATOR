@@ -47,6 +47,10 @@ private:
 	UFUNCTION()
 	void HandlePossessedPawnChanged(APawn* OldPawn, APawn* NewPawn);
 
+	/** Someone else (the player controller) reported Player.Died: do not report it again. */
+	UFUNCTION()
+	void HandleStoryEvent(FName EventName);
+
 	/** Retries until the first local player controller exists. */
 	void TryBindPlayerController();
 	void ReportPlayerDied();

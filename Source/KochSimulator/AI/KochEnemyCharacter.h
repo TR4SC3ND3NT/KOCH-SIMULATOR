@@ -50,6 +50,9 @@ public:
 	void SetBlinded(float Seconds);
 	void ClearBlinded();
 
+	/** Lets go of the gun (out of the fight for good): it falls with physics if it has a physics asset, else it is hidden. */
+	void DropWeapon();
+
 	/** Cheaper animation for crowds: update-rate optimisation and montage-only ticking when off screen. */
 	void ApplyCrowdOptimizations();
 
