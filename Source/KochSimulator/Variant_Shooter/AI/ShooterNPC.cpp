@@ -12,10 +12,36 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
+#include "BrainComponent.h"
+#include "Combat/KochDamageTypes.h"
+#include "Combat/KochDyingComponent.h"
 #include "Combat/KochHealthComponent.h"
 #include "Combat/KochHitReactionComponent.h"
 #include "Combat/KochKillFeedSubsystem.h"
 #include "Combat/KochStatusComponent.h"
+#include "Combat/KochVoice.h"
+#include "Misc/PackageName.h"
+
+namespace
+{
+	/** Seconds bending down to take a dropped gun. */
+	constexpr float NPCPickupTime = 0.7f;
+
+	/** Bone prefix below which an arm hit counts as a hand hit (forearm, hand, fingers). */
+	const TCHAR* NPCForearmPrefix = TEXT("lowerarm");
+
+	bool NPCBoneUnder(const USkeletalMeshComponent* Body, FName Bone, const TCHAR* Prefix)
+	{
+		for (FName Current = Bone; !Current.IsNone(); Current = Body ? Body->GetParentBone(Current) : NAME_None)
+		{
+			if (Current.ToString().StartsWith(Prefix))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+}
 
 AShooterNPC::AShooterNPC()
 {
@@ -23,6 +49,8 @@ AShooterNPC::AShooterNPC()
 	HealthComponent = CreateDefaultSubobject<UKochHealthComponent>(TEXT("Health"));
 	HitReactionComponent = CreateDefaultSubobject<UKochHitReactionComponent>(TEXT("Hit Reaction"));
 	StatusComponent = CreateDefaultSubobject<UKochStatusComponent>(TEXT("Status"));
+	DyingComponent = CreateDefaultSubobject<UKochDyingComponent>(TEXT("Dying"));
+	VoiceSetAsset = TSoftObjectPtr<UKochVoiceSet>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/DA_KochVoice_Default.DA_KochVoice_Default")));
 
 	// the knee buckle is a crouch
 	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
@@ -37,6 +65,16 @@ void AShooterNPC::BeginPlay()
 		SetMaxHealth(CurrentHP > 0.0f ? CurrentHP : 100.0f, false);
 	}
 	StatusComponent->OnStatusChanged.AddUniqueDynamic(this, &AShooterNPC::HandleStatusChanged);
+	DyingComponent->OnBledOut.AddUObject(this, &AShooterNPC::HandleBledOut);
+
+	// one shared voice set; each man gets his own pitch so a squad does not sound like one throat
+	VoiceSet = VoiceSetAsset.Get();
+	if (!VoiceSet && !VoiceSetAsset.IsNull() && FPackageName::DoesPackageExist(VoiceSetAsset.ToSoftObjectPath().GetLongPackageName()))
+	{
+		VoiceSet = VoiceSetAsset.LoadSynchronous();
+	}
+	VoicePitch = VoiceSet ? FMath::FRandRange(VoiceSet->PitchRange.X, VoiceSet->PitchRange.Y) : 1.0f;
+	DyingComponent->SetVoice(VoiceSet, VoicePitch);
 
 	// spawn the weapon
 	FActorSpawnParameters SpawnParams;
@@ -52,6 +90,7 @@ void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 
 	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
+	GetWorld()->GetTimerManager().ClearTimer(PickupTimer);
 }
 
 void AShooterNPC::SetMaxHealth(float NewMaxHealth, bool bKeepFraction)
@@ -70,10 +109,65 @@ bool AShooterNPC::IsBlinded() const
 	return StatusComponent->IsBlinded();
 }
 
+bool AShooterNPC::IsDying() const
+{
+	return DyingComponent->IsDying();
+}
+
+bool AShooterNPC::IsSurrendered() const
+{
+	return bSurrendered;
+}
+
+AActor* AShooterNPC::GetDroppedWeapon() const
+{
+	return StatusComponent->GetDroppedWeapon();
+}
+
+void AShooterNPC::Speak(EKochVoiceCue Cue) const
+{
+	if (UKochVoiceSubsystem* Voices = GetWorld()->GetSubsystem<UKochVoiceSubsystem>())
+	{
+		Voices->Speak(const_cast<AShooterNPC*>(this), VoiceSet, Cue, VoicePitch);
+	}
+}
+
+void AShooterNPC::SpeakDeath(const FKochDamageInfo& Info) const
+{
+	UKochVoiceSubsystem* Voices = GetWorld()->GetSubsystem<UKochVoiceSubsystem>();
+	if (!Voices)
+	{
+		return;
+	}
+	if (Info.IsHeadshot())
+	{
+		// a bullet through the head stops the voice mid-breath; through the throat it gurgles
+		if (NPCBoneUnder(GetMesh(), Info.BoneName, TEXT("neck")) && !NPCBoneUnder(GetMesh(), Info.BoneName, TEXT("head")))
+		{
+			Voices->Speak(const_cast<AShooterNPC*>(this), VoiceSet, EKochVoiceCue::Choke, VoicePitch);
+		}
+		else
+		{
+			Voices->Silence(this);
+		}
+		return;
+	}
+	// some die with a cry, some without a sound
+	if (FMath::FRand() < 0.7f)
+	{
+		Voices->Speak(const_cast<AShooterNPC*>(this), VoiceSet, EKochVoiceCue::Death, VoicePitch);
+	}
+}
+
 float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
 	if (bIsDead)
 	{
+		if (DyingComponent->IsDying() && Damage > 0.0f)
+		{
+			FinishOff(HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator));
+			return Damage;
+		}
 		// the bullet already pushed the body; a frozen corpse must show it
 		if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
 		{
@@ -89,13 +183,20 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 		return 0.0f;
 	}
 	CurrentHP = HealthComponent->GetHealth();
+	if (const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr)
+	{
+		Info.ShotDistance = static_cast<float>(FVector::Dist(Shooter->GetActorLocation(), Info.HitLocation));
+	}
 	HitReactionComponent->PlayWoundEffects(Info);
 
 	if (Info.bKilled)
 	{
 		KillingHit = Info;
 		UKochKillFeedSubsystem::ReportDeath(this, EventInstigator, DamageCauser, Info.IsHeadshot());
-		Die();
+
+		// some lethal hits leave him dying on the floor for a few seconds (capped world-wide)
+		const UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>();
+		Die(Corpses && Corpses->CanStartDying() && DyingComponent->ShouldDieSlowly(Info));
 	}
 	else
 	{
@@ -110,6 +211,33 @@ void AShooterNPC::ReactToHit(const FKochDamageInfo& Info)
 	HitReactionComponent->PlayHitReaction(Info);
 	StatusComponent->Stagger(HitReactionComponent->GetStaggerTime(Info));
 
+	const bool bMelee = Info.DamageType && Info.DamageType->IsChildOf(UKochMeleeDamageType::StaticClass());
+	const bool bHeavy = bMelee || Info.Zone == EKochHitZone::Leg || Info.Damage >= 40.0f;
+	Speak(bHeavy ? EKochVoiceCue::PainHeavy : EKochVoiceCue::Pain);
+
+	if (bSurrendered)
+	{
+		return;
+	}
+
+	// a round in the arm or the hand: the gun goes flying
+	if (Info.Zone == EKochHitZone::Arm && Weapon && !bGunDropped)
+	{
+		const float Chance = NPCBoneUnder(GetMesh(), Info.BoneName, NPCForearmPrefix) ? WeaponDropChanceHand : WeaponDropChanceArm;
+		if (FMath::FRand() < Chance)
+		{
+			DropWeapon(Info.ShotDirection, true);
+			Speak(EKochVoiceCue::PainHeavy);
+		}
+	}
+
+	// a shot through the knee or shin: some give up
+	if (DyingComponent->ShouldSurrender(Info))
+	{
+		StartSurrender();
+		return;
+	}
+
 	if (Info.Zone == EKochHitZone::Leg && KneeBuckleTime > 0.0f && !bIsCrouched && CanCrouch())
 	{
 		// shot in the leg: the knee gives, he drops low and can only limp (crouch speed) until it holds again
@@ -122,11 +250,146 @@ void AShooterNPC::ReactToHit(const FKochDamageInfo& Info)
 
 void AShooterNPC::EndKneeBuckle()
 {
-	if (bKneeBuckled && !bIsDead)
+	if (bKneeBuckled && !bIsDead && !bSurrendered && !bPickingUp)
 	{
 		UnCrouch();
 	}
 	bKneeBuckled = false;
+}
+
+void AShooterNPC::DropWeapon(const FVector& Push, bool bAutoPickUp)
+{
+	USkeletalMeshComponent* Gun = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
+	if (!Gun || bGunDropped)
+	{
+		return;
+	}
+
+	StopShooting();
+	bGunDropped = true;
+	GunCollisionProfile = Gun->GetCollisionProfileName();
+	Gun->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	Gun->SetCollisionProfileName(FName("PhysicsActor"));
+	Gun->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Gun->SetSimulatePhysics(true);
+	// out of the hand along the shot, tumbling a little
+	const FVector Fling = (Push.GetSafeNormal2D() + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * 220.0f;
+	Gun->AddImpulse(Fling, NAME_None, true);
+	Gun->AddAngularImpulseInDegrees(FVector(FMath::FRandRange(-300.0f, 300.0f), FMath::FRandRange(-300.0f, 300.0f), 0.0f), NAME_None, true);
+
+	StatusComponent->SetDisarmed(Weapon);
+	PickupTries = 0;
+	if (bAutoPickUp)
+	{
+		GetWorld()->GetTimerManager().SetTimer(PickupTimer, this, &AShooterNPC::RetryPickUp, 1.3f, false);
+	}
+}
+
+void AShooterNPC::RetryPickUp()
+{
+	// the AI may have walked him closer meanwhile: try a few times, then leave it to the AI
+	if (!TryPickUpWeapon() && StatusComponent->IsDisarmed() && ++PickupTries < 4)
+	{
+		GetWorld()->GetTimerManager().SetTimer(PickupTimer, this, &AShooterNPC::RetryPickUp, 1.5f, false);
+	}
+}
+
+bool AShooterNPC::TryPickUpWeapon()
+{
+	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
+	if (!Gun || bIsDead || bSurrendered || bPickingUp || !StatusComponent->IsDisarmed())
+	{
+		return false;
+	}
+	const FVector Delta = Gun->GetComponentLocation() - GetActorLocation();
+	if (Delta.Size2D() > WeaponPickupReach || FMath::Abs(Delta.Z) > 150.0f)
+	{
+		return false;
+	}
+
+	// bends down for it
+	bPickingUp = true;
+	StopAIMovement();
+	if (!bIsCrouched && CanCrouch())
+	{
+		Crouch();
+	}
+	GetWorld()->GetTimerManager().SetTimer(PickupTimer, this, &AShooterNPC::FinishPickUp, NPCPickupTime, false);
+	return true;
+}
+
+void AShooterNPC::FinishPickUp()
+{
+	bPickingUp = false;
+	USkeletalMeshComponent* Gun = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
+	if (!Gun || bIsDead || bSurrendered)
+	{
+		return;
+	}
+
+	Gun->SetSimulatePhysics(false);
+	Gun->SetCollisionProfileName(GunCollisionProfile);
+	AttachWeaponMeshes(Weapon);
+	bGunDropped = false;
+	if (!bKneeBuckled)
+	{
+		UnCrouch();
+	}
+	StatusComponent->SetDisarmed(nullptr);
+}
+
+void AShooterNPC::StartSurrender()
+{
+	if (bSurrendered || bIsDead)
+	{
+		return;
+	}
+
+	// he drops to his knees, lets the gun fall and begs; the AI stops (agent AI can read IsSurrendered and take over)
+	bSurrendered = true;
+	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
+	GetWorld()->GetTimerManager().ClearTimer(PickupTimer);
+	bKneeBuckled = false;
+	DropWeapon(GetActorForwardVector() * 0.3f, false);
+	StopAILogic();
+	StopAIMovement();
+	if (!bIsCrouched && CanCrouch())
+	{
+		Crouch();
+	}
+	HitReactionComponent->PlaySurrenderPose();
+	StatusComponent->SetSurrendered(true);
+	DyingComponent->StartSurrenderPleas();
+}
+
+void AShooterNPC::FinishOff(const FKochDamageInfo& Info)
+{
+	// already down: any hit ends it, with that hit's blood and push
+	HitReactionComponent->PlayWoundEffects(Info);
+	DyingComponent->StopDying();
+	if (UKochVoiceSubsystem* Voices = GetWorld()->GetSubsystem<UKochVoiceSubsystem>())
+	{
+		Voices->Silence(this);
+	}
+	KillingHit = Info;
+	HitReactionComponent->StartDeath(Info);
+	Tags.AddUnique(Koch::CorpseTag);
+}
+
+void AShooterNPC::HandleBledOut()
+{
+	Tags.AddUnique(Koch::CorpseTag);
+}
+
+void AShooterNPC::StopAILogic() const
+{
+	if (const AController* AI = GetController())
+	{
+		if (UBrainComponent* Brain = AI->FindComponentByClass<UBrainComponent>())
+		{
+			Brain->StopLogic(TEXT("Surrendered"));
+		}
+	}
 }
 
 void AShooterNPC::HandleStatusChanged(UKochStatusComponent* Status)
@@ -160,6 +423,8 @@ void AShooterNPC::HandleStatusChanged(UKochStatusComponent* Status)
 
 void AShooterNPC::PrepareForTakedown(float Duration)
 {
+	// no simulated chain while the knife pulls him into place
+	HitReactionComponent->CancelFlinch();
 	StopShooting();
 	StopAIMovement();
 	StatusComponent->Stagger(Duration);
@@ -269,7 +534,7 @@ void AShooterNPC::OnSemiWeaponRefire()
 	}
 }
 
-void AShooterNPC::Die()
+void AShooterNPC::Die(bool bSlowly)
 {
 	// ignore if already dead
 	if (bIsDead)
@@ -277,15 +542,22 @@ void AShooterNPC::Die()
 		return;
 	}
 
-	// raise the dead flag
+	// raise the dead flag: out of the fight either way (a dying man is no longer an enemy)
 	bIsDead = true;
+	bSurrendered = false;
 
-	// grant the death tags: the template's, and the corpse contract (the body stays; UKochCorpseSubsystem caps them)
+	// grant the death tags: the template's, and the corpse contract (the body stays; UKochCorpseSubsystem caps them).
+	// A dying man gets the corpse tag when he has bled out (or is finished off); meanwhile UKochStatusComponent::DyingTag.
 	Tags.AddUnique(DeathTag);
-	Tags.AddUnique(Koch::CorpseTag);
+	if (!bSlowly)
+	{
+		Tags.AddUnique(Koch::CorpseTag);
+	}
 
 	StatusComponent->ClearAll();
+	DyingComponent->StopSurrenderPleas();
 	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
+	GetWorld()->GetTimerManager().ClearTimer(PickupTimer);
 
 	// call the delegate
 	OnPawnDeath.Broadcast();
@@ -305,14 +577,27 @@ void AShooterNPC::Die()
 	GetCharacterMovement()->DisableMovement();
 	GetCharacterMovement()->SetComponentTickEnabled(false);
 
+	if (bSlowly)
+	{
+		// he goes down screaming and bleeds out on the floor
+		DropWeapon(KillingHit.ShotDirection, false);
+		HitReactionComponent->StartDyingFall(KillingHit);
+		const APawn* Killer = KillingHit.Instigator ? KillingHit.Instigator->GetPawn() : nullptr;
+		DyingComponent->StartDying(KillingHit, Killer);
+		Speak(EKochVoiceCue::PainHeavy);
+		return;
+	}
+
+	SpeakDeath(KillingHit);
 	StartDeathPhysics();
 }
 
 void AShooterNPC::StartDeathPhysics()
 {
-	if (Weapon)
+	if (Weapon && !bGunDropped)
 	{
 		StopShooting();
+		bGunDropped = true;
 
 		// the gun falls out of the dead hand
 		USkeletalMeshComponent* Gun = Weapon->GetThirdPersonMesh();

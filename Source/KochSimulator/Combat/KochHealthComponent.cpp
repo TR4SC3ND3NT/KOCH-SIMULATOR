@@ -76,25 +76,7 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 		return 0.0f;
 	}
 
-	FKochDamageInfo Info;
-	Info.Instigator = EventInstigator;
-	Info.DamageType = DamageEvent.DamageTypeClass;
-
-	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
-	{
-		const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
-		Info.BoneName = Point.HitInfo.BoneName;
-		Info.HitLocation = Point.HitInfo.ImpactPoint;
-		Info.ShotDirection = Point.ShotDirection.GetSafeNormal();
-		Info.Zone = FindZone(Cast<USkinnedMeshComponent>(Point.HitInfo.GetComponent()), Info.BoneName);
-	}
-	else
-	{
-		Info.HitLocation = GetOwner()->GetActorLocation();
-	}
-
-	const float* Multiplier = ZoneDamageMultipliers.Find(Info.Zone);
-	Info.Damage = Damage * (Multiplier ? *Multiplier : 1.0f) * UKochWeaponData::GetZoneDamageScale(EventInstigator, Info.Zone); // times the shooter's weapon zone factor
+	FKochDamageInfo Info = DescribeHit(Damage, DamageEvent, EventInstigator);
 	if (bHeadshotKills && Info.Zone == EKochHitZone::Head && Damage >= HeadshotKillMinDamage)
 	{
 		Info.Damage = FMath::Max(Info.Damage, Health);
@@ -111,6 +93,31 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 	}
 
 	return Info.Damage;
+}
+
+FKochDamageInfo UKochHealthComponent::DescribeHit(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator) const
+{
+	FKochDamageInfo Info;
+	Info.Instigator = EventInstigator;
+	Info.DamageType = DamageEvent.DamageTypeClass;
+	Info.BaseDamage = Damage;
+
+	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	{
+		const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
+		Info.BoneName = Point.HitInfo.BoneName;
+		Info.HitLocation = Point.HitInfo.ImpactPoint;
+		Info.ShotDirection = Point.ShotDirection.GetSafeNormal();
+		Info.Zone = FindZone(Cast<USkinnedMeshComponent>(Point.HitInfo.GetComponent()), Info.BoneName);
+	}
+	else
+	{
+		Info.HitLocation = GetOwner()->GetActorLocation();
+	}
+
+	const float* Multiplier = ZoneDamageMultipliers.Find(Info.Zone);
+	Info.Damage = Damage * (Multiplier ? *Multiplier : 1.0f) * UKochWeaponData::GetZoneDamageScale(EventInstigator, Info.Zone); // times the shooter's weapon zone factor
+	return Info;
 }
 
 EKochHitZone UKochHealthComponent::FindZone(const USkinnedMeshComponent* Mesh, FName BoneName) const

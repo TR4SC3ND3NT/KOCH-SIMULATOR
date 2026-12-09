@@ -37,6 +37,12 @@ namespace
 		TEXT("1: autoplay runs with koch.God 1 and a fixed random seed, so a recorded run repeats."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<FString> CVarKochAutoplayAudioDevice(
+		TEXT("koch.AutoplayAudioDevice"), TEXT(""),
+		TEXT("Part of an output device name (e.g. \"Realtek\"): the run plays there before recording. The audio clock is the device's, so an idle or ")
+		TEXT("disconnected default device (a headset dongle) records slower than real time and the WAV drifts from the video."),
+		ECVF_Default);
+
 	TAutoConsoleVariable<int32> CVarKochAutoplayRecordAudio(
 		TEXT("koch.AutoplayRecordAudio"), 0,
 		TEXT("1: autoplay records the game's audio output and writes Saved/BouncedWavFiles/KochAutoplay.wav when it stops (for the run video)."),
@@ -189,8 +195,16 @@ void UKochAutoplaySubsystem::StartAutoplay()
 #if !UE_BUILD_SHIPPING
 	if (CVarKochAutoplayRecordAudio.GetValueOnGameThread() != 0)
 	{
-		UAudioMixerBlueprintLibrary::StartRecordingOutput(World, 900.0f); // main output; the duration only sizes the buffer
-		bRecordingAudio = true;
+		if (CVarKochAutoplayAudioDevice.GetValueOnGameThread().IsEmpty())
+		{
+			StartAudioRecording();
+		}
+		else
+		{
+			FOnAudioOutputDevicesObtained OnDevices;
+			OnDevices.BindDynamic(this, &UKochAutoplaySubsystem::HandleAudioDevices);
+			UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(World, OnDevices);
+		}
 	}
 #endif
 	bRunning = true;
@@ -216,6 +230,43 @@ void UKochAutoplaySubsystem::StopAutoplay(const TCHAR* Reason)
 		UAudioMixerBlueprintLibrary::StopRecordingOutput(GetWorld(), EAudioRecordingExportType::WavFile, TEXT("KochAutoplay"), FString());
 	}
 	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: stopped (%s)."), Reason);
+}
+
+void UKochAutoplaySubsystem::StartAudioRecording()
+{
+	if (bRunning && !bRecordingAudio)
+	{
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(GetWorld(), 900.0f); // main output; the duration only sizes the buffer
+		bRecordingAudio = true;
+		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: recording audio.")); // the video is synced to this line
+	}
+}
+
+void UKochAutoplaySubsystem::HandleAudioDevices(const TArray<FAudioOutputDeviceInfo>& Devices)
+{
+#if !UE_BUILD_SHIPPING
+	const FString Wanted = CVarKochAutoplayAudioDevice.GetValueOnGameThread();
+	for (const FAudioOutputDeviceInfo& Device : Devices)
+	{
+		if (Device.Name.Contains(Wanted))
+		{
+			UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: audio output -> %s"), *Device.Name);
+			FOnCompletedDeviceSwap OnSwapped;
+			OnSwapped.BindDynamic(this, &UKochAutoplaySubsystem::HandleAudioDeviceSwapped);
+			UAudioMixerBlueprintLibrary::SwapAudioOutputDevice(GetWorld(), Device.DeviceId, OnSwapped);
+			return;
+		}
+	}
+	UE_LOG(LogKochSimulator, Warning, TEXT("Autoplay: no audio output matches '%s'; recording on the current one."), *Wanted);
+#endif
+	StartAudioRecording();
+}
+
+void UKochAutoplaySubsystem::HandleAudioDeviceSwapped(const FSwapAudioOutputResult& Result)
+{
+	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: audio device swap %s."),
+		Result.Result == ESwapAudioOutputDeviceResultState::Success ? TEXT("done") : TEXT("failed, recording on the current device"));
+	StartAudioRecording();
 }
 
 void UKochAutoplaySubsystem::HandleStoryEvent(FName EventName)

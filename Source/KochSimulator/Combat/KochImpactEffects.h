@@ -96,7 +96,16 @@ class KOCHSIMULATOR_API UKochImpactSubsystem : public UWorldSubsystem
 public:
 
 	/** Particles, sound and decal for one hit; on flesh also the blood splatter behind the victim (the exit mist is the victim's, UKochHitReactionComponent). ShotDirection is the bullet's travel direction. */
-	void PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface);
+	void PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface, float GoreScale = 1.0f);
+
+	/** Wound decal (the set's Flesh decals) on a body, attached to Bone; RadiusScale > 1 for exit wounds. */
+	void SpawnWound(const UKochImpactEffectSet& Effects, UPrimitiveComponent* Body, FName Bone, const FVector& Location, const FVector& Normal, float RadiusScale);
+
+	/** Small drop of blood on the floor under Location (a crawl trail). Uses the pool decals, shrunk, in the general decal ring. */
+	void SpawnBloodDrip(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor, float Radius);
+
+	/** Counts for koch.CombatStats: live decals, live pools, Niagara starts in the last FXSlotTime. */
+	void GetStats(int32& OutDecals, int32& OutPools, int32& OutRecentFX) const;
 
 	/** Blood pool on the ground under Location (searches 150 cm down) that spreads over BloodPoolSpreadTime. IgnoredActor: the corpse. */
 	void SpawnBloodPool(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor);

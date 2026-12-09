@@ -60,11 +60,19 @@ public:
 	UPROPERTY(EditAnywhere, Category="Death")
 	TArray<TObjectPtr<UAnimSequenceBase>> DeathRight;
 
+	/** Optional: what a dying man's motors aim at once he is down (a writhing loop, e.g. Mixamo "Dying"); none: the end pose of his fall. */
+	UPROPERTY(EditAnywhere, Category="Dying")
+	TObjectPtr<UAnimSequenceBase> DyingLoop;
+
+	/** Optional: kneeling hands-up loop (e.g. Mixamo "Surrender"); none: he kneels in his rifle pose with empty hands. */
+	UPROPERTY(EditAnywhere, Category="Dying")
+	TObjectPtr<UAnimSequenceBase> SurrenderLoop;
+
 	/** Fine blood mist leaving a wound along the shot (the exit spray), X axis along the shot. Every damaging hit. */
 	UPROPERTY(EditAnywhere, Category="Blood")
 	TObjectPtr<UNiagaraSystem> BloodMist;
 
-	/** Blood pool under the corpse (its BloodPool* fields); none: no pool. */
+	/** Blood pool under the corpse (its BloodPool* fields) and wound decals; none: neither. */
 	UPROPERTY(EditAnywhere, Category="Death")
 	TObjectPtr<UKochImpactEffectSet> BloodEffects;
 
@@ -93,7 +101,10 @@ public:
 	/** Non-lethal hit: directional additive flinch plus a physical shove of the hit chain (not the legs). */
 	void PlayHitReaction(const FKochDamageInfo& Info);
 
-	/** Exit mist at the wound, along the shot; a headshot sprays twice as much. Call for every damaging hit, lethal ones too. */
+	/**
+	 * Exit mist along the shot, scaled by calibre and range (FKochDamageInfo::GetGoreScale), and for bullets an exit wound where the
+	 * shot line leaves the body. Call for every damaging hit, lethal ones too.
+	 */
 	void PlayWoundEffects(const FKochDamageInfo& Info) const;
 
 	/** Seconds the owner should not shoot after this hit (by zone and damage type). */
@@ -104,6 +115,24 @@ public:
 	 * over DeathHoldTime + DeathLimpTime. The bullet's impulse is applied at the hit bone.
 	 */
 	void StartDeath(const FKochDamageInfo& Info);
+
+	/**
+	 * Lethal but not instant: he falls like StartDeath, but his motors settle at DyingTone instead of zero, so he can still move
+	 * (UKochDyingComponent pushes his limbs). Ends with GoLimp.
+	 */
+	void StartDyingFall(const FKochDamageInfo& Info);
+
+	/** The last of his strength fades over FadeTime (s); then a plain ragdoll, the blood pool, and the corpse may freeze. */
+	void GoLimp(float FadeTime);
+
+	/** Ends a flinch at once (no simulated chain left): a takedown is about to move the body. */
+	void CancelFlinch();
+
+	/** Plays the set's SurrenderLoop on the body; false when there is none. */
+	bool PlaySurrenderPose() const;
+
+	USkeletalMeshComponent* GetBody() const { return Mesh; }
+	const UKochHitReactionSet* GetReactions() const { return Reactions; }
 
 	/** Pepper spray: big flinch now, then coughs and small flinches until StopBlindReaction. */
 	void StartBlindReaction();
@@ -189,6 +218,14 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Death")
 	FPhysicalAnimationData DeathDrive;
 
+	/** Muscle tone left in a dying body (share of DeathDrive): enough to lift a hand, too little to stand. */
+	UPROPERTY(EditAnywhere, Category="Dying", meta=(ClampMin=0, ClampMax=1))
+	float DyingTone = 0.12f;
+
+	/** Seconds the dying fall takes to settle to DyingTone. */
+	UPROPERTY(EditAnywhere, Category="Dying", meta=(ClampMin=0.1, Units="s"))
+	float DyingFallTime = 0.9f;
+
 	/** Seconds after death before the pool starts, so the body has come to rest. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
 	float BloodPoolDelay = 1.5f;
@@ -200,14 +237,22 @@ private:
 		Idle,
 		FlinchHold,
 		FlinchRecover,
-		Dying,
+		Dying,    // motors fading from 1 to EndTone
+		Downed,   // dying, resting at EndTone (no tick)
+		Limping,  // GoLimp: from StartTone to 0
 		Dead
 	};
+
+	/** Shared by StartDeath and StartDyingFall: ragdoll on, clip as motor target, impulse at the hit bone. */
+	void BeginRagdoll(const FKochDamageInfo& Info, bool bInstant, bool bTakedown);
 
 	/** Montage for this side; empty side falls back to Front. */
 	UAnimMontage* PickFlinch(EKochHitSide Side, bool bHeavy) const;
 
 	UAnimSequenceBase* PickDeath(EKochHitSide Side) const;
+
+	/** Runs the physical-animation update in our tick, only when the mesh's pose is available this frame (engine assert guard). */
+	void DrivePhysicalAnimation(float DeltaTime, ELevelTick TickType);
 
 	/** Bone whose bodies simulate for a hit on Bone in Zone (the upper arm for arm hits). */
 	FName FindFlinchRoot(EKochHitZone Zone, FName Bone) const;
@@ -233,9 +278,11 @@ private:
 	/** Seconds in the current state. */
 	float StateTime = 0.0f;
 
-	/** Motor timing of the death in progress. */
+	/** Motor timing of the death in progress; strength goes from 1 (StartTone when limping) to EndTone. */
 	float HoldTime = 0.0f;
 	float LimpTime = 0.0f;
+	float StartTone = 1.0f;
+	float EndTone = 0.0f;
 
 	/** Chain simulating during the current flinch. */
 	FName ActiveFlinchRoot;
@@ -261,7 +308,19 @@ class KOCHSIMULATOR_API UKochCorpseSubsystem : public UWorldSubsystem
 
 public:
 
-	void AddCorpse(AActor* Corpse, USkeletalMeshComponent* Body);
+	/** bDying: still bleeding out; never frozen and counted against MaxDying until SetDying(false). */
+	void AddCorpse(AActor* Corpse, USkeletalMeshComponent* Body, bool bDying = false);
+
+	void SetDying(const AActor* Corpse, bool bDying);
+
+	/** Room for one more slow death (MaxDying). */
+	bool CanStartDying() const;
+
+	/** Counts for koch.CombatStats. */
+	void GetStats(int32& OutSimulating, int32& OutFrozen, int32& OutDying) const;
+
+	/** Men bleeding out at once: each runs timers and a full ragdoll. */
+	static constexpr int32 MaxDying = 3;
 
 	/** A frozen corpse was hit: let it simulate again until it settles. */
 	void WakeCorpse(AActor* Corpse);
@@ -280,6 +339,7 @@ private:
 		double SettleStart = 0.0;
 		int32 SlowChecks = 0;
 		bool bFrozen = false;
+		bool bDying = false;
 	};
 
 	void CheckCorpses();

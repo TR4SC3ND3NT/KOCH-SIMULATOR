@@ -318,7 +318,7 @@ protected:
 
 	/** One instant shot along Direction from the shooter's eyes; applies point damage to a hit character. */
 	void FireHitscan(const FVector& Start, const FVector& Direction);
-	/** Fire one simulated bullet towards the target location (bUseBallistics) */
+	/** Fire one simulated round towards the target location (bUseBallistics); ProjectilesPerShot pellets in a PelletSpread cone */
 	void FireBullet(const FVector& TargetLocation);
 
 	/** Switches the muzzle light off again */
@@ -359,4 +359,38 @@ public:
 
 	/** Returns the current bullet count */
 	int32 GetBulletCount() const { return CurrentBullets; }
+
+	/** Spare rounds (meaningful only with HasLimitedReserve). */
+	int32 GetReserveAmmo() const { return ReserveAmmo; }
+
+	/** Spare rounds are counted and a reload can run dry (data with MaxReserve). */
+	bool HasLimitedReserve() const { return WeaponData && WeaponData->HasLimitedReserve(); }
+
+	/** Adds spare rounds up to the data's MaxReserve; returns how many were taken. */
+	int32 AddReserveAmmo(int32 Rounds);
+
+	/** Sets the magazine (clamped to its size) and the spare rounds (clamped to the limit), e.g. a gun taken from a body. */
+	void SetAmmo(int32 InMagazine, int32 InReserve);
+
+	/** True once the holder died: the gun lies in the world and can be taken (UKochWeaponPickupSubsystem). */
+	bool IsDropped() const { return bDropped; }
+
+protected:
+
+	/** The AI holder died: the gun becomes a pickup. */
+	UFUNCTION()
+	void OnHolderDied();
+
+	/** Tube magazine: one round in, then the next or the end. */
+	void ReloadOneRound();
+
+	/** Ends a reload in progress without finishing it (firing a tube gun mid-reload). */
+	void CancelReload();
+
+	void BroadcastAmmo() const;
+
+	/** Spare rounds (WeaponData->HasLimitedReserve). */
+	int32 ReserveAmmo = 0;
+
+	bool bDropped = false;
 };

@@ -28,6 +28,7 @@ namespace
 {
 	constexpr float SettingsFrameCaps[] = { 0.0f, 30.0f, 60.0f, 90.0f, 120.0f, 144.0f, 165.0f, 240.0f };
 	constexpr float SettingsRenderScales[] = { 0.0f, 100.0f, 83.0f, 67.0f, 58.0f, 50.0f };   // 0 = upscaler default
+	constexpr float SettingsConfirmSeconds = 12.0f; // s before an unconfirmed display change reverts
 
 	UGameUserSettings* SettingsEngine()
 	{
@@ -202,6 +203,22 @@ void UKochSettingsWidget::NativeOnInitialized()
 			ApplyKoch();
 		});
 
+	MotionBlurRow = AddRow();
+	MotionBlurRow->InitChoice(LOCTEXT("MotionBlur", "Motion blur"), SettingsOffOn(), Koch->GetMotionBlur() ? 1 : 0,
+		[this](int32 Index)
+		{
+			UKochGameUserSettings::Get()->SetMotionBlur(Index == 1);
+			ApplyKoch();
+		});
+
+	BrightnessRow = AddRow();
+	BrightnessRow->InitSlider(LOCTEXT("Brightness", "Brightness"), 70.0f, 130.0f, 1.0f, Koch->GetBrightness(), &SettingsPercent,
+		[this](float Value)
+		{
+			UKochGameUserSettings::Get()->SetBrightness(Value);
+			ApplyKoch();
+		});
+
 	// --- controls
 	AddSection(LOCTEXT("Controls", "CONTROLS"));
 	FovRow = AddRow();
@@ -255,6 +272,39 @@ void UKochSettingsWidget::NativeOnInitialized()
 			UKochGameUserSettings::Get()->SetSubtitlesEnabled(Index == 1);
 			UKochGameUserSettings::OnApplied.Broadcast();
 		});
+
+	SubtitleSizeRow = AddRow();
+	SubtitleSizeRow->InitChoice(LOCTEXT("SubtitleSize", "Subtitle size"),
+		{ LOCTEXT("Small", "Small"), LOCTEXT("MediumSize", "Medium"), LOCTEXT("Large", "Large") }, Koch->GetSubtitleSize(),
+		[](int32 Index)
+		{
+			UKochGameUserSettings::Get()->SetSubtitleSize(Index);
+			UKochGameUserSettings::OnApplied.Broadcast();
+		});
+
+	// --- display confirmation (after a resolution or window change), above the footer
+	{
+		UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
+		ConfirmText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("Medium", 17), KochUI::Text, false);
+		Row->AddChildToHorizontalBox(ConfirmText)->SetVerticalAlignment(VAlign_Center);
+		UHorizontalBoxSlot* Spacer = Row->AddChildToHorizontalBox(WidgetTree->ConstructWidget<USizeBox>());
+		Spacer->SetSize(FSlateChildSize(ESlateSizeRule::Fill));
+		UKochMenuButton* Keep = WidgetTree->ConstructWidget<UKochMenuButton>(UKochMenuButton::StaticClass());
+		Keep->Setup(LOCTEXT("Keep", "KEEP"), 20);
+		Keep->OnClickedNative.AddUObject(this, &UKochSettingsWidget::KeepDisplay);
+		Row->AddChildToHorizontalBox(Keep)->SetVerticalAlignment(VAlign_Center);
+		UKochMenuButton* Revert = WidgetTree->ConstructWidget<UKochMenuButton>(UKochMenuButton::StaticClass());
+		Revert->Setup(LOCTEXT("Revert", "REVERT"), 20);
+		Revert->OnClickedNative.AddUObject(this, &UKochSettingsWidget::RevertDisplay);
+		Row->AddChildToHorizontalBox(Revert)->SetVerticalAlignment(VAlign_Center);
+		UBorder* Plate = WidgetTree->ConstructWidget<UBorder>();
+		Plate->SetBrush(KochUI::Brush(KochUI::Amber.CopyWithNewOpacity(0.14f), 3.0f));
+		Plate->SetPadding(FMargin(16.0f, 6.0f));
+		Plate->SetContent(Row);
+		ConfirmBar = Plate;
+		ConfirmBar->SetVisibility(ESlateVisibility::Collapsed);
+		Panel->AddChildToVerticalBox(Plate)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 10.0f));
+	}
 
 	// --- footer
 	UHorizontalBox* Footer = WidgetTree->ConstructWidget<UHorizontalBox>();
@@ -324,7 +374,51 @@ void UKochSettingsWidget::ApplyResolution()
 	if (UGameUserSettings* Settings = SettingsEngine())
 	{
 		Settings->ApplyResolutionSettings(false);
+		// a mode the monitor cannot show would leave the player blind: it reverts unless kept
+		ConfirmLeft = SettingsConfirmSeconds;
+		ConfirmBar->SetVisibility(ESlateVisibility::Visible);
 	}
+}
+
+void UKochSettingsWidget::KeepDisplay()
+{
+	ConfirmLeft = -1.0f;
+	ConfirmBar->SetVisibility(ESlateVisibility::Collapsed);
+	if (UGameUserSettings* Settings = SettingsEngine())
+	{
+		Settings->ConfirmVideoMode();
+		UKochGameUserSettings::SaveAll();
+	}
+}
+
+void UKochSettingsWidget::RevertDisplay()
+{
+	ConfirmLeft = -1.0f;
+	ConfirmBar->SetVisibility(ESlateVisibility::Collapsed);
+	if (UGameUserSettings* Settings = SettingsEngine())
+	{
+		Settings->RevertVideoMode();
+		Settings->ApplyResolutionSettings(false);
+		WindowRow->SetIndex(int32(Settings->GetFullscreenMode()));
+		RefreshResolutions();
+	}
+}
+
+void UKochSettingsWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
+{
+	Super::NativeTick(MyGeometry, InDeltaTime);
+	if (ConfirmLeft < 0.0f)
+	{
+		return;
+	}
+	// Slate time: counts down while the game is paused
+	ConfirmLeft -= InDeltaTime;
+	if (ConfirmLeft <= 0.0f)
+	{
+		RevertDisplay();
+		return;
+	}
+	ConfirmText->SetText(FText::Format(LOCTEXT("ConfirmFmt", "Keep these display settings? Reverting in {0} s"), FText::AsNumber(FMath::CeilToInt(ConfirmLeft))));
 }
 
 void UKochSettingsWidget::ApplyKoch()
@@ -375,6 +469,9 @@ void UKochSettingsWidget::RefreshAll()
 		VolumeRows[Index]->SetSliderValue(Koch->GetVolume(Volumes[Index]) * 100.0f);
 	}
 	SubtitlesRow->SetIndex(Koch->GetSubtitlesEnabled() ? 1 : 0);
+	SubtitleSizeRow->SetIndex(Koch->GetSubtitleSize());
+	BrightnessRow->SetSliderValue(Koch->GetBrightness());
+	MotionBlurRow->SetIndex(Koch->GetMotionBlur() ? 1 : 0);
 }
 
 void UKochSettingsWidget::Close()
@@ -384,6 +481,10 @@ void UKochSettingsWidget::Close()
 		return;
 	}
 	bClosed = true;
+	if (ConfirmLeft >= 0.0f)
+	{
+		RevertDisplay(); // left without keeping the new display mode
+	}
 	UKochGameUserSettings::SaveAll();
 	OnClosed.Broadcast();
 }
@@ -409,3 +510,11 @@ FReply UKochSettingsWidget::NativeOnKeyDown(const FGeometry& InGeometry, const F
 }
 
 #undef LOCTEXT_NAMESPACE
+
+void UKochSettingsWidget::FocusFirst()
+{
+	if (QualityRow)
+	{
+		QualityRow->FocusValue();
+	}
+}

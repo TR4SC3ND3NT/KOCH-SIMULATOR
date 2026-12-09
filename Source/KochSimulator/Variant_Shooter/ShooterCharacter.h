@@ -21,6 +21,7 @@ struct FKochRecoilSpec;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBulletCountUpdatedDelegate, int32, MagazineSize, int32, Bullets);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDamagedDelegate, float, LifePercent);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FReserveAmmoUpdatedDelegate, int32, Reserve, bool, bLimited);
 
 /**
  *  A player controllable first person shooter character
@@ -144,6 +145,10 @@ public:
 	/** Damaged delegate */
 	FDamagedDelegate OnDamaged;
 
+	/** Spare rounds of the gun in hand changed (HUD "30 / 90"); bLimited false: not counted, show none. */
+	UPROPERTY(BlueprintAssignable, Category="Weapons")
+	FReserveAmmoUpdatedDelegate OnReserveAmmoUpdated;
+
 public:
 
 	/** Constructor */
@@ -224,6 +229,12 @@ public:
 
 	/** Updates the weapon's HUD with the current ammo count */
 	virtual void UpdateWeaponHUD(int32 CurrentAmmo, int32 MagazineSize) override;
+
+	/** Spare rounds of the gun in hand: forwarded to OnReserveAmmoUpdated */
+	virtual void UpdateReserveAmmo(const AShooterWeapon* Weapon, int32 Reserve, bool bLimited) override;
+
+	/** Reload progress: procedural dip / round-in jolt for guns that ask for it in their data */
+	virtual void OnWeaponReloadStep(const AShooterWeapon* Weapon, EKochReloadStep Step) override;
 
 	/** Calculates and returns the aim location for the weapon */
 	virtual FVector GetWeaponTargetLocation() override;

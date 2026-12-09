@@ -25,6 +25,9 @@ public:
 	/** True while the settings screen is open on top (Esc then closes settings, not the pause menu). */
 	bool IsInSettings() const { return Settings != nullptr; }
 
+	/** Keyboard / gamepad focus on Resume. */
+	void FocusDefault();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
@@ -43,4 +46,7 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UKochSettingsWidget> Settings;
+
+	UPROPERTY()
+	TObjectPtr<class UKochMenuButton> FirstButton;
 };

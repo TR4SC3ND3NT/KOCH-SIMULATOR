@@ -37,4 +37,7 @@ namespace KochUI
 
 	/** A text block with font, colour and a soft drop shadow (readable over the 3D view). */
 	KOCHSIMULATOR_API UTextBlock* MakeText(UWidgetTree* Tree, const FText& Content, const FSlateFontInfo& InFont, const FLinearColor& Color, bool bShadow = true);
+
+	/** Menu hover / click sound (plays while paused). */
+	KOCHSIMULATOR_API void PlayUISound(const UObject* WorldContext, bool bClick);
 }

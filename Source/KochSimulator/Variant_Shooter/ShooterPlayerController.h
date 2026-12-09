@@ -95,6 +95,16 @@ protected:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<UInputMappingContext>> TunedMappingContexts;
 
+	/** Opening scene (LS_Opening) while it plays */
+	UPROPERTY()
+	TObjectPtr<class ULevelSequencePlayer> OpeningPlayer;
+
+	UPROPERTY()
+	TObjectPtr<class ALevelSequenceActor> OpeningActor;
+
+	UPROPERTY()
+	TObjectPtr<class UKochOpeningWidget> OpeningWidget;
+
 	/** Which card is showing (valid while Card is set) */
 	EKochStoryCard ShownCard{};
 
@@ -168,6 +178,13 @@ protected:
 	/** Shows a full-screen story card, pausing the game until it closes */
 	void ShowStoryCard(EKochStoryCard StoryCard);
 	void OnStoryCardFinished();
+
+	/** Plays the opening scene; false if the sequence asset is missing (the intro card shows instead) */
+	bool PlayOpening();
+
+	/** Opening scene ended or was skipped: back to play, first objective */
+	UFUNCTION()
+	void OnOpeningFinished();
 
 	/** Back to mouse-look play: game-only input, no cursor */
 	void RestoreGameInput();

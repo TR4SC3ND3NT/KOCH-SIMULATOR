@@ -4,6 +4,9 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/TextBlock.h"
 #include "Styling/CoreStyle.h"
+#include "UI/KochGameUserSettings.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 
 namespace KochUI
 {
@@ -60,5 +63,13 @@ namespace KochUI
 			Block->SetShadowColorAndOpacity(FLinearColor(0.0f, 0.0f, 0.0f, 0.7f));
 		}
 		return Block;
+	}
+}
+
+void KochUI::PlayUISound(const UObject* WorldContext, bool bClick)
+{
+	if (USoundBase* Sound = UKochGameUserSettings::Get()->GetUISound(bClick))
+	{
+		UGameplayStatics::PlaySound2D(WorldContext, Sound, bClick ? 0.8f : 0.45f);
 	}
 }

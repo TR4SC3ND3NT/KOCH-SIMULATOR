@@ -24,6 +24,8 @@
 #include "Combat/KochBallisticsSubsystem.h"
 #include "Components/PointLightComponent.h"
 #include "Weapons/KochGunAudio.h"
+#include "Weapons/KochWeaponPickups.h"
+#include "ShooterNPC.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -75,6 +77,16 @@ void AShooterWeapon::BeginPlay()
 
 	// fill the first ammo clip
 	CurrentBullets = MagazineSize;
+	if (WeaponData)
+	{
+		ReserveAmmo = WeaponData->HasLimitedReserve() ? FMath::Min(WeaponData->StartingReserve, WeaponData->MaxReserve) : WeaponData->StartingReserve;
+	}
+
+	// an AI holder's gun can be taken from the body (UKochWeaponPickupSubsystem)
+	if (AShooterNPC* NPC = Cast<AShooterNPC>(GetOwner()))
+	{
+		NPC->OnPawnDeath.AddDynamic(this, &AShooterWeapon::OnHolderDied);
+	}
 
 	// attach the meshes to the owner
 	WeaponOwner->AttachWeaponMeshes(this);
@@ -161,6 +173,8 @@ void AShooterWeapon::ApplyWeaponData()
 	AimVariance = Data.HipSpread;
 	ShotLoudness = Data.ShotLoudness;
 	ShotNoiseRange = Data.ShotNoiseRange;
+	ProjectilesPerShot = Data.Pellets;
+	PelletSpread = Data.PelletSpread;
 
 	// empty asset fields keep what the Blueprint has
 	if (Data.Sounds.Reload) { ReloadSound = Data.Sounds.Reload; }
@@ -204,6 +218,12 @@ void AShooterWeapon::StartFiring()
 {
 	// raise the firing flag
 	bIsFiring = true;
+
+	// tube magazine: the trigger stops the loading and fires what is already in
+	if (bReloading && CurrentBullets > 0 && WeaponData && WeaponData->bReloadOneByOne)
+	{
+		CancelReload();
+	}
 
 	// no round to fire: the hammer falls on nothing. Every press is heard; the reload is already running or starts now.
 	if (bReloading || CurrentBullets <= 0)
@@ -484,7 +504,13 @@ void AShooterWeapon::FireBullet(const FVector& TargetLocation)
 		Direction = FMath::VRandCone(Direction, FMath::DegreesToRadians(Spread));
 	}
 
-	Ballistics->FireBullet(BulletSpec, Start, Direction, PawnOwner, NoiseOwnerTag);
+	// shotgun: every pellet is its own simulated bullet (drop, penetration, hit zones) in a cone around the aimed line
+	const float PelletCone = ProjectilesPerShot > 1 ? FMath::DegreesToRadians(PelletSpread) : 0.0f;
+	for (int32 Pellet = 0; Pellet < ProjectilesPerShot; ++Pellet)
+	{
+		const FVector PelletDirection = PelletCone > 0.0f ? FMath::VRandCone(Direction, PelletCone) : Direction;
+		Ballistics->FireBullet(BulletSpec, Start, PelletDirection, PawnOwner, NoiseOwnerTag);
+	}
 }
 
 FVector AShooterWeapon::GetSightLocation() const
@@ -503,12 +529,13 @@ void AShooterWeapon::StartReload()
 	{
 		return;
 	}
-	bReloading = true;
 
-	if (ReloadSound)
+	// out of spare rounds: nothing to load (the press already clicked)
+	if (HasLimitedReserve() && ReserveAmmo <= 0)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, ReloadSound, ThirdPersonMesh->GetComponentLocation());
+		return;
 	}
+	bReloading = true;
 
 	// a burst in progress ends; the trigger has to be pulled again after the reload
 	bIsFiring = false;
@@ -516,7 +543,20 @@ void AShooterWeapon::StartReload()
 	BurstShotsLeft = 0;
 	bRefireLooping = false;
 	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
+	WeaponOwner->OnWeaponReloadStep(this, EKochReloadStep::Started);
 
+	// tube magazine: bring the port up, then one round at a time (ReloadTime each)
+	if (WeaponData && WeaponData->bReloadOneByOne)
+	{
+		GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::ReloadOneRound,
+			FMath::Max(WeaponData->ReloadStartTime + ReloadTime, 0.01f), false);
+		return;
+	}
+
+	if (ReloadSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, ReloadSound, ThirdPersonMesh->GetComponentLocation());
+	}
 	WeaponOwner->PlayFiringMontage(ReloadMontage);
 	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::FinishReload, ReloadTime, false);
 }
@@ -524,8 +564,95 @@ void AShooterWeapon::StartReload()
 void AShooterWeapon::FinishReload()
 {
 	bReloading = false;
-	CurrentBullets = MagazineSize;
-	WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	const int32 Missing = MagazineSize - CurrentBullets;
+	const int32 Loaded = HasLimitedReserve() ? FMath::Min(Missing, ReserveAmmo) : Missing;
+	CurrentBullets += Loaded;
+	if (HasLimitedReserve())
+	{
+		ReserveAmmo -= Loaded;
+	}
+	WeaponOwner->OnWeaponReloadStep(this, EKochReloadStep::Ended);
+	BroadcastAmmo();
+}
+
+void AShooterWeapon::ReloadOneRound()
+{
+	if (CurrentBullets < MagazineSize && (!HasLimitedReserve() || ReserveAmmo > 0))
+	{
+		++CurrentBullets;
+		if (HasLimitedReserve())
+		{
+			--ReserveAmmo;
+		}
+		PlayHandlingSound(WeaponData ? WeaponData->Sounds.ReloadRound.Get() : nullptr);
+		WeaponOwner->OnWeaponReloadStep(this, EKochReloadStep::RoundIn);
+		BroadcastAmmo();
+	}
+
+	// full, or nothing left to load: done; else the next round
+	if (CurrentBullets >= MagazineSize || (HasLimitedReserve() && ReserveAmmo <= 0))
+	{
+		bReloading = false;
+		WeaponOwner->OnWeaponReloadStep(this, EKochReloadStep::Ended);
+		return;
+	}
+	GetWorld()->GetTimerManager().SetTimer(ReloadTimer, this, &AShooterWeapon::ReloadOneRound, ReloadTime, false);
+}
+
+void AShooterWeapon::CancelReload()
+{
+	if (!bReloading)
+	{
+		return;
+	}
+	bReloading = false;
+	GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
+	WeaponOwner->OnWeaponReloadStep(this, EKochReloadStep::Ended);
+}
+
+void AShooterWeapon::BroadcastAmmo() const
+{
+	// a put-away gun (ammo picked up for it) must not overwrite the counter of the one in hand
+	if (!IsHidden())
+	{
+		WeaponOwner->UpdateWeaponHUD(CurrentBullets, MagazineSize);
+	}
+	WeaponOwner->UpdateReserveAmmo(this, ReserveAmmo, HasLimitedReserve());
+}
+
+int32 AShooterWeapon::AddReserveAmmo(int32 Rounds)
+{
+	if (!HasLimitedReserve() || Rounds <= 0)
+	{
+		return 0;
+	}
+	const int32 Taken = FMath::Min(Rounds, WeaponData->MaxReserve - ReserveAmmo);
+	if (Taken > 0)
+	{
+		ReserveAmmo += Taken;
+		BroadcastAmmo();
+	}
+	return FMath::Max(Taken, 0);
+}
+
+void AShooterWeapon::SetAmmo(int32 InMagazine, int32 InReserve)
+{
+	CurrentBullets = FMath::Clamp(InMagazine, 0, MagazineSize);
+	ReserveAmmo = HasLimitedReserve() ? FMath::Clamp(InReserve, 0, WeaponData->MaxReserve) : FMath::Max(InReserve, 0);
+	BroadcastAmmo();
+}
+
+void AShooterWeapon::OnHolderDied()
+{
+	if (bDropped)
+	{
+		return;
+	}
+	bDropped = true;
+	if (UKochWeaponPickupSubsystem* Pickups = GetWorld()->GetSubsystem<UKochWeaponPickupSubsystem>())
+	{
+		Pickups->RegisterDrop(this);
+	}
 }
 
 void AShooterWeapon::EjectShell()

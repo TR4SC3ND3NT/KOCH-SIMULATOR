@@ -1,6 +1,8 @@
 // Combat knife (slot Melee): LMB stabs and slashes in turn with a short reach sweep, hit-stop on both bodies, a view jolt,
-// flesh sound and blood. On an unaware, blinded or turned-away enemy it is a takedown: the victim is pulled into place,
-// stabbed and slumps (instant kill). Procedural first-person motion (no arm clip yet). Used by the inventory (agent 2) and koch.Equip.
+// flesh sound and blood; the blade itself gets bloody and dries. On an unaware, blinded, staggered, surrendered or turned-away
+// enemy it is a takedown (instant kill), in one of three variants: a stab in the back, a gut stab from the front, or pinned
+// against the wall behind him. The victim is pulled into place in code (no Motion Warping: no paired clips to warp yet).
+// Procedural first-person motion (no arm clip yet). Used by the inventory (agent 2) and koch.Equip.
 
 #pragma once
 
@@ -10,6 +12,8 @@
 
 class AShooterNPC;
 class UKochImpactEffectSet;
+class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class USoundBase;
 struct FHitResult;
 
@@ -24,6 +28,7 @@ public:
 
 	//~Begin IKochEquippable
 	virtual void StartPrimaryUse() override;
+	virtual void OnEquipped(ACharacter* NewHolder) override;
 	virtual void OnUnequipped() override;
 	//~End IKochEquippable
 
@@ -93,9 +98,31 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=0.01, Units="s"))
 	float TakedownAlignTime = 0.15f;
 
-	/** Bone the takedown stab lands on (upper back / chest; a torso kill, not a headshot). */
+	/** Bone the takedown stab lands on (upper back / chest; a torso kill, not a headshot), and the belly for the gut stab. */
 	UPROPERTY(EditAnywhere, Category="Takedown")
 	FName TakedownBone = FName("spine_04");
+
+	UPROPERTY(EditAnywhere, Category="Takedown")
+	FName GutBone = FName("spine_02");
+
+	/** A wall this close behind a facing victim (cm) turns the takedown into a pin against it. */
+	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=0, Units="cm"))
+	float WallPinReach = 110.0f;
+
+	/** Gut stab: victim pulled to this distance (cm, capsule to capsule); closer than the back stab, he is bent over the blade. */
+	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=20, Units="cm"))
+	float FrontTakedownDistance = 80.0f;
+
+	/** Blade material with scalar Blood (0..1, coverage from the tip) and Wetness (1 fresh .. 0 dry). Default: Items/M_KochKnifeBlade. */
+	UPROPERTY(EditAnywhere, Category="Effects")
+	TSoftObjectPtr<UMaterialInterface> BladeMaterial;
+
+	/** Blood each flesh hit adds to the blade, and seconds until it is dry. */
+	UPROPERTY(EditAnywhere, Category="Effects", meta=(ClampMin=0, ClampMax=1))
+	float BloodPerHit = 0.4f;
+
+	UPROPERTY(EditAnywhere, Category="Effects", meta=(ClampMin=1, Units="s"))
+	float BloodDryTime = 45.0f;
 
 	/** Blood, wound decals and flesh impact sound (DA_KochImpactEffects). */
 	UPROPERTY(EditAnywhere, Category="Effects")
@@ -121,6 +148,19 @@ private:
 		Recover,
 		Takedown
 	};
+
+	enum class ETakedownStyle : uint8
+	{
+		BackStab,
+		FrontGut,
+		WallPin
+	};
+
+	/** Swaps the steel slots of the view mesh for the bloody-blade material (once). */
+	void SetupBlade();
+
+	/** Blood on the blade after a flesh hit. */
+	void BloodyBlade();
 
 	/** Starts a takedown if an enemy in reach qualifies. */
 	bool TryTakedown();
@@ -154,6 +194,14 @@ private:
 	FVector VictimTargetLocation = FVector::ZeroVector;
 	FQuat VictimTargetRotation = FQuat::Identity;
 	int32 TakedownStabs = 0;
+	ETakedownStyle Style = ETakedownStyle::BackStab;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> BladeMID;
+
+	float BladeBlood = 0.0f;
+	float BladeUpdateTime = 0.0f;
+	double LastBloodTime = 0.0;
 
 	TWeakObjectPtr<AActor> HitStopVictim;
 	FTimerHandle HitStopTimer;

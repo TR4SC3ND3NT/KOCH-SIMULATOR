@@ -31,8 +31,14 @@ public:
 	/** Replaces the choices (e.g. resolutions after a window-mode change). */
 	void SetOptions(TArray<FText> InOptions, int32 Index);
 
+	/** Gives keyboard / gamepad focus to the value control. */
+	void FocusValue();
+
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 
 private:
 	UButton* MakeArrow(const FText& Glyph);
@@ -47,6 +53,9 @@ private:
 	void HandleSlider(float Value);
 
 	void Step(int32 Delta);
+
+	UPROPERTY()
+	TObjectPtr<class UBorder> RowPlate;
 
 	UPROPERTY()
 	TObjectPtr<UTextBlock> LabelText;
@@ -71,4 +80,5 @@ private:
 	TFunction<void(int32)> OnChoice;
 	TFunction<void(float)> OnSlider;
 	TFunction<FText(float)> Format;
+	float SliderStep = 1.0f;
 };

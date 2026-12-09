@@ -8,6 +8,7 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/AudioSettings.h"
+#include "Sound/SoundBase.h"
 #include "Sound/SoundClass.h"
 #include "Sound/SoundMix.h"
 #include "KochSimulator.h"
@@ -40,6 +41,9 @@ void UKochGameUserSettings::SetToDefaults()
 	LookSensitivity = 1.0f;
 	bInvertLookY = false;
 	bSubtitles = true;
+	SubtitleSize = 1;
+	Brightness = 100.0f;
+	bMotionBlur = true;
 	Upscaler = EKochUpscaler::TSR;
 	RenderScale = 0.0f;
 	MasterVolume = 1.0f;
@@ -93,6 +97,18 @@ void UKochGameUserSettings::ApplyKochSettings(const UObject* WorldContextObject)
 	{
 		AntiAliasing->Set(Upscaler == EKochUpscaler::TAA ? 2 : 4, ECVF_SetByGameSetting);
 	}
+	// on: the value the post-process quality level would set (BaseScalability.ini: 0, 3, 3, 4, 4); off: 0
+	if (IConsoleVariable* MotionBlur = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlurQuality")))
+	{
+		static const int32 ScalabilityBlur[] = { 0, 3, 3, 4, 4 };
+		const UGameUserSettings* Engine = GEngine ? GEngine->GetGameUserSettings() : nullptr;
+		const int32 PostQuality = Engine ? FMath::Clamp(Engine->GetPostProcessingQuality(), 0, 4) : 3;
+		MotionBlur->Set(bMotionBlur ? ScalabilityBlur[PostQuality] : 0, ECVF_SetByGameSetting);
+	}
+	if (GEngine)
+	{
+		GEngine->DisplayGamma = 2.2f * Brightness / 100.0f;
+	}
 
 	// the render scale lives in the engine settings object (ScalabilityQuality.ResolutionQuality); 0 = upscaler default
 	if (UGameUserSettings* Engine = GEngine ? GEngine->GetGameUserSettings() : nullptr)
@@ -138,4 +154,16 @@ void UKochGameUserSettings::ApplyAudio(UWorld* World)
 	// pop first so repeated applies keep exactly one active push of the mix
 	UGameplayStatics::PopSoundMixModifier(World, VolumeMix);
 	UGameplayStatics::PushSoundMixModifier(World, VolumeMix);
+}
+
+USoundBase* UKochGameUserSettings::GetUISound(bool bClick)
+{
+	if (!bUISoundsLoaded)
+	{
+		bUISoundsLoaded = true;
+		const UKochUISettings* UISettings = GetDefault<UKochUISettings>();
+		UIHover = UISettings->UIHoverSound.LoadSynchronous();
+		UIClick = UISettings->UIClickSound.LoadSynchronous();
+	}
+	return bClick ? UIClick : UIHover;
 }

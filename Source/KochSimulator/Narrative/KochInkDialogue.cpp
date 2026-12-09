@@ -8,6 +8,8 @@
 #include "Engine/World.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Kismet/GameplayStatics.h"
+#include "Sound/SoundBase.h"
 #include "TimerManager.h"
 #include "KochSimulator.h"
 
@@ -102,7 +104,21 @@ void UKochInkDialogue::Shutdown()
 
 bool UKochInkDialogue::PlayForEvent(FName EventName)
 {
-	const FString Knot = KnotForEvent(EventName);
+	return PlayKnot(KnotForEvent(EventName));
+}
+
+bool UKochInkDialogue::HasKnot(const FString& Knot) const
+{
+	if (Story)
+	{
+		return Knots.Contains(Knot);
+	}
+	TArray<FLine> Unused;
+	return CollectFallbackLines(Knot, Unused);
+}
+
+bool UKochInkDialogue::PlayKnot(const FString& Knot)
+{
 	TArray<FLine> Lines;
 	const bool bFound = Story ? CollectInkLines(Knot, Lines) : CollectFallbackLines(Knot, Lines);
 	if (!bFound || Lines.IsEmpty())
@@ -110,8 +126,23 @@ bool UKochInkDialogue::PlayForEvent(FName EventName)
 		return false;
 	}
 	Stop();
+	// resolve sounds now (small assets, loaded once) so no line loads anything mid-sequence; KeepAlive holds them for GC
+	for (FLine& Line : Lines)
+	{
+		Line.SfxSound = FindSound(Line.Sfx);
+		Line.PreSound = FindSound(Line.PreSfx);
+		Line.VoiceSound = FindVoice(Line.Voice);
+		for (USoundBase* Sound : { Line.SfxSound, Line.PreSound, Line.VoiceSound })
+		{
+			if (Sound)
+			{
+				KeepAlive.AddUnique(Sound);
+			}
+		}
+	}
 	Queue = MoveTemp(Lines);
 	NextLine = 0;
+	bPrePlayed = false;
 	ShowNext();
 	return true;
 }
@@ -124,6 +155,24 @@ void UKochInkDialogue::Stop()
 	}
 	Queue.Reset();
 	NextLine = 0;
+	bPrePlayed = false;
+}
+
+USoundBase* UKochInkDialogue::FindSound(FName Name) const
+{
+	const TSoftObjectPtr<USoundBase>* Entry = Name.IsNone() ? nullptr : GetDefault<UKochUISettings>()->NarrativeSounds.Find(Name);
+	return Entry ? Entry->LoadSynchronous() : nullptr;
+}
+
+USoundBase* UKochInkDialogue::FindVoice(FName Asset) const
+{
+	if (Asset.IsNone())
+	{
+		return nullptr;
+	}
+	const FString Name = Asset.ToString();
+	const FString Path = GetDefault<UKochUISettings>()->VoiceFolder.Path / Name + TEXT(".") + Name;
+	return LoadObject<USoundBase>(nullptr, *Path, nullptr, LOAD_NoWarn | LOAD_Quiet);
 }
 
 bool UKochInkDialogue::CollectInkLines(const FString& Knot, TArray<FLine>& OutLines)
@@ -159,6 +208,18 @@ bool UKochInkDialogue::CollectInkLines(const FString& Knot, TArray<FLine>& OutLi
 				{
 					Line.Event = FName(*Value);
 				}
+				else if (Key == TEXT("sfx"))
+				{
+					Line.Sfx = FName(*Value);
+				}
+				else if (Key == TEXT("pre"))
+				{
+					Line.PreSfx = FName(*Value);
+				}
+				else if (Key == TEXT("voice"))
+				{
+					Line.Voice = FName(*Value);
+				}
 			}
 		}
 		if (!Text.IsEmpty() || !Line.Event.IsNone())
@@ -179,23 +240,41 @@ bool UKochInkDialogue::CollectInkLines(const FString& Knot, TArray<FLine>& OutLi
 
 bool UKochInkDialogue::CollectFallbackLines(const FString& Knot, TArray<FLine>& OutLines) const
 {
-	// same beats as Narrative/Ink/Prologue.ink, for builds or maps without the Ink story
-	const FText Guard = LOCTEXT("Guard", "GUARD");
-	if (Knot == TEXT("gate_refused"))
+	// builds or maps without the Ink story: the alarm announcement only (the gate encounter speaks its own lines)
+	if (Knot == TEXT("pa_alarm"))
 	{
-		OutLines.Add({ LOCTEXT("Turnstile", "TURNSTILE"), LOCTEXT("GateRefused1", "TODO_LORE: the turnstile refuses entry (mask)."), 0.0f, NAME_None });
-		OutLines.Add({ Guard, LOCTEXT("GateRefused2", "TODO_LORE: the guard steps out of the booth and calls out."), 0.0f, NAME_None });
-		return true;
-	}
-	if (Knot == TEXT("gate_questioning"))
-	{
-		OutLines.Add({ Guard, LOCTEXT("GateQuestion1", "TODO_LORE: the guard questions the hero about the mask."), 0.0f, NAME_None });
+		FLine Line;
+		Line.Speaker = LOCTEXT("PaSpeaker", "KOCH PA");
+		Line.Text = LOCTEXT("PaAlarm", "TODO_LORE: KOCH PA alarm announcement.");
+		Line.PreSfx = TEXT("pa_chime");
+		OutLines.Add(MoveTemp(Line));
 		return true;
 	}
 	return false;
 }
 
 void UKochInkDialogue::ShowNext()
+{
+	UWorld* LiveWorld = World.Get();
+	if (!LiveWorld || !Queue.IsValidIndex(NextLine))
+	{
+		Queue.Reset();
+		return;
+	}
+	// a lead-in sound (PA chime, radio squelch) plays first; the line follows when it ends
+	const FLine& Line = Queue[NextLine];
+	if (Line.PreSound && !bPrePlayed)
+	{
+		bPrePlayed = true;
+		UGameplayStatics::PlaySound2D(LiveWorld, Line.PreSound);
+		LiveWorld->GetTimerManager().SetTimer(LineTimer, this, &UKochInkDialogue::ShowNext, FMath::Max(Line.PreSound->GetDuration(), 0.1f), false);
+		return;
+	}
+	bPrePlayed = false;
+	ShowLine();
+}
+
+void UKochInkDialogue::ShowLine()
 {
 	UWorld* LiveWorld = World.Get();
 	UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(LiveWorld);
@@ -207,11 +286,23 @@ void UKochInkDialogue::ShowNext()
 	// copy: the line's event below may start another knot, which replaces the queue
 	const FLine Line = Queue[NextLine++];
 	float Seconds = Line.Seconds;
+	if (Line.SfxSound)
+	{
+		UGameplayStatics::PlaySound2D(LiveWorld, Line.SfxSound);
+	}
+	if (Line.VoiceSound)
+	{
+		UGameplayStatics::PlaySound2D(LiveWorld, Line.VoiceSound);
+	}
 	if (!Line.Text.IsEmpty())
 	{
 		if (Seconds <= 0.0f)
 		{
 			Seconds = UKochNarrativeSubsystem::ReadingTime(Line.Text);
+		}
+		if (Line.VoiceSound)
+		{
+			Seconds = FMath::Max(Seconds, Line.VoiceSound->GetDuration());
 		}
 		Narrative->ShowSubtitle(Line.Speaker, Line.Text, Seconds);
 	}

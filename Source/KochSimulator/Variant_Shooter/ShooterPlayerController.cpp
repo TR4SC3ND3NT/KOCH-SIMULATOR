@@ -27,6 +27,11 @@
 #include "UI/KochLookInputModifier.h"
 #include "UI/KochPauseMenuWidget.h"
 #include "UI/KochUISettings.h"
+#include "UI/KochOpeningWidget.h"
+#include "UI/KochCreditsWidget.h"
+#include "LevelSequence.h"
+#include "LevelSequenceActor.h"
+#include "LevelSequencePlayer.h"
 
 #define LOCTEXT_NAMESPACE "ShooterPlayerController"
 
@@ -85,7 +90,11 @@ void AShooterPlayerController::BeginPlay()
 		Flow->OnCardRequested.AddUObject(this, &AShooterPlayerController::ShowStoryCard);
 		if (Flow->ConsumeIntro())
 		{
-			ShowStoryCard(EKochStoryCard::Intro);
+			// the opening scene tells the setup; the text card is the fallback when the sequence is missing
+			if (!PlayOpening())
+			{
+				ShowStoryCard(EKochStoryCard::Intro);
+			}
 		}
 		else
 		{
@@ -390,6 +399,7 @@ void AShooterPlayerController::OpenPauseMenu()
 	Mode.SetHideCursorDuringCapture(false);
 	SetInputMode(Mode);
 	SetShowMouseCursor(true);
+	PauseMenu->FocusDefault();
 
 	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
 	{
@@ -461,14 +471,104 @@ void AShooterPlayerController::OnStoryCardFinished()
 	}
 	Card->RemoveFromParent();
 	Card = nullptr;
-	SetPause(false);
 
 	if (ShownCard == EKochStoryCard::PrologueEnd)
 	{
-		ReturnToMainMenu();
+		// end card -> credits (still paused, input stays with the UI) -> main menu
+		UKochCreditsWidget* Credits = CreateWidget<UKochCreditsWidget>(this, UKochCreditsWidget::StaticClass());
+		Credits->OnFinished.AddUObject(this, &AShooterPlayerController::ReturnToMainMenu);
+		Credits->AddToPlayerScreen(50);
+		FInputModeUIOnly Mode;
+		Mode.SetWidgetToFocus(Credits->TakeWidget());
+		SetInputMode(Mode);
 		return;
 	}
+	SetPause(false);
 	RestoreGameInput();
+	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
+	{
+		Flow->IntroFinished();
+	}
+}
+
+bool AShooterPlayerController::PlayOpening()
+{
+	ULevelSequence* Sequence = Cast<ULevelSequence>(GetDefault<UKochUISettings>()->OpeningSequence.LoadSynchronous());
+	if (!Sequence)
+	{
+		return false;
+	}
+	FMovieSceneSequencePlaybackSettings Settings;
+	Settings.bDisableMovementInput = true;
+	Settings.bDisableLookAtInput = true;
+	Settings.bHidePlayer = true;
+	Settings.bHideHud = true;
+	ALevelSequenceActor* SequenceActor = nullptr;
+	OpeningPlayer = ULevelSequencePlayer::CreateLevelSequencePlayer(GetWorld(), Sequence, Settings, SequenceActor);
+	if (!OpeningPlayer)
+	{
+		return false;
+	}
+	OpeningActor = SequenceActor;
+	OpeningPlayer->OnFinished.AddDynamic(this, &AShooterPlayerController::OnOpeningFinished);
+
+	OpeningWidget = CreateWidget<UKochOpeningWidget>(this, UKochOpeningWidget::StaticClass());
+	OpeningWidget->SetSceneLength(OpeningPlayer->GetDuration().AsSeconds());
+	OpeningWidget->OnSkip.AddUObject(this, &AShooterPlayerController::OnOpeningFinished);
+	OpeningWidget->AddToPlayerScreen(45);
+	if (HUDWidget)
+	{
+		HUDWidget->SetVisibility(ESlateVisibility::Collapsed);
+	}
+
+	// keys go to the overlay (any key skips); the world keeps running so the sequence plays
+	FInputModeUIOnly Mode;
+	Mode.SetWidgetToFocus(OpeningWidget->TakeWidget());
+	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::LockAlways);
+	SetInputMode(Mode);
+	SetShowMouseCursor(false);
+
+	OpeningPlayer->Play();
+	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
+	{
+		Log->LogEvent(TEXT("Opening.Start"));
+	}
+	return true;
+}
+
+void AShooterPlayerController::OnOpeningFinished()
+{
+	if (!OpeningPlayer)
+	{
+		return;
+	}
+	ULevelSequencePlayer* SequencePlayer = OpeningPlayer;
+	OpeningPlayer = nullptr;
+	const bool bSkipped = SequencePlayer->IsPlaying();
+	SequencePlayer->OnFinished.RemoveAll(this);
+	if (bSkipped)
+	{
+		SequencePlayer->Stop(); // restores the hidden pawn and input, like the natural end
+	}
+	if (OpeningActor)
+	{
+		OpeningActor->Destroy();
+		OpeningActor = nullptr;
+	}
+	if (OpeningWidget)
+	{
+		OpeningWidget->RemoveFromParent();
+		OpeningWidget = nullptr;
+	}
+	if (HUDWidget)
+	{
+		HUDWidget->SetVisibility(ESlateVisibility::HitTestInvisible);
+	}
+	RestoreGameInput();
+	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
+	{
+		Log->LogEvent(bSkipped ? TEXT("Opening.Skipped") : TEXT("Opening.End"));
+	}
 	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
 	{
 		Flow->IntroFinished();
