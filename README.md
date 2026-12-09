@@ -6,12 +6,12 @@ Rules: [AGENTS.md](AGENTS.md) · Plan: [docs/STRATEGY.md](docs/STRATEGY.md) · R
 
 ![Key art: the KOCH yard in UE 5.8](docs/checkpoints/cp4/keyart.jpg)
 
-## Status (2026-11-25)
+## Status (2026-12-09)
 - **Slice (frozen for Checkpoint 1):** a 5-minute prologue on one route: street (bus stop side) → zebra crossing → gate checkpoint → alley between B and A → yard in front of Block C → Block C hall. Script: [docs/checkpoints/cp1/slice_script.md](docs/checkpoints/cp1/slice_script.md). Decisions: [docs/decisions.md](docs/decisions.md).
 - **World (R1, Transcendentalism):** the whole campus is a 1:1 greybox in Blender (`Art/Blender/KOCH_Campus_Greybox.blend`), built from JSON specs, and imported into UE as `Content/KochSimulator/Maps/L_GreyboxTest` (8121 actors with World Partition + One File Per Actor). The whole slice route is walkable.
-- **Gameplay (R3, Ulukbek):** the game starts on the street at the prologue start; rifle with reload and ejected cases (Q); in-game review marks (LMB/RMB). A combat prototype (simulated bullets, hit zones, hit reactions, recoil, aiming, sprint, crouch) is on a local branch for CP2.
-- **Characters (R2, Azamat):** placeholders in the build (first-person mannequin, an idle mannequin guard at the gate). MetaHuman pipeline started (MetaHumanCharacter plugin enabled, first test character in `Content/Developers/Azamat`).
-- **Narrative, UI, integration (R4, Eldiyar):** HUD ammo counter and mockups; packaged Win64 build of the slice made for CP1.
+- **Gameplay (R3, Ulukbek):** playable prologue for CP3 ([docs/checkpoints/cp3](docs/checkpoints/cp3/README.md)): the gate encounter with win and fail, roaming guards with alert levels, checkpoints. Combat uses simulated bullets on body zones, flinches, deaths blending into ragdoll and blood. The arsenal is the rifle drawn from the guitar case, the knife (takedowns) and pepper spray, with slots 1–4.
+- **Characters (R2, Azamat):** MetaHuman enemies (Guard, Interceptor, Flanker, Heavy, Donk) with Lyra animation, the meat-hook enemy, and walking KOCH staff ([docs/checkpoints/cp2](docs/checkpoints/cp2/README.md)). The hero is still the first-person mannequin.
+- **Narrative, UI, integration (R4, Eldiyar):** main menu, settings and pause menu. The HUD shows objective, subtitles, alert meter, health and ammo. Intro and end cards, gate dialogue through Ink (lines wait for the canon text), and a playtest log. Packaged Win64 builds for CP1 and CP3.
 
 ### Slice assets (one owner each)
 | Asset | Now | Status | Owner |
@@ -24,18 +24,19 @@ Rules: [AGENTS.md](AGENTS.md) · Plan: [docs/STRATEGY.md](docs/STRATEGY.md) · R
 | PBR materials for facades and paving | first pass | In progress | Transcendentalism |
 | Lighting and post-process | first pass | In progress | Transcendentalism |
 | Trees and shrubs along the route | PVE trees with GPU wind | In progress | Transcendentalism |
-| Hero (long hair, mask) | first-person mannequin | In progress (MetaHuman from scans) | Azamat |
-| Checkpoint guard | idle mannequin at the gate | In progress | Azamat |
+| Hero (long hair, mask) | true first person: MetaHuman body (preset), stand-in outfit, watch | In progress (look waits for the lore author: suit or long hair) | Azamat |
+| Checkpoint guard | MetaHuman guard with a pistol; walks out and questions | In progress | Azamat |
 | KOCH staff NPCs | unarmed mannequins, walking routes | In progress | Azamat |
-| Rifle in the guitar case: draw, fire, reload | rifle prototype; no case yet | In progress | Ulukbek |
-| Pepper spray and knife | — | Not started | Ulukbek |
-| Turnstile refusal and the guard encounter (win/fail) | turnstile blocks the way | Not started | Ulukbek |
+| Rifle in the guitar case: draw, fire, reload | AK-47 in the guitar case, drawn and reloaded by the body; flash, tracers, brass, layered audio | Done (CP3) | Ulukbek |
+| Pepper spray and knife | spray blinds, knife stabs and takes down; placeholder models and sounds | Done (CP3) | Ulukbek |
+| Turnstile refusal and the guard encounter (win/fail) | refusal, questioning, quiet or loud win, fail with alarm, checkpoint respawn | Done (CP3) | Ulukbek |
+| Roaming guards in the alley and yard | patrols, posts, alert levels, body discovery | Done (CP3) | Ulukbek |
 | Game start on the street (`PlayerStart_Prologue`) | in the build | Done | Ulukbek |
-| HUD: health, ammo, interaction prompt | ammo counter + mockup | In progress | Eldiyar |
-| Main menu and settings | mockup | Not started | Eldiyar |
-| Intro card and guard dialogue (Ink) | waits for the canon text | Not started | Eldiyar |
-| Audio: street ambience, weapon sounds | — | Not started | Eldiyar |
-| Packaged build | Win64 Development, CP1 | Done (CP1) | Eldiyar |
+| HUD: health, ammo, interaction prompt | health, ammo, objective, subtitles, alert meter, prompt, kill feed | Done (CP3) | Eldiyar |
+| Main menu and settings | menu, settings, pause | Done (CP3) | Eldiyar |
+| Intro card and guard dialogue (Ink) | cards and Ink pipeline in; lines are `TODO_LORE` | In progress | Eldiyar |
+| Audio: street ambience, weapon sounds | weapon, impact, knife, spray and turnstile sounds; no ambience yet | In progress | Eldiyar |
+| Packaged build | Win64 Development, CP3 (`C:\Dev\KOCH_Builds\CP3`) | Done (CP3) | Eldiyar |
 
 ## Checkpoint 4
 
