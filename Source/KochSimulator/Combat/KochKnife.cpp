@@ -5,6 +5,10 @@
 #include "AI/KochEnemyCharacter.h"
 #include "Combat/KochDamageTypes.h"
 #include "Combat/KochImpactEffects.h"
+#include "Combat/KochStatusComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
@@ -31,7 +35,7 @@ namespace
 	const FKnifeKey KnifeSlashWindup{0.0f, FVector(-4.0, 12.0, 7.0), FRotator(12.0, 38.0, 45.0)};
 	const FKnifeKey KnifeSlashHit{0.0f, FVector(20.0, -26.0, -5.0), FRotator(-12.0, -48.0, -35.0)};
 
-	/** Takedown: raise, stab, pull out, stab again, lower (times in s). */
+	/** Takedown keys per style (times in s). Back stab: raise, stab down into the back, pull out, stab again, lower. */
 	const FKnifeKey KnifeTakedownKeys[] = {
 		{0.00f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
 		{0.22f, FVector(-10.0, 6.0, 9.0), FRotator(32.0, 6.0, -25.0)},
@@ -41,8 +45,34 @@ namespace
 		{0.82f, FVector(10.0, 0.0, 0.0), FRotator(6.0, 0.0, 0.0)},
 		{1.15f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
 	};
-	constexpr float KnifeTakedownFirstStab = 0.28f;
-	constexpr float KnifeTakedownSecondStab = 0.56f;
+	/** Gut stab: blade low and turned up, two short upward thrusts under the ribs. */
+	const FKnifeKey KnifeGutKeys[] = {
+		{0.00f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
+		{0.18f, FVector(-6.0, 2.0, -12.0), FRotator(24.0, 4.0, 10.0)},
+		{0.27f, FVector(26.0, -6.0, -9.0), FRotator(30.0, -4.0, 0.0)},
+		{0.40f, FVector(10.0, -2.0, -11.0), FRotator(18.0, 0.0, 5.0)},
+		{0.50f, FVector(28.0, -7.0, -8.0), FRotator(32.0, -5.0, 0.0)},
+		{0.80f, FVector(8.0, 0.0, -4.0), FRotator(8.0, 0.0, 0.0)},
+		{1.15f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
+	};
+
+	/** Wall pin: a shove (fist forward), then two hard stabs into the chest against the wall. */
+	const FKnifeKey KnifeWallKeys[] = {
+		{0.00f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
+		{0.10f, FVector(22.0, -4.0, 2.0), FRotator(-4.0, 0.0, 0.0)},
+		{0.20f, FVector(-8.0, 4.0, 6.0), FRotator(18.0, 4.0, -15.0)},
+		{0.30f, FVector(32.0, -6.0, 2.0), FRotator(-12.0, -4.0, 0.0)},
+		{0.45f, FVector(4.0, 0.0, 6.0), FRotator(14.0, 0.0, -10.0)},
+		{0.58f, FVector(33.0, -7.0, 1.0), FRotator(-14.0, -5.0, 0.0)},
+		{0.85f, FVector(10.0, 0.0, 0.0), FRotator(6.0, 0.0, 0.0)},
+		{1.15f, FVector(0.0, 0.0, 0.0), FRotator(0.0, 0.0, 0.0)},
+	};
+
+	/** When the two stabs of each style land (s); the first kills. */
+	constexpr float KnifeStabTimes[3][2] = {{0.28f, 0.56f}, {0.26f, 0.49f}, {0.29f, 0.57f}};
+
+	/** Wall pin: when the shove lands (s). */
+	constexpr float KnifeShoveTime = 0.1f;
 
 	/** Damage of the takedown stab: kills any normal enemy outright (torso zone, so it is not a "headshot"). */
 	constexpr float KnifeTakedownDamage = 1000.0f;
@@ -55,6 +85,7 @@ AKochKnife::AKochKnife()
 {
 	ItemSlot = EKochItemSlot::Melee;
 	EquipTime = 0.3f;
+	BladeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Items/M_KochKnifeBlade.M_KochKnifeBlade")));
 	// blade forward, edge down, tipped a little up and inward
 	RestOffset = FTransform(FRotator(8.0, -10.0, -15.0), FVector(30.0, 14.0, -15.0));
 }
@@ -74,6 +105,54 @@ void AKochKnife::StartPrimaryUse()
 	if (!TryTakedown())
 	{
 		StartAttack();
+	}
+}
+
+void AKochKnife::OnEquipped(ACharacter* NewHolder)
+{
+	Super::OnEquipped(NewHolder);
+	SetupBlade();
+}
+
+void AKochKnife::SetupBlade()
+{
+	if (BladeMID || BladeMaterial.IsNull())
+	{
+		return;
+	}
+	UMaterialInterface* Material = BladeMaterial.Get();
+	if (!Material && FPackageName::DoesPackageExist(BladeMaterial.ToSoftObjectPath().GetLongPackageName()))
+	{
+		Material = BladeMaterial.LoadSynchronous();
+	}
+	if (!Material)
+	{
+		return;
+	}
+
+	// the steel slots (MI_KochKnife_Steel) become the blade that can carry blood
+	for (int32 Index = 0; Index < ViewMesh->GetNumMaterials(); ++Index)
+	{
+		const UMaterialInterface* Current = ViewMesh->GetMaterial(Index);
+		if (Current && Current->GetName().Contains(TEXT("Steel")))
+		{
+			if (!BladeMID)
+			{
+				BladeMID = UMaterialInstanceDynamic::Create(Material, this);
+			}
+			ViewMesh->SetMaterial(Index, BladeMID);
+		}
+	}
+}
+
+void AKochKnife::BloodyBlade()
+{
+	BladeBlood = FMath::Min(1.0f, BladeBlood + BloodPerHit);
+	LastBloodTime = GetWorld()->GetTimeSeconds();
+	if (BladeMID)
+	{
+		BladeMID->SetScalarParameterValue(FName("Blood"), BladeBlood);
+		BladeMID->SetScalarParameterValue(FName("Wetness"), 1.0f);
 	}
 }
 
@@ -110,6 +189,15 @@ void AKochKnife::StartAttack()
 void AKochKnife::UpdatePose(float DeltaSeconds)
 {
 	PhaseTime += DeltaSeconds;
+
+	// the blood dries: twice a second is smooth enough for a slow change
+	BladeUpdateTime += DeltaSeconds;
+	if (BladeMID && BladeBlood > 0.0f && BladeUpdateTime >= 0.5f)
+	{
+		BladeUpdateTime = 0.0f;
+		const float Age = static_cast<float>(GetWorld()->GetTimeSeconds() - LastBloodTime);
+		BladeMID->SetScalarParameterValue(FName("Wetness"), 1.0f - FMath::Clamp(Age / BloodDryTime, 0.0f, 1.0f));
+	}
 
 	const FKnifeKey& Windup = bSlash ? KnifeSlashWindup : KnifeStabWindup;
 	const FKnifeKey& Hit = bSlash ? KnifeSlashHit : KnifeStabHit;
@@ -153,8 +241,13 @@ void AKochKnife::UpdatePose(float DeltaSeconds)
 		PoseRotation = LerpKnifeRotation(Hit.Rotation, FRotator::ZeroRotator, Ease);
 		if (bQueued && Alpha >= 0.35f)
 		{
+			// a stab staggers: pressing again while he reels turns into the takedown
 			bSlash = !bSlash;
-			StartAttack();
+			bQueued = false;
+			if (!TryTakedown())
+			{
+				StartAttack();
+			}
 		}
 		else if (Alpha >= 1.0f)
 		{
@@ -233,6 +326,8 @@ void AKochKnife::HitBody(const FHitResult& Hit, const FVector& Direction, float 
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, FleshSound, Hit.ImpactPoint);
 	}
+
+	BloodyBlade();
 
 	// effects first: the damage may kill and ragdoll the body
 	const ACharacter* Character = Holder.Get();
@@ -323,7 +418,10 @@ bool AKochKnife::TryTakedown()
 		bUnaware = Awareness && (Awareness->GetState() == EKochAwareness::Unaware || Awareness->GetState() == EKochAwareness::Suspicious);
 	}
 
-	if (!bBehind && !bUnaware && !Victim->IsBlinded())
+	// reeling from a hit, hands up or gun gone: open from the front too (stab, then LMB again before he recovers)
+	const UKochStatusComponent* VictimStatus = Victim->GetStatusComponent();
+	const bool bOpen = Victim->IsBlinded() || Victim->IsSurrendered() || (VictimStatus && (VictimStatus->IsStaggered() || VictimStatus->IsDisarmed()));
+	if (!bBehind && !bUnaware && !bOpen)
 	{
 		return false;
 	}
@@ -334,10 +432,31 @@ bool AKochKnife::TryTakedown()
 	VictimStartLocation = Victim->GetActorLocation();
 	VictimStartRotation = Victim->GetActorQuat();
 	const FVector Forward = FRotator(0.0, View.Yaw, 0.0).Vector();
-	VictimTargetLocation = Character->GetActorLocation() + Forward * TakedownDistance;
+	VictimTargetLocation = Character->GetActorLocation() + Forward * (bBehind ? TakedownDistance : FrontTakedownDistance);
 	VictimTargetLocation.Z = VictimStartLocation.Z;
 	// from behind he stays turned away (a back stab); otherwise he is turned to face the blade
 	VictimTargetRotation = FRotator(0.0, bBehind ? View.Yaw : View.Yaw + 180.0, 0.0).Quaternion();
+	Style = bBehind ? ETakedownStyle::BackStab : ETakedownStyle::FrontGut;
+
+	// a wall right behind a facing victim: he is slammed against it instead
+	if (!bBehind)
+	{
+		FCollisionQueryParams WallParams(SCENE_QUERY_STAT(KochTakedownWall), false, Character);
+		WallParams.AddIgnoredActor(Victim);
+		WallParams.AddIgnoredActor(this);
+		FHitResult Wall;
+		const float Radius = Victim->GetSimpleCollisionRadius();
+		if (GetWorld()->LineTraceSingleByChannel(Wall, VictimStartLocation, VictimStartLocation + ToVictim * WallPinReach, ECC_Visibility, WallParams)
+			&& FMath::Abs(Wall.ImpactNormal.Z) < 0.5f)
+		{
+			const FVector Pinned = Wall.ImpactPoint - ToVictim * (Radius + 4.0f);
+			if (FVector::Dist2D(Pinned, Character->GetActorLocation()) <= TakedownDistance + 30.0f)
+			{
+				VictimTargetLocation = FVector(Pinned.X, Pinned.Y, VictimStartLocation.Z);
+				Style = ETakedownStyle::WallPin;
+			}
+		}
+	}
 
 	Phase = EPhase::Takedown;
 	PhaseTime = 0.0f;
@@ -366,36 +485,64 @@ void AKochKnife::UpdateTakedown(float DeltaSeconds)
 			FQuat::Slerp(VictimStartRotation, VictimTargetRotation, Alpha), false, nullptr, ETeleportType::TeleportPhysics);
 	}
 
-	// the view settles on the stab point
-	if (APlayerController* Controller = GetHolderPlayerController(); Controller && Victim && PhaseTime < KnifeTakedownSecondStab)
+	const int32 StyleIndex = static_cast<int32>(Style);
+	const float FirstStab = KnifeStabTimes[StyleIndex][0];
+	const float SecondStab = KnifeStabTimes[StyleIndex][1];
+
+	// wall pin: the shove slams him into the wall
+	if (Style == ETakedownStyle::WallPin && TakedownStabs == 0 && PhaseTime >= KnifeShoveTime && PhaseTime - DeltaSeconds < KnifeShoveTime)
+	{
+		if (UKochHurtFeedbackComponent* Feedback = UKochHurtFeedbackComponent::FindOrAdd(Holder.Get()))
+		{
+			Feedback->AddViewPunch(FRotator(-1.0, 0.0, 0.0));
+		}
+		if (FleshSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, FleshSound, VictimTargetLocation, 0.6f, 0.6f);
+		}
+	}
+
+	// the view settles on the stab point (lower for the gut stab)
+	if (APlayerController* Controller = GetHolderPlayerController(); Controller && Victim && PhaseTime < SecondStab)
 	{
 		FVector Eye;
 		FRotator View;
 		GetHolderView(Eye, View);
-		const FVector Target = VictimTargetLocation + FVector(0.0, 0.0, TakedownLookHeight);
+		const FVector Target = VictimTargetLocation + FVector(0.0, 0.0, Style == ETakedownStyle::FrontGut ? TakedownLookHeight - 25.0f : TakedownLookHeight);
 		const FRotator Desired = (Target - Eye).Rotation();
 		Controller->SetControlRotation(FMath::RInterpTo(Controller->GetControlRotation(), Desired, DeltaSeconds, 10.0f));
 	}
 
 	// keyed view-model motion
-	const int32 NumKeys = UE_ARRAY_COUNT(KnifeTakedownKeys);
+	const FKnifeKey* Keys = KnifeTakedownKeys;
+	int32 NumKeys = UE_ARRAY_COUNT(KnifeTakedownKeys);
+	if (Style == ETakedownStyle::FrontGut)
+	{
+		Keys = KnifeGutKeys;
+		NumKeys = UE_ARRAY_COUNT(KnifeGutKeys);
+	}
+	else if (Style == ETakedownStyle::WallPin)
+	{
+		Keys = KnifeWallKeys;
+		NumKeys = UE_ARRAY_COUNT(KnifeWallKeys);
+	}
 	int32 Next = 1;
-	while (Next < NumKeys - 1 && KnifeTakedownKeys[Next].Time < PhaseTime)
+	while (Next < NumKeys - 1 && Keys[Next].Time < PhaseTime)
 	{
 		++Next;
 	}
-	const FKnifeKey& A = KnifeTakedownKeys[Next - 1];
-	const FKnifeKey& B = KnifeTakedownKeys[Next];
+	const FKnifeKey& A = Keys[Next - 1];
+	const FKnifeKey& B = Keys[Next];
 	const float Alpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp((PhaseTime - A.Time) / FMath::Max(B.Time - A.Time, UE_KINDA_SMALL_NUMBER), 0.0f, 1.0f));
 	PoseLocation = LerpKnifeLocation(A.Location, B.Location, Alpha);
 	PoseRotation = LerpKnifeRotation(A.Rotation, B.Rotation, Alpha);
 
-	if (TakedownStabs == 0 && PhaseTime >= KnifeTakedownFirstStab)
+	if (TakedownStabs == 0 && PhaseTime >= FirstStab)
 	{
 		++TakedownStabs;
 		TakedownStab(true);
 	}
-	else if (TakedownStabs == 1 && PhaseTime >= KnifeTakedownSecondStab)
+	else if (TakedownStabs == 1 && PhaseTime >= SecondStab)
 	{
 		++TakedownStabs;
 		TakedownStab(false);
@@ -416,7 +563,8 @@ void AKochKnife::TakedownStab(bool bLethal)
 		return;
 	}
 
-	const FName Bone = Body->GetBoneIndex(TakedownBone) != INDEX_NONE ? TakedownBone : Body->GetBoneName(0);
+	const FName Wanted = Style == ETakedownStyle::FrontGut ? GutBone : TakedownBone;
+	const FName Bone = Body->GetBoneIndex(Wanted) != INDEX_NONE ? Wanted : Body->GetBoneName(0);
 	const FVector Point = Body->GetSocketLocation(Bone);
 	FVector Eye;
 	FRotator View;

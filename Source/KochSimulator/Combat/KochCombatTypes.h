@@ -154,6 +154,14 @@ struct FKochDamageInfo
 	UPROPERTY(BlueprintReadOnly, Category="Damage")
 	float Damage = 0.0f;
 
+	/** Damage as dealt, before zones (the calibre: ~55 rifle, ~25 pistol, ~10 per pellet). */
+	UPROPERTY(BlueprintReadOnly, Category="Damage")
+	float BaseDamage = 0.0f;
+
+	/** Shooter to hit point (cm); negative when unknown. Close shots bleed more. */
+	UPROPERTY(BlueprintReadOnly, Category="Damage")
+	float ShotDistance = -1.0f;
+
 	UPROPERTY(BlueprintReadOnly, Category="Damage")
 	EKochHitZone Zone = EKochHitZone::None;
 
@@ -181,6 +189,14 @@ struct FKochDamageInfo
 	bool bKilled = false;
 
 	bool IsHeadshot() const { return Zone == EKochHitZone::Head; }
+
+	/** How much blood a hit throws: calibre (BaseDamage / 55, rifle = 1) times closeness (point blank 1.3, 30 m+ 0.75), 0.5 .. 2. */
+	float GetGoreScale() const
+	{
+		const float Calibre = FMath::Clamp(BaseDamage / 55.0f, 0.4f, 1.6f);
+		const float Closeness = ShotDistance < 0.0f ? 1.0f : FMath::GetMappedRangeValueClamped(FVector2f(300.0f, 3000.0f), FVector2f(1.3f, 0.75f), ShotDistance);
+		return FMath::Clamp(Calibre * Closeness, 0.5f, 2.0f);
+	}
 
 	/** Which side of Victim the hit came from; Front when the direction is unknown. */
 	static EKochHitSide GetHitSide(const AActor& Victim, const FVector& ShotDirection);

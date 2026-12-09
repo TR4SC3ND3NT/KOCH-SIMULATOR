@@ -3,6 +3,9 @@
 #include "Combat/KochHitReactionComponent.h"
 #include "Combat/KochDamageTypes.h"
 #include "Combat/KochImpactEffects.h"
+#include "Combat/KochVoice.h"
+#include "HAL/IConsoleManager.h"
+#include "KochSimulator.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequenceBase.h"
@@ -30,6 +33,37 @@ namespace
 	const FName HitReactChestBone("spine_02");
 	const FName HitReactHeadBone("head");
 	const FName HitReactNeckBone("neck_01");
+
+	/** Exit trace length through a body (cm): wider than any torso. */
+	constexpr float HitReactExitTraceLength = 70.0f;
+
+	void PrintCombatStats(UWorld* World)
+	{
+		if (!World)
+		{
+			return;
+		}
+		int32 Decals = 0, Pools = 0, RecentFX = 0, Simulating = 0, Frozen = 0, Dying = 0, Voices = 0;
+		if (UKochImpactSubsystem* Impacts = World->GetSubsystem<UKochImpactSubsystem>())
+		{
+			Impacts->GetStats(Decals, Pools, RecentFX);
+		}
+		if (UKochCorpseSubsystem* Corpses = World->GetSubsystem<UKochCorpseSubsystem>())
+		{
+			Corpses->GetStats(Simulating, Frozen, Dying);
+		}
+		if (UKochVoiceSubsystem* Voice = World->GetSubsystem<UKochVoiceSubsystem>())
+		{
+			Voices = Voice->GetNumActive();
+		}
+		UE_LOG(LogKochSimulator, Display, TEXT("koch.CombatStats: decals %d/128, pools %d/24, Niagara starts last second %d/24, ragdolls simulating %d (cap 6 + %d dying), frozen corpses %d (cap 24 total), dying %d/3, voices %d/4"),
+			Decals, Pools, RecentFX, Simulating, Dying, Frozen, Dying, Voices);
+	}
+
+	FAutoConsoleCommandWithWorld GKochCombatStatsCommand(
+		TEXT("koch.CombatStats"),
+		TEXT("Logs the live counts of the combat caps: decals, blood pools, Niagara starts, ragdolls, frozen corpses, dying men, voices."),
+		FConsoleCommandWithWorldDelegate::CreateStatic(&PrintCombatStats));
 }
 
 UKochHitReactionComponent::UKochHitReactionComponent()
@@ -169,15 +203,35 @@ void UKochHitReactionComponent::PlayWoundEffects(const FKochDamageInfo& Info) co
 		return;
 	}
 
-	if (UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>())
+	UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>();
+	if (!Impacts)
 	{
-		// the read that says "this went through someone": a puff leaving the far side along the shot
-		const FRotator Along = Info.ShotDirection.Rotation();
-		Impacts->SpawnFX(Reactions->BloodMist, Info.HitLocation, Along);
-		if (Info.IsHeadshot())
+		return;
+	}
+
+	// the read that says "this went through someone": a puff leaving the far side along the shot, more for big rounds up close
+	const float Gore = Info.GetGoreScale();
+	const bool bMelee = Info.DamageType && Info.DamageType->IsChildOf(UKochMeleeDamageType::StaticClass());
+	const FRotator Along = Info.ShotDirection.Rotation();
+	FVector MistFrom = Info.HitLocation;
+
+	// exit wound: where the shot line leaves the body (bullets only; a blade stays inside)
+	if (!bMelee && bHasBodies && Gore >= 0.7f && Reactions->BloodEffects)
+	{
+		FHitResult Exit;
+		const FCollisionQueryParams Params(SCENE_QUERY_STAT(KochExitWound), false);
+		const FVector Beyond = Info.HitLocation + Info.ShotDirection * HitReactExitTraceLength;
+		if (Mesh->LineTraceComponent(Exit, Beyond, Info.HitLocation + Info.ShotDirection, Params) && !Exit.bStartPenetrating)
 		{
-			Impacts->SpawnFX(Reactions->BloodMist, Info.HitLocation + Info.ShotDirection * 8.0f, Along);
+			Impacts->SpawnWound(*Reactions->BloodEffects, Mesh, Exit.BoneName, Exit.ImpactPoint, Exit.ImpactNormal, 1.4f * Gore);
+			MistFrom = Exit.ImpactPoint;
 		}
+	}
+
+	const int32 Bursts = FMath::Clamp(FMath::RoundToInt32(Gore * 1.5f), 1, 3) + (Info.IsHeadshot() ? 1 : 0) - (bMelee ? 1 : 0);
+	for (int32 Burst = 0; Burst < FMath::Max(Bursts, 1); ++Burst)
+	{
+		Impacts->SpawnFX(Reactions->BloodMist, MistFrom + Info.ShotDirection * (6.0f * Burst), Along);
 	}
 }
 
@@ -255,7 +309,7 @@ void UKochHitReactionComponent::EndFlinch()
 
 void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 {
-	if (!Mesh || State >= EState::Dying)
+	if (!Mesh || (State >= EState::Dying && State != EState::Downed))
 	{
 		return;
 	}
@@ -264,6 +318,7 @@ void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 	FTimerManager& Timers = World->GetTimerManager();
 	Timers.ClearTimer(CoughTimer);
 
+	const bool bWasDowned = State == EState::Downed;
 	State = EState::Dying;
 	StateTime = 0.0f;
 	ActiveFlinchRoot = NAME_None;
@@ -276,9 +331,109 @@ void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 	}
 
 	const bool bTakedown = Info.DamageType && Info.DamageType->IsChildOf(UKochTakedownDamageType::StaticClass());
-	const bool bInstant = Info.IsHeadshot() && !bTakedown;
+	// a man already down has no tone to fade: finishing him is always instant
+	const bool bInstant = (Info.IsHeadshot() && !bTakedown) || bWasDowned;
 	HoldTime = bTakedown ? TakedownHoldTime : DeathHoldTime;
 	LimpTime = bTakedown ? TakedownLimpTime : DeathLimpTime;
+	StartTone = 1.0f;
+	EndTone = 0.0f;
+	BeginRagdoll(Info, bInstant, bTakedown);
+
+	if (bInstant)
+	{
+		State = EState::Dead;
+	}
+	else
+	{
+		SetComponentTickEnabled(true);
+	}
+
+	if (Reactions && Reactions->BloodEffects)
+	{
+		Timers.SetTimer(BloodPoolTimer, this, &UKochHitReactionComponent::SpawnBloodPool, BloodPoolDelay, false);
+	}
+	if (Reactions && Reactions->BodyFallSound && !bWasDowned)
+	{
+		Timers.SetTimer(BodyFallTimer, this, &UKochHitReactionComponent::PlayBodyFall, bInstant ? 0.45f : HoldTime + LimpTime + 0.2f, false);
+	}
+	if (UKochCorpseSubsystem* Corpses = World->GetSubsystem<UKochCorpseSubsystem>())
+	{
+		if (bWasDowned)
+		{
+			Corpses->SetDying(GetOwner(), false);
+		}
+		else
+		{
+			Corpses->AddCorpse(GetOwner(), Mesh);
+		}
+	}
+}
+
+void UKochHitReactionComponent::StartDyingFall(const FKochDamageInfo& Info)
+{
+	if (!Mesh || !bHasBodies || State >= EState::Dying)
+	{
+		return;
+	}
+
+	UWorld* World = GetWorld();
+	World->GetTimerManager().ClearTimer(CoughTimer);
+	State = EState::Dying;
+	StateTime = 0.0f;
+	ActiveFlinchRoot = NAME_None;
+	HoldTime = DeathHoldTime;
+	LimpTime = DyingFallTime;
+	StartTone = 1.0f;
+	EndTone = DyingTone;
+	BeginRagdoll(Info, false, false);
+	SetComponentTickEnabled(true);
+
+	if (Reactions && Reactions->BodyFallSound)
+	{
+		World->GetTimerManager().SetTimer(BodyFallTimer, this, &UKochHitReactionComponent::PlayBodyFall, HoldTime + LimpTime, false);
+	}
+	if (UKochCorpseSubsystem* Corpses = World->GetSubsystem<UKochCorpseSubsystem>())
+	{
+		Corpses->AddCorpse(GetOwner(), Mesh, true);
+	}
+}
+
+void UKochHitReactionComponent::GoLimp(float FadeTime)
+{
+	if (!Mesh || !bHasBodies || (State != EState::Downed && State != EState::Dying))
+	{
+		return;
+	}
+
+	StartTone = State == EState::Downed ? EndTone : FMath::Max(EndTone, 0.0f);
+	EndTone = 0.0f;
+	LimpTime = FMath::Max(FadeTime, 0.05f);
+	State = EState::Limping;
+	StateTime = 0.0f;
+	SetComponentTickEnabled(true);
+
+	if (Reactions && Reactions->BloodEffects)
+	{
+		GetWorld()->GetTimerManager().SetTimer(BloodPoolTimer, this, &UKochHitReactionComponent::SpawnBloodPool, LimpTime + 0.5f, false);
+	}
+	if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
+	{
+		Corpses->SetDying(GetOwner(), false);
+	}
+}
+
+bool UKochHitReactionComponent::PlaySurrenderPose() const
+{
+	if (!Mesh || !Reactions || !Reactions->SurrenderLoop)
+	{
+		return false;
+	}
+	Mesh->PlayAnimation(Reactions->SurrenderLoop, true);
+	return true;
+}
+
+void UKochHitReactionComponent::BeginRagdoll(const FKochDamageInfo& Info, bool bInstant, bool bTakedown)
+{
 	PoolBone = Info.IsHeadshot() ? HitReactHeadBone : HitReactChestBone;
 	if (Mesh->GetBoneIndex(PoolBone) == INDEX_NONE)
 	{
@@ -316,28 +471,6 @@ void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 		const FName ImpulseBone = Mesh->IsSimulatingPhysics(Info.BoneName) ? Info.BoneName : RagdollRootBone;
 		const float Impulse = FMath::Min(Info.Damage * DeathImpulsePerDamage, MaxDeathImpulse) * (Info.IsHeadshot() ? HitReactHeadImpulseScale : 1.0f);
 		Mesh->AddImpulseAtLocation(Info.ShotDirection * Impulse, Info.HitLocation, ImpulseBone);
-	}
-
-	if (bInstant)
-	{
-		State = EState::Dead;
-	}
-	else
-	{
-		SetComponentTickEnabled(true);
-	}
-
-	if (Reactions && Reactions->BloodEffects)
-	{
-		Timers.SetTimer(BloodPoolTimer, this, &UKochHitReactionComponent::SpawnBloodPool, BloodPoolDelay, false);
-	}
-	if (Reactions && Reactions->BodyFallSound)
-	{
-		Timers.SetTimer(BodyFallTimer, this, &UKochHitReactionComponent::PlayBodyFall, bInstant ? 0.45f : HoldTime + LimpTime + 0.2f, false);
-	}
-	if (UKochCorpseSubsystem* Corpses = World->GetSubsystem<UKochCorpseSubsystem>())
-	{
-		Corpses->AddCorpse(GetOwner(), Mesh);
 	}
 }
 
@@ -422,15 +555,28 @@ void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 	}
 
 	case EState::Dying:
+	case EState::Limping:
 	{
-		const float Alpha = FMath::Clamp((StateTime - HoldTime) / LimpTime, 0.0f, 1.0f);
-		PhysicalAnimation->SetStrengthMultiplyer(1.0f - Alpha);
+		const float Alpha = FMath::Clamp((StateTime - (State == EState::Dying ? HoldTime : 0.0f)) / LimpTime, 0.0f, 1.0f);
+		PhysicalAnimation->SetStrengthMultiplyer(FMath::Lerp(StartTone, EndTone, Alpha));
 		if (Alpha >= 1.0f)
 		{
-			// plain ragdoll from here: the animation has nothing left to add
-			Mesh->bPauseAnims = true;
-			State = EState::Dead;
 			SetComponentTickEnabled(false);
+			if (EndTone > 0.0f)
+			{
+				// down but alive: the motors hold a weak pose; a writhing loop takes over the target when the set has one
+				State = EState::Downed;
+				if (Reactions && Reactions->DyingLoop)
+				{
+					Mesh->PlayAnimation(Reactions->DyingLoop, true);
+				}
+			}
+			else
+			{
+				// plain ragdoll from here: the animation has nothing left to add
+				Mesh->bPauseAnims = true;
+				State = EState::Dead;
+			}
 		}
 		break;
 	}
@@ -486,7 +632,45 @@ void UKochCorpseSubsystem::EnsureTimer()
 	}
 }
 
-void UKochCorpseSubsystem::AddCorpse(AActor* Corpse, USkeletalMeshComponent* Body)
+void UKochCorpseSubsystem::SetDying(const AActor* Corpse, bool bDying)
+{
+	for (FCorpse& Entry : Corpses)
+	{
+		if (Entry.Actor.Get() == Corpse)
+		{
+			Entry.bDying = bDying;
+			Entry.SettleStart = GetWorld()->GetTimeSeconds();
+			Entry.SlowChecks = 0;
+		}
+	}
+}
+
+bool UKochCorpseSubsystem::CanStartDying() const
+{
+	int32 Dying = 0;
+	for (const FCorpse& Entry : Corpses)
+	{
+		Dying += (Entry.bDying && Entry.Actor.IsValid()) ? 1 : 0;
+	}
+	return Dying < MaxDying;
+}
+
+void UKochCorpseSubsystem::GetStats(int32& OutSimulating, int32& OutFrozen, int32& OutDying) const
+{
+	OutSimulating = OutFrozen = OutDying = 0;
+	for (const FCorpse& Entry : Corpses)
+	{
+		if (!Entry.Actor.IsValid())
+		{
+			continue;
+		}
+		OutDying += Entry.bDying ? 1 : 0;
+		OutFrozen += Entry.bFrozen ? 1 : 0;
+		OutSimulating += (!Entry.bFrozen && !Entry.bDying) ? 1 : 0;
+	}
+}
+
+void UKochCorpseSubsystem::AddCorpse(AActor* Corpse, USkeletalMeshComponent* Body, bool bDying)
 {
 	if (!Corpse || !Body)
 	{
@@ -500,29 +684,34 @@ void UKochCorpseSubsystem::AddCorpse(AActor* Corpse, USkeletalMeshComponent* Bod
 	Added.Actor = Corpse;
 	Added.Body = Body;
 	Added.SettleStart = Now;
+	Added.bDying = bDying;
 
 	// too many simulating: freeze the oldest that has had time to fall (never one still in the air)
 	int32 Active = 0;
 	for (const FCorpse& Entry : Corpses)
 	{
-		Active += Entry.bFrozen ? 0 : 1;
+		Active += (Entry.bFrozen || Entry.bDying) ? 0 : 1;
 	}
 	for (int32 Index = 0; Active > MaxActiveRagdolls && Index < Corpses.Num() - 1; ++Index)
 	{
-		if (!Corpses[Index].bFrozen && Now - Corpses[Index].SettleStart >= MinSimulateTime)
+		if (!Corpses[Index].bFrozen && !Corpses[Index].bDying && Now - Corpses[Index].SettleStart >= MinSimulateTime)
 		{
 			Freeze(Corpses[Index]);
 			--Active;
 		}
 	}
 
-	// too many bodies: remove the oldest one nobody is looking at (else the oldest)
+	// too many bodies: remove the oldest one nobody is looking at (else the oldest); never a man still dying
 	while (Corpses.Num() > MaxCorpses)
 	{
-		int32 Victim = 0;
-		for (int32 Index = 0; Index < Corpses.Num() / 2; ++Index)
+		int32 Victim = Corpses.IndexOfByPredicate([](const FCorpse& Entry) { return !Entry.bDying; });
+		if (Victim == INDEX_NONE)
 		{
-			if (!Corpses[Index].Actor->WasRecentlyRendered(0.5f))
+			break;
+		}
+		for (int32 Index = Victim; Index < Corpses.Num() / 2; ++Index)
+		{
+			if (!Corpses[Index].bDying && !Corpses[Index].Actor->WasRecentlyRendered(0.5f))
 			{
 				Victim = Index;
 				break;
@@ -573,7 +762,7 @@ void UKochCorpseSubsystem::CheckCorpses()
 			continue;
 		}
 
-		if (Now - Entry.SettleStart < MinSimulateTime)
+		if (Entry.bDying || Now - Entry.SettleStart < MinSimulateTime)
 		{
 			continue;
 		}
