@@ -56,7 +56,9 @@ AKochThrowable::AKochThrowable()
 	Mesh->SetSimulatePhysics(true);
 	Mesh->SetNotifyRigidBodyCollision(true);
 	Mesh->SetUseCCD(true);   // small and fast: no tunnelling through thin walls
-	Mesh->SetMassOverrideInKg(NAME_None, 0.45f, true);
+	// only store the override here: SetMassOverrideInKg recomputes mass and reads physical materials, which logs a
+	// LogPhysics error during CDO construction (no GEngine yet) and fails the cook; the body applies it when created
+	Mesh->BodyInstance.SetMassOverride(0.45f, true);
 	Mesh->SetLinearDamping(0.1f);
 	Mesh->SetAngularDamping(0.6f);
 
