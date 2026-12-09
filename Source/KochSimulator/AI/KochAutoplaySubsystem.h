@@ -8,6 +8,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "AudioMixerBlueprintLibrary.h"
 #include "KochAutoplaySubsystem.generated.h"
 
 class AKochEnemyCharacter;
@@ -61,6 +62,13 @@ private:
 
 	UFUNCTION()
 	void HandleStoryEvent(FName EventName);
+
+	/** koch.AutoplayAudioDevice: the run plays on that output device (a real-time clock), then recording starts. */
+	UFUNCTION()
+	void HandleAudioDevices(const TArray<FAudioOutputDeviceInfo>& Devices);
+	UFUNCTION()
+	void HandleAudioDeviceSwapped(const FSwapAudioOutputResult& Result);
+	void StartAudioRecording();
 
 	void SetStep(EStep NewStep);
 	void Restart(AShooterCharacter& Player);
