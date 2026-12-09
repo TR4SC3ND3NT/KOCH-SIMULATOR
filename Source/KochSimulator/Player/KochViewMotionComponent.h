@@ -33,6 +33,13 @@ public:
 	/** A shot was fired: the weapon jolts back toward the eye by KickCm (negative: FireKick). */
 	void NotifyFired(float KickCm = -1.0f);
 
+	/** Procedural handling where there is no clip: the weapon eases to OffsetCm (view space: X away, Y right, Z up) at
+	 *  Frequency Hz and stays there until set back to zero (reload dip). */
+	void SetHandlingOffset(const FVector& OffsetCm, float Frequency = 4.0f);
+
+	/** Instant handling displacement that springs back (round pushed in, off-hand throw). */
+	void AddHandlingJolt(const FVector& JoltCm);
+
 	/** Ticks while a weapon is out or an offset is still settling; after the first-person rig so its sockets are current. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -106,6 +113,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Fire", meta=(ClampMin=0.1))
 	float ImpulseFrequency = 5.0f;
 
+	/** Largest handling offset per axis (cm). */
+	UPROPERTY(EditAnywhere, Category="Handling", meta=(ClampMin=0, Units="cm"))
+	float MaxHandlingOffset = 6.0f;
+
 private:
 
 	UFUNCTION()
@@ -136,6 +147,12 @@ private:
 	/** Jolt (X, toward the eye) and landing dip (Z) and their rates, cm. */
 	FVector2D Impulse = FVector2D::ZeroVector;
 	FVector2D ImpulseRate = FVector2D::ZeroVector;
+
+	/** Handling offset (view space: X away from the eye, Y right, Z up, cm), its rate and target. */
+	FVector Handling = FVector::ZeroVector;
+	FVector HandlingRate = FVector::ZeroVector;
+	FVector HandlingTarget = FVector::ZeroVector;
+	float HandlingFrequency = 4.0f;
 
 	/** Radians along the stride cycle. */
 	float BobPhase = 0.0f;

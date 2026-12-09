@@ -1,18 +1,25 @@
-# UE 5.8 editor script (R3 weapons, Checkpoint 3): the player's data-driven rifle, its layered audio and the guitar case.
-# Logic is C++ (Source/KochSimulator/Weapons, AShooterWeapon, AShooterCharacter); this only creates data and thin BPs.
-# Creates under /Game/KochSimulator/Weapons:
-#   Audio/  A_AK_Close/TailIn/TailOut_01..04, A_Case_Unzip/Zip (imported), ATT_GunMech, ATT_GunHandling,
-#           SCON_KochGunClose/Tail, SC_AK_Close / Mech / TailOut / TailIn / DryFire / Selector / Draw / Holster / Reload,
-#           SC_Case_Unzip / Zip
+# UE 5.8 editor script (R3 weapons): the player's data-driven guns, their layered audio, the guitar case, weapon pickups
+# and throwables. Logic is C++ (Source/KochSimulator/Weapons, AShooterWeapon, AShooterCharacter); this only creates data
+# and thin BPs. Creates under /Game/KochSimulator/Weapons:
+#   Audio/  A_<Gun>_Close/TailIn/TailOut_01..04 (Gun = AK, Pistol, SMG, Shotgun, LMG), A_Case_Unzip/Zip, A_Frag_Blast,
+#           A_Flash_Bang, A_Ear_Ringing, A_Grenade_Bounce_01..03, A_Grenade_Throw (imported); ATT_GunMech,
+#           ATT_GunHandling, ATT_Explosion, SCON_KochGunClose/Tail; SC_<Gun>_Close / Mech / TailOut / TailIn / DryFire /
+#           Selector / Draw / Holster / Reload / AmmoPickup (+ SC_Shotgun_ShellIn), SC_Case_Unzip / Zip, SC_Frag_Blast,
+#           SC_Flash_Bang, SC_Ear_Ringing, SC_Grenade_Bounce, SC_Grenade_Throw
 #   GuitarCase/  SM_KochGuitarCase (Nanite, no collision), M_KochCaseFabric + MI_GuitarCase_Nylon / Webbing / Metal
-#   AM_Rifle_Equip (MM_Rifle_Equip on the first-person "Arms" slot, sped up to the draw time)
-#   Data/DA_Weapon_AK (UKochWeaponData), BP_Rifle_AK_Player (child of BP_Rifle_AK with that data)
+#   Throwables/  SM_KochFrag, SM_KochFlashbang (Nanite, simple collision), MI_Grenade_Olive / Steel / Flashbang,
+#                BP_KochFrag, BP_KochFlashbang (children of AKochThrowable)
+#   AM_Rifle_Equip, AM_Pistol_Equip, AM_Pistol_Reload, AM_Pistol_Fire, AM_LMG_Reload (first-person "Arms" slot)
+#   Data/DA_Weapon_AK / Pistol / SMG / Shotgun / LMG (UKochWeaponData)
+#   BP_Rifle_AK_Player, BP_Pistol_Koch_Player, BP_SMG_Koch_Player, BP_Shotgun_Koch_Player, BP_LMG_Koch_Player
+#   (children of the enemy guns with the player data)
 # Changes BP_KochPlayer (LFS-lockable: lock it first, or it is changed in memory only and the script says so):
-#   StarterWeaponClass = BP_Rifle_AK_Player; Guitar Case component mesh and zipper sounds.
+#   StarterWeaponClass = BP_Rifle_AK_Player; Guitar Case mesh and zipper sounds; Inventory: knife + spray loadout,
+#   PickupVersions (enemy gun -> player gun), frag / flashbang classes and throw sound.
 # Inputs outside the repo (C:/Dev/KOCH-ASSETS/weapons, override with env KOCH_ASSETS):
-#   audio/*.wav from Scripts/Unreal/weapons/make_gun_audio.py (CC0 firearm library + procedural zipper)
-#   SM_KochGuitarCase.fbx from Scripts/Blender/build_guitar_case.py
-# Lyra sounds reused (Epic content, UE-only licence): /Game/Audio/Sounds/Weapons/Rifle (Mech, DryFire, Clip, Bolt).
+#   audio/*.wav from Scripts/Unreal/weapons/make_gun_audio.py (CC0 firearm library + synthesized throwable sounds)
+#   SM_KochGuitarCase.fbx from Scripts/Blender/build_guitar_case.py, SM_KochFrag/Flashbang.fbx from build_grenades.py
+# Lyra sounds reused (Epic content, UE-only licence): /Game/Audio/Sounds/Weapons/{Rifle,Pistol,Shotgun} (mechanics).
 # Idempotent: existing assets are kept and their tuning re-applied. Run after setup_combat.py (it tunes BP_Rifle_AK).
 # Editor Python gotchas (5.8.4): no module-level aliases of unreal classes or bound methods (GC crash); compile a
 # Blueprint after changing its class defaults; load_asset returns None while PIE runs (stop PIE first).
@@ -135,7 +142,8 @@ def random_cue(name, waves, att, volume=1.0, pitch=(0.97, 1.03), conc=None):
     for prop, value in (("PitchMin", pitch[0]), ("PitchMax", pitch[1]), ("VolumeMin", 0.9), ("VolumeMax", 1.0)):
         unreal.SoundCueService.set_node_property(path, mod, prop, str(value))
     unreal.SoundCueService.set_volume_multiplier(path, volume)
-    unreal.SoundCueService.set_attenuation(path, att)
+    if att:   # none: 2D (ear ringing)
+        unreal.SoundCueService.set_attenuation(path, att)
     if conc:
         unreal.SoundCueService.set_concurrency(path, conc, True)
     unreal.SoundCueService.save_sound_cue(path)
@@ -172,10 +180,11 @@ def sequence_cue(name, steps, att, volume=1.0):
     return L(path)
 
 
-def lyra(name):
-    w = L(f"{LYRA}/{name}")
+def lyra(name, folder="Rifle"):
+    path = f"/Game/Audio/Sounds/Weapons/{folder}/{name}"
+    w = L(path)
     if w is None:
-        raise RuntimeError(f"{LYRA}/{name} missing (Lyra audio)")
+        raise RuntimeError(f"{path} missing (Lyra audio)")
     return w
 
 
@@ -224,7 +233,7 @@ def _set(obj, prop, value):
         unreal.log_warning(f"setup_player_weapons: {type(obj).__name__}.{prop} not set ({e})")
 
 
-def fbx_options():
+def fbx_options(asset_name="SM_KochGuitarCase"):
     p = unreal.InterchangeGenericAssetsPipeline()
     mp = p.get_editor_property("mesh_pipeline")
     _set(mp, "import_static_meshes", True)
@@ -235,7 +244,7 @@ def fbx_options():
     cp = p.get_editor_property("common_meshes_properties")
     _set(cp, "force_all_mesh_as_type", unreal.InterchangeForceMeshType.IFMT_STATIC_MESH)
     _set(p.get_editor_property("material_pipeline"), "import_materials", False)
-    _set(p, "asset_name", "SM_KochGuitarCase")
+    _set(p, "asset_name", asset_name)
     ov = unreal.InterchangePipelineStackOverride()
     ov.add_pipeline(p)
     return ov
@@ -267,8 +276,8 @@ def fabric_master():
     return m
 
 
-def case_instance(name, parent, rgb, rough, metal):
-    mi = create(name, CASE, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+def case_instance(name, parent, rgb, rough, metal, folder=CASE):
+    mi = create(name, folder, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
     mel = unreal.MaterialEditingLibrary
     mel.set_material_instance_parent(mi, parent)
     mel.set_material_instance_vector_parameter_value(mi, "BaseColor", unreal.LinearColor(rgb[0], rgb[1], rgb[2], 1.0))
@@ -380,6 +389,266 @@ def apply_defaults(bp):
     save(bp)
 
 
+# ---------------------------------------------------------------- Phase B: the other player guns
+
+THROW = f"{ROOT}/Throwables"
+MANNY = "/Game/Characters/Mannequins/Anims"
+
+
+def arms_montage(name, source, play_seconds=None):
+    """Montage of a mannequin clip on the first-person "Arms" slot; play_seconds rescales it to fit a draw / reload."""
+    path = f"{ROOT}/{name}"
+    src = L(f"{MANNY}/{source}")
+    if src is None:
+        raise RuntimeError(f"{MANNY}/{source} missing")
+    if exists(path):
+        m = L(path)
+    else:
+        f = unreal.AnimMontageFactory()
+        f.set_editor_property("source_animation", src)
+        m = unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, ROOT, unreal.AnimMontage, f)
+    tracks = m.get_editor_property("slot_anim_tracks")
+    for t in tracks:
+        t.set_editor_property("slot_name", "Arms")
+    m.set_editor_property("slot_anim_tracks", tracks)
+    if play_seconds:
+        m.set_editor_property("rate_scale", src.get_play_length() / play_seconds)
+    save(m)
+    return m
+
+
+def recoil_spec(pitch, yaw, recovery, delay, speed, shake, per_shot, max_heat, cool):
+    r = unreal.KochRecoilSpec()
+    for k, v in (("pitch_kick", pitch), ("yaw_kick", yaw), ("recovery_fraction", recovery), ("recovery_delay", delay),
+                 ("recovery_speed", speed), ("shake_scale", shake), ("spread_per_shot", per_shot),
+                 ("max_spread_heat", max_heat), ("spread_cool_rate", cool)):
+        r.set_editor_property(k, v)
+    return r
+
+
+def bullet_spec(speed, damage, penetration, impulse, max_range=80000.0):
+    b = unreal.KochBulletSpec()
+    for k, v in (("muzzle_speed", speed), ("damage", damage), ("gravity_scale", 1.0), ("penetration_power", penetration),
+                 ("physics_impulse", impulse), ("max_range", max_range)):
+        b.set_editor_property(k, v)
+    effects = L("/Game/KochSimulator/Combat/DA_KochImpactEffects")
+    if effects:
+        b.set_editor_property("impact_effects", effects)
+    return b
+
+
+def handling(offset=(0, 0, 0), jolt=(0, 0, 0), frequency=4.0):
+    h = unreal.KochHandlingMotion()
+    h.set_editor_property("reload_offset", unreal.Vector(*offset))
+    h.set_editor_property("round_jolt", unreal.Vector(*jolt))
+    h.set_editor_property("frequency", frequency)
+    return h
+
+
+def gun_sounds(gun, mech, mech_volume, reload_steps, pitch=(0.97, 1.03)):
+    """Close / tails from make_gun_audio.py, mechanics and handling from Lyra."""
+    src = os.path.join(ASSETS, "audio")
+    imp = lambda f: import_file(os.path.join(src, f + ".wav"), AUDIO, "A_" + f)
+    att_shot = "/Game/KochSimulator/Combat/Audio/ATT_Gunshot"
+    if not exists(att_shot):
+        att_shot = attenuation("ATT_GunShot", 800.0, 40000.0)
+    att_mech = attenuation("ATT_GunMech", 150.0, 2500.0)
+    att_hand = attenuation("ATT_GunHandling", 100.0, 1500.0)
+    con_close = concurrency("SCON_KochGunClose", 10)
+    con_tail = concurrency("SCON_KochGunTail", 6)
+    rifle_mech = [lyra(f"Weapons_Rifle_Mech_{i:02d}") for i in range(1, 8)]
+
+    s = unreal.KochGunSounds()
+    s.set_editor_property("close", random_cue(f"SC_{gun}_Close", [imp(f"{gun}_Close_{i:02d}") for i in range(1, 5)],
+                                              att_shot, 1.0, pitch, con_close))
+    s.set_editor_property("tail_outdoor", random_cue(f"SC_{gun}_TailOut", [imp(f"{gun}_TailOut_{i:02d}") for i in range(1, 5)],
+                                                     att_shot, 0.65, (0.96, 1.04), con_tail))
+    s.set_editor_property("tail_indoor", random_cue(f"SC_{gun}_TailIn", [imp(f"{gun}_TailIn_{i:02d}") for i in range(1, 5)],
+                                                    att_shot, 0.5, (0.96, 1.04), con_tail))
+    s.set_editor_property("mechanical", mech(att_mech, con_close) if callable(mech) else
+                          random_cue(f"SC_{gun}_Mech", mech, att_mech, mech_volume, (0.95, 1.05), con_close))
+    s.set_editor_property("dry_fire", random_cue("SC_AK_DryFire", [lyra("Weapons_Rifle_DryFire_01")], att_hand, 0.8))
+    s.set_editor_property("selector", random_cue("SC_AK_Selector", [lyra("Weapons_Rifle_DryFire_01")], att_hand, 0.45, (1.25, 1.32)))
+    s.set_editor_property("draw", random_cue("SC_AK_Draw", [rifle_mech[1], rifle_mech[4]], att_hand, 0.45, (0.9, 0.95)))
+    s.set_editor_property("holster", random_cue("SC_AK_Holster", [rifle_mech[2], rifle_mech[5]], att_hand, 0.35, (0.85, 0.9)))
+    if reload_steps:
+        s.set_editor_property("reload", sequence_cue(f"SC_{gun}_Reload", reload_steps, att_hand, 0.9))
+    s.set_editor_property("ammo_pickup", random_cue("SC_AmmoPickup", [lyra("Weapons_Rifle_ClipIn_01")], att_hand, 0.6, (1.05, 1.12)))
+    return s
+
+
+def new_data(name):
+    path = f"{DATA}/{name}"
+    if exists(path):
+        return L(path)
+    f = unreal.DataAssetFactory()
+    f.set_editor_property("data_asset_class", unreal.KochWeaponData)
+    return unreal.AssetToolsHelpers.get_asset_tools().create_asset(name, DATA, unreal.KochWeaponData, f)
+
+
+def fill_data(da, values):
+    for k, v in values:
+        da.set_editor_property(k, v)
+    save(da)
+    return da
+
+
+def player_gun(enemy_name, da, sight_offset=None):
+    """BP_<enemy>_Player: the enemy gun's meshes and anim classes, driven by the player data."""
+    enemy = L(f"{ROOT}/{enemy_name}")
+    if enemy is None:
+        raise RuntimeError(f"{ROOT}/{enemy_name} missing (enemy guns, R2)")
+    bp = child_bp(ROOT, f"{enemy_name}_Player", enemy.generated_class())
+    c = cdo(bp)
+    c.set_editor_property("weapon_data", da)
+    if sight_offset:
+        c.set_editor_property("sight_offset", unreal.Vector(*sight_offset))
+    del c
+    apply_defaults(bp)
+    return enemy, bp
+
+
+def build_other_guns():
+    """Pistol, SMG, pump shotgun and LMG for the player. Returns {enemy gun class: player gun class}."""
+    zones = {unreal.KochHitZone.HEAD: 1.0, unreal.KochHitZone.TORSO: 1.0, unreal.KochHitZone.ARM: 1.0, unreal.KochHitZone.LEG: 1.0}
+    rifle_reload = L(f"{ROOT}/AM_Rifle_Reload")
+    rifle_reload_s = rifle_reload.get_play_length() if rifle_reload else 2.4
+    rifle_equip = L(f"{ROOT}/AM_Rifle_Equip")
+    versions = {}
+
+    # pistol, 9 mm: ~360 m/s, two-thirds of the rifle's energy budget per hit, light recoil that settles fast
+    pistol_reload = arms_montage("AM_Pistol_Reload", "Pistol/MM_Pistol_Reload")
+    pistol_s = pistol_reload.get_play_length()
+    pistol = fill_data(new_data("DA_Weapon_Pistol"), (
+        ("display_name", unreal.Text("Pistol")), ("slot", unreal.KochItemSlot.SIDEARM),
+        ("fire_modes", [unreal.KochFireMode.SEMI]), ("rounds_per_minute", 420.0), ("magazine_size", 15),
+        ("reload_time", pistol_s), ("draw_time", 0.35), ("holster_time", 0.3),
+        ("starting_reserve", 45), ("max_reserve", 120),
+        ("bullet", bullet_spec(36000.0, 32.0, 0.4, 1500.0)), ("zone_damage_scale", zones),
+        ("recoil", recoil_spec(0.9, 0.25, 0.8, 0.08, 12.0, 0.6, 0.35, 2.0, 7.0)),
+        ("hip_spread", 1.3), ("view_kick", 0.8), ("camera_punch", 0.7),
+        ("sounds", gun_sounds("Pistol", [lyra("Weapons_Pistol_Mech_01", "Pistol"), lyra("Weapons_Pistol_Slide_01", "Pistol")], 0.5, [
+            (lyra("Weapons_Pistol_ClipOut_01", "Pistol"), 0.2 * pistol_s),
+            (lyra("Weapons_Pistol_ClipIn_01", "Pistol"), 0.55 * pistol_s),
+            (lyra("Weapons_Pistol_Slide_01", "Pistol"), 0.8 * pistol_s)])),
+        ("fire_montage", arms_montage("AM_Pistol_Fire", "Pistol/MM_Pistol_Fire")),
+        ("reload_montage", pistol_reload), ("draw_montage", arms_montage("AM_Pistol_Equip", "Pistol/MM_Pistol_Equip", 0.35)),
+        ("shot_loudness", 0.9), ("shot_noise_range", 4000.0)))
+    enemy, bp = player_gun("BP_Pistol_Koch", pistol, (-16.0, 0.0, 3.2))   # sight: tune by eye (pistol mesh)
+    versions[enemy.generated_class()] = bp.generated_class()
+
+    # SMG, 9 mm: fast and controllable, weak per hit
+    smg = fill_data(new_data("DA_Weapon_SMG"), (
+        ("display_name", unreal.Text("SMG")), ("slot", unreal.KochItemSlot.SMG),
+        ("fire_modes", [unreal.KochFireMode.AUTO, unreal.KochFireMode.SEMI]), ("rounds_per_minute", 750.0),
+        ("magazine_size", 32), ("reload_time", rifle_reload_s), ("draw_time", 0.45), ("holster_time", 0.35),
+        ("starting_reserve", 96), ("max_reserve", 224),
+        ("bullet", bullet_spec(40000.0, 26.0, 0.45, 1500.0)), ("zone_damage_scale", zones),
+        ("recoil", recoil_spec(0.35, 0.25, 0.7, 0.1, 10.0, 0.7, 0.22, 3.0, 6.0)),
+        ("hip_spread", 1.6), ("view_kick", 0.9), ("camera_punch", 0.7),
+        ("sounds", gun_sounds("SMG", [lyra(f"Weapons_Rifle_Mech_{i:02d}") for i in range(1, 8)], 0.45, [
+            (lyra("Weapons_Rifle_ClipOut_01"), 0.18 * rifle_reload_s), (lyra("Weapons_Rifle_ClipIn_01"), 0.55 * rifle_reload_s),
+            (lyra("Weapons_Rifle_Bolt_01"), 0.78 * rifle_reload_s)], (1.02, 1.08))),
+        ("reload_montage", rifle_reload), ("draw_montage", rifle_equip),
+        ("shot_loudness", 0.9), ("shot_noise_range", 4500.0)))
+    enemy, bp = player_gun("BP_SMG_Koch", smg)
+    versions[enemy.generated_class()] = bp.generated_class()
+
+    # pump shotgun, 12-gauge 00 buck: 9 pellets in a ~2.4 degree cone, one shell at a time, firing stops the loading
+    def pump(att, conc):
+        return sequence_cue("SC_Shotgun_Pump", [(lyra("Weapons_Shotgun_Mech_01", "Shotgun"), 0.28),
+                                                (lyra("Weapons_Shotgun_Mech_02", "Shotgun"), 0.42)], att, 0.8)
+    shotgun_sounds = gun_sounds("Shotgun", pump, 0.8, None)
+    shotgun_sounds.set_editor_property("reload_round", random_cue(
+        "SC_Shotgun_ShellIn", [lyra("Weapons_Shotgun_ClipIn_01", "Shotgun")], attenuation("ATT_GunHandling", 100.0, 1500.0), 0.8, (0.95, 1.05)))
+    shotgun = fill_data(new_data("DA_Weapon_Shotgun"), (
+        ("display_name", unreal.Text("Shotgun")), ("slot", unreal.KochItemSlot.SHOTGUN),
+        ("fire_modes", [unreal.KochFireMode.SEMI]), ("rounds_per_minute", 70.0), ("magazine_size", 6),
+        ("reload_one_by_one", True), ("reload_start_time", 0.35), ("reload_time", 0.55),
+        ("draw_time", 0.6), ("holster_time", 0.45), ("starting_reserve", 18), ("max_reserve", 42),
+        ("pellets", 9), ("pellet_spread", 2.4),
+        ("bullet", bullet_spec(40000.0, 16.0, 0.25, 900.0, 6000.0)), ("zone_damage_scale", zones),
+        ("recoil", recoil_spec(2.4, 0.6, 0.6, 0.1, 6.0, 1.8, 0.0, 0.0, 10.0)),
+        ("hip_spread", 0.8), ("view_kick", 2.5), ("camera_punch", 2.0),
+        ("handling", handling((2.0, -3.0, -3.5), (0.0, 0.0, 1.2), 5.0)),
+        ("sounds", shotgun_sounds), ("draw_montage", rifle_equip),
+        ("shot_loudness", 1.2), ("shot_noise_range", 5500.0)))
+    enemy, bp = player_gun("BP_Shotgun_Koch", shotgun, (-45.0, 0.0, 4.0))   # sight: tune by eye (shotgun mesh)
+    versions[enemy.generated_class()] = bp.generated_class()
+
+    # LMG, full-power rifle round from a belt: heavy, slow to bring up and to reload, climbs if not held down
+    lmg_s = 5.2
+    lmg = fill_data(new_data("DA_Weapon_LMG"), (
+        ("display_name", unreal.Text("LMG")), ("slot", unreal.KochItemSlot.HEAVY),
+        ("fire_modes", [unreal.KochFireMode.AUTO]), ("rounds_per_minute", 650.0), ("magazine_size", 100),
+        ("reload_time", lmg_s), ("draw_time", 1.0), ("holster_time", 0.8),
+        ("starting_reserve", 100), ("max_reserve", 300),
+        ("bullet", bullet_spec(83000.0, 58.0, 1.2, 3000.0)), ("zone_damage_scale", zones),
+        ("recoil", recoil_spec(0.5, 0.35, 0.55, 0.12, 7.0, 1.2, 0.18, 3.5, 3.0)),
+        ("hip_spread", 2.2), ("view_kick", 1.6), ("camera_punch", 1.3),
+        ("handling", handling((0.0, -2.0, -4.0), (0.0, 0.0, 0.0), 3.0)),
+        ("sounds", gun_sounds("LMG", [lyra(f"Weapons_Rifle_Mech_{i:02d}") for i in range(1, 8)], 0.6, [
+            (lyra("Weapons_Rifle_ClipOut_01"), 0.15 * lmg_s), (lyra("Weapons_Shotgun_HandHit_01", "Shotgun"), 0.4 * lmg_s),
+            (lyra("Weapons_Rifle_ClipIn_01"), 0.62 * lmg_s), (lyra("Weapons_Rifle_Bolt_01"), 0.86 * lmg_s)], (0.9, 0.95))),
+        ("reload_montage", arms_montage("AM_LMG_Reload", "Rifle/MM_Rifle_Reload", lmg_s)), ("draw_montage", rifle_equip),
+        ("shot_loudness", 1.3), ("shot_noise_range", 6500.0)))
+    enemy, bp = player_gun("BP_LMG_Koch", lmg)
+    versions[enemy.generated_class()] = bp.generated_class()
+    return versions
+
+
+def build_throwables():
+    """Frag and flashbang Blueprints with their meshes, materials and sounds. Returns (frag, flashbang, throw sound)."""
+    src = os.path.join(ASSETS, "audio")
+    imp = lambda f: import_file(os.path.join(src, f + ".wav"), AUDIO, "A_" + f)
+    att_blast = attenuation("ATT_Explosion", 1500.0, 60000.0)
+    att_hand = attenuation("ATT_GunHandling", 100.0, 1500.0)
+    bounce = random_cue("SC_Grenade_Bounce", [imp(f"Grenade_Bounce_{i:02d}") for i in range(1, 4)], att_hand, 0.8, (0.9, 1.1))
+    ringing = random_cue("SC_Ear_Ringing", [imp("Ear_Ringing")], None, 0.35, (0.98, 1.02))
+    throw = random_cue("SC_Grenade_Throw", [imp("Grenade_Throw")], att_hand, 0.8, (0.95, 1.05))
+
+    master = fabric_master()
+    mats = {"Body": case_instance("MI_Grenade_Olive", master, (0.07, 0.08, 0.045), 0.6, 0.0, THROW),
+            "FlashBody": case_instance("MI_Grenade_Flashbang", master, (0.06, 0.065, 0.07), 0.45, 0.6, THROW),
+            "Metal": case_instance("MI_Grenade_Steel", master, (0.42, 0.42, 0.40), 0.4, 1.0, THROW)}
+
+    def mesh(name, shape):
+        sm = import_file(os.path.join(ASSETS, f"{name}.fbx"), THROW, name, fbx_options(name))
+        sm.modify()
+        for slot, mi in mats.items():
+            index = sm.get_material_index(slot)
+            if index >= 0:
+                sm.set_material(index, mi)
+        sms = unreal.get_editor_subsystem(unreal.StaticMeshEditorSubsystem)
+        if sms.get_simple_collision_count(sm) == 0:   # it simulates physics: needs a simple body
+            sms.add_simple_collisions(sm, shape)
+        ns = sm.get_editor_property("nanite_settings")
+        ns.set_editor_property("enabled", True)
+        sms.set_nanite_settings(sm, ns, True)
+        save(sm)
+        return sm
+
+    result = []
+    for name, kind, sm_name, shape, sound, fuse in (
+            ("BP_KochFrag", unreal.KochThrowableKind.FRAG, "SM_KochFrag", unreal.ScriptCollisionShapeType.SPHERE, "Frag_Blast", 3.5),
+            ("BP_KochFlashbang", unreal.KochThrowableKind.FLASHBANG, "SM_KochFlashbang", unreal.ScriptCollisionShapeType.CAPSULE, "Flash_Bang", 1.6)):
+        sm = mesh(sm_name, shape)
+        bp = child_bp(THROW, name, unreal.KochThrowable.static_class())
+        c = cdo(bp)
+        c.set_editor_property("kind", kind)
+        c.set_editor_property("fuse_time", fuse)
+        c.set_editor_property("bounce_sound", bounce)
+        c.set_editor_property("detonation_sound", random_cue(f"SC_{sound}", [imp(sound)], att_blast, 1.0, (0.95, 1.05)))
+        c.set_editor_property("ringing_sound", ringing)
+        body = c.get_editor_property("mesh")
+        body.set_editor_property("static_mesh", sm)
+        body.set_editor_property("relative_scale3d", unreal.Vector(1.0, 1.0, 1.0))   # the C++ default scales the engine sphere
+        del c, body
+        apply_defaults(bp)
+        result.append(bp)
+    return result[0], result[1], throw
+
+
 def main():
     if unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world():
         raise RuntimeError("stop PIE first (assets cannot be loaded while it runs)")
@@ -396,6 +665,11 @@ def main():
     del c   # no Python reference to the old default object across the compile
     apply_defaults(rifle)
 
+    # Phase B: the guns enemies drop, as player versions, and the throwables
+    versions = build_other_guns()
+    versions[ak.generated_class()] = rifle.generated_class()   # guard / Donk rifles (rifle spare ammo is not counted)
+    frag, flashbang, throw_sound = build_throwables()
+
     player = L(f"{ROOT}/BP_KochPlayer")
     c = cdo(player)
     c.set_editor_property("starter_weapon_class", rifle.generated_class())
@@ -406,21 +680,30 @@ def main():
     # knife (slot 3) and pepper spray (slot 4) from Combat/setup_kills.py, when that script has run
     items = [L(f"/Game/KochSimulator/Combat/Items/{n}") for n in ("BP_KochKnife", "BP_KochPepperSpray")]
     items = [i.generated_class() for i in items if i]
+    inventory = c.get_editor_property("inventory_component")
     if items:
-        c.get_editor_property("inventory_component").set_editor_property("starting_loadout", items)
-    del c, case
+        inventory.set_editor_property("starting_loadout", items)
+    inventory.set_editor_property("pickup_versions", versions)
+    inventory.set_editor_property("frag_class", frag.generated_class())
+    inventory.set_editor_property("flashbang_class", flashbang.generated_class())
+    inventory.set_editor_property("throw_sound", throw_sound)
+    del c, case, inventory
     apply_defaults(player)
 
     # read back: some 5.8 setters fail silently
     c = cdo(player)
     case = c.get_editor_property("guitar_case")
+    inventory = c.get_editor_property("inventory_component")
     got = (c.get_editor_property("starter_weapon_class"), case.get_editor_property("static_mesh"),
-           case.get_editor_property("open_sound"), cdo(rifle).get_editor_property("weapon_data"))
-    del c, case
-    if not all(got):
-        raise RuntimeError(f"setup_player_weapons: read-back failed {[getattr(g, 'get_name', lambda: None)() for g in got]}")
+           case.get_editor_property("open_sound"), cdo(rifle).get_editor_property("weapon_data"),
+           inventory.get_editor_property("frag_class"), inventory.get_editor_property("flashbang_class"))
+    pickups = len(inventory.get_editor_property("pickup_versions"))
+    del c, case, inventory
+    if not all(got) or pickups != len(versions):
+        raise RuntimeError(f"setup_player_weapons: read-back failed {[getattr(g, 'get_name', lambda: None)() for g in got]},"
+                           f" {pickups}/{len(versions)} pickup versions")
     unreal.log(f"setup_player_weapons: done (reload {reload_s:.2f} s, draw {DRAW_TIME} s, rifle {rifle.get_name()},"
-               f" case {case_mesh.get_name()})")
+               f" case {case_mesh.get_name()}, {pickups} pickup versions, throwables {frag.get_name()} / {flashbang.get_name()})")
 
 
 main()

@@ -307,6 +307,37 @@ void AShooterCharacter::UpdateWeaponHUD(int32 CurrentAmmo, int32 MagazineSize)
 	OnBulletCountUpdated.Broadcast(MagazineSize, CurrentAmmo);
 }
 
+void AShooterCharacter::UpdateReserveAmmo(const AShooterWeapon* Weapon, int32 Reserve, bool bLimited)
+{
+	// rounds picked up for a gun on the back do not change the counter of the one in hand
+	if (Weapon && Weapon == InventoryComponent->GetHeldWeapon())
+	{
+		OnReserveAmmoUpdated.Broadcast(Reserve, bLimited);
+	}
+}
+
+void AShooterCharacter::OnWeaponReloadStep(const AShooterWeapon* Weapon, EKochReloadStep Step)
+{
+	const UKochWeaponData* Data = Weapon ? Weapon->GetWeaponData() : nullptr;
+	if (!Data || Weapon != InventoryComponent->GetHeldWeapon())
+	{
+		return;
+	}
+	const FKochHandlingMotion& Motion = Data->Handling;
+	switch (Step)
+	{
+	case EKochReloadStep::Started:
+		ViewMotionComponent->SetHandlingOffset(Motion.ReloadOffset, Motion.Frequency);
+		break;
+	case EKochReloadStep::RoundIn:
+		ViewMotionComponent->AddHandlingJolt(Motion.RoundJolt);
+		break;
+	case EKochReloadStep::Ended:
+		ViewMotionComponent->SetHandlingOffset(FVector::ZeroVector, Motion.Frequency);
+		break;
+	}
+}
+
 FVector AShooterCharacter::GetWeaponTargetLocation()
 {
 	// trace ahead from the camera viewpoint
@@ -337,6 +368,7 @@ void AShooterCharacter::OnWeaponActivated(AShooterWeapon* Weapon)
 
 	// update the bullet counter
 	OnBulletCountUpdated.Broadcast(Weapon->GetMagazineSize(), Weapon->GetBulletCount());
+	OnReserveAmmoUpdated.Broadcast(Weapon->GetReserveAmmo(), Weapon->HasLimitedReserve());
 
 	// set the character mesh AnimInstances
 	GetFirstPersonMesh()->SetAnimInstanceClass(Weapon->GetFirstPersonAnimInstanceClass());
@@ -350,6 +382,7 @@ void AShooterCharacter::OnWeaponDeactivated(AShooterWeapon* Weapon)
 	GetFirstPersonMesh()->SetAnimInstanceClass(UnarmedFirstPersonAnimClass);
 	GetMesh()->SetAnimInstanceClass(UnarmedThirdPersonAnimClass);
 	OnBulletCountUpdated.Broadcast(0, 0);
+	OnReserveAmmoUpdated.Broadcast(0, false);
 }
 
 void AShooterCharacter::OnSemiWeaponRefire()
