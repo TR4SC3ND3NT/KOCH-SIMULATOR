@@ -1,6 +1,7 @@
 // See KochInteractionWidget.h.
 
 #include "KochInteractionWidget.h"
+#include "UI/KochUIStyle.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/CanvasPanel.h"
@@ -14,7 +15,6 @@
 
 namespace
 {
-	const FLinearColor Amber(1.0f, 0.69f, 0.0f);     // HUD amber from the style sheet (#FFB000)
 	const FLinearColor PromptPlateColor(0.0f, 0.0f, 0.0f, 0.6f);
 
 	FSlateBrush RoundedPlate(const FLinearColor& Color, float Radius)
@@ -59,7 +59,7 @@ void UKochInteractionWidget::NativeOnInitialized()
 	Key->SetFont(FCoreStyle::GetDefaultFontStyle("Bold", 18));
 	Key->SetColorAndOpacity(FSlateColor(FLinearColor::Black));
 	UBorder* KeyCap = WidgetTree->ConstructWidget<UBorder>();
-	KeyCap->SetBrush(RoundedPlate(Amber, 5.0f));
+	KeyCap->SetBrush(RoundedPlate(KochUI::Amber, 5.0f)); // #FFB000, shared with the HUD
 	KeyCap->SetPadding(FMargin(11.0f, 3.0f));
 	KeyCap->SetContent(Key);
 

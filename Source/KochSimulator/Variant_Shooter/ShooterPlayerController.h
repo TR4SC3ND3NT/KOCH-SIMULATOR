@@ -11,10 +11,16 @@ class AShooterCharacter;
 class UShooterBulletCounterUI;
 class UKochKillFeedWidget;
 class UKochReviewMarksComponent;
+class UKochHUDWidget;
+class UKochPauseMenuWidget;
+class UKochCardWidget;
+struct FKochKillInfo;
+enum class EKochStoryCard : uint8;
 
 /**
  *  Simple PlayerController for a first person shooter game
- *  Manages input mappings
+ *  Manages input mappings (look keys get the player's sensitivity/invert, see UKochLookInputModifier)
+ *  Owns the KOCH HUD, the pause menu (Esc / P), story cards (intro, prologue end) and the death screen
  *  Respawns the player pawn when it's destroyed
  */
 UCLASS(abstract, config="Game")
@@ -71,6 +77,33 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UShooterBulletCounterUI> BulletCounterUI;
 
+	/** Also spawn the template's bullet counter widget; off: the KOCH HUD shows health and ammo */
+	UPROPERTY(EditAnywhere, Category="Shooter|UI")
+	bool bUseLegacyBulletCounter = false;
+
+	/** Objective, security meter, subtitles, health, ammo, death screen */
+	UPROPERTY()
+	TObjectPtr<UKochHUDWidget> HUDWidget;
+
+	UPROPERTY()
+	TObjectPtr<UKochPauseMenuWidget> PauseMenu;
+
+	UPROPERTY()
+	TObjectPtr<UKochCardWidget> Card;
+
+	/** Mapping contexts as added (look keys carry the settings modifier); transient copies of the assets */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UInputMappingContext>> TunedMappingContexts;
+
+	/** Which card is showing (valid while Card is set) */
+	EKochStoryCard ShownCard{};
+
+	/** Player.Died already handled for the current pawn */
+	bool bDeathHandled = false;
+
+	/** Cause of the player's last death from the kill feed, for the death screen */
+	FText LastDeathCause;
+
 	/** Review marks (playtest aid): LMB with no weapon drawn drops a mark, RMB removes the last one */
 	UPROPERTY(VisibleAnywhere, Category="Review")
 	TObjectPtr<UKochReviewMarksComponent> ReviewMarks;
@@ -120,6 +153,33 @@ protected:
 
 	/** Right mouse: removes the last review mark unless a weapon is drawn (then it aims) */
 	void OnReviewRightClick();
+
+	/** Gameplay cleanup */
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+	/** Esc / P: opens or closes the pause menu */
+	void TogglePause();
+	void OpenPauseMenu();
+	void ClosePauseMenu();
+
+	/** Leaves the session for the main menu map */
+	void ReturnToMainMenu();
+
+	/** Shows a full-screen story card, pausing the game until it closes */
+	void ShowStoryCard(EKochStoryCard StoryCard);
+	void OnStoryCardFinished();
+
+	/** Back to mouse-look play: game-only input, no cursor */
+	void RestoreGameInput();
+
+	UFUNCTION()
+	void OnStoryEvent(FName EventName);
+
+	UFUNCTION()
+	void OnKillReported(const FKochKillInfo& Kill);
+
+	/** Shows the death screen once per death (and reports Player.Died if nobody did) */
+	void HandlePlayerDeath(bool bNotifyStory);
 
 public:
 

@@ -28,6 +28,9 @@ public:
 	UFUNCTION(BlueprintPure, Category="Koch|Narrative")
 	const FText& GetObjective() const { return Objective; }
 
+	/** Seconds a line stays readable: about 15 characters per second plus a moment to find it, 2..8 s. */
+	static float ReadingTime(const FText& Line);
+
 	/** One subtitle line. Seconds <= 0 picks a reading time from the line length. */
 	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
 	void ShowSubtitle(const FText& Speaker, const FText& Line, float Seconds = 0.0f);

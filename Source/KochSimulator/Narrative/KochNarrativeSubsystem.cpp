@@ -24,12 +24,16 @@ void UKochNarrativeSubsystem::SetObjective(const FText& NewObjective)
 	}
 }
 
+float UKochNarrativeSubsystem::ReadingTime(const FText& Line)
+{
+	return FMath::Clamp(1.0f + Line.ToString().Len() / 15.0f, 2.0f, 8.0f);
+}
+
 void UKochNarrativeSubsystem::ShowSubtitle(const FText& Speaker, const FText& Line, float Seconds)
 {
 	if (Seconds <= 0.0f)
 	{
-		// about 15 characters per second of reading plus a moment to find the line (s)
-		Seconds = FMath::Clamp(1.0f + Line.ToString().Len() / 15.0f, 2.0f, 8.0f);
+		Seconds = ReadingTime(Line);
 	}
 	OnSubtitle.Broadcast(Speaker, Line, Seconds);
 }
