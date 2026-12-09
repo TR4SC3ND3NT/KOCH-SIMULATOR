@@ -15,7 +15,7 @@
 namespace
 {
 	const FLinearColor Amber(1.0f, 0.69f, 0.0f);     // HUD amber from the style sheet (#FFB000)
-	const FLinearColor Plate(0.0f, 0.0f, 0.0f, 0.6f);
+	const FLinearColor PromptPlateColor(0.0f, 0.0f, 0.0f, 0.6f);
 
 	FSlateBrush RoundedPlate(const FLinearColor& Color, float Radius)
 	{
@@ -45,7 +45,7 @@ void UKochInteractionWidget::NativeOnInitialized()
 	SpeechText->SetJustification(ETextJustify::Center);
 	SpeechText->SetShadowOffset(FVector2D(1.0, 1.0));
 	SpeechPlate = WidgetTree->ConstructWidget<UBorder>();
-	SpeechPlate->SetBrush(RoundedPlate(Plate, 6.0f));
+	SpeechPlate->SetBrush(RoundedPlate(PromptPlateColor, 6.0f));
 	SpeechPlate->SetPadding(FMargin(16.0f, 8.0f));
 	SpeechPlate->SetContent(SpeechText);
 	SpeechPlate->SetVisibility(ESlateVisibility::Collapsed);
@@ -75,7 +75,7 @@ void UKochInteractionWidget::NativeOnInitialized()
 	TextSlot->SetPadding(FMargin(10.0f, 0.0f, 0.0f, 0.0f));
 
 	PromptPlate = WidgetTree->ConstructWidget<UBorder>();
-	PromptPlate->SetBrush(RoundedPlate(Plate, 8.0f));
+	PromptPlate->SetBrush(RoundedPlate(PromptPlateColor, 8.0f));
 	PromptPlate->SetPadding(FMargin(12.0f, 7.0f));
 	PromptPlate->SetContent(Row);
 	PromptPlate->SetVisibility(ESlateVisibility::Collapsed);

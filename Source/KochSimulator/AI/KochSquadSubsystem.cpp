@@ -53,7 +53,7 @@ namespace
 	constexpr float FootstepInterval = 0.35f; // s, roughly one stride at run speed
 
 	/** Navmesh projection box (cm): wide enough to catch targets on stairs/ledges. */
-	const FVector NavProjectExtent(300.0, 300.0, 400.0);
+	const FVector SquadNavProjectExtent(300.0, 300.0, 400.0);
 }
 
 bool UKochSquadSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
@@ -242,7 +242,7 @@ bool UKochSquadSubsystem::ComputeMoveTarget(const AKochEnemyCharacter& Enemy, co
 	if (const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld()))
 	{
 		FNavLocation Projected;
-		if (Nav->ProjectPointToNavigation(OutLocation, Projected, NavProjectExtent))
+		if (Nav->ProjectPointToNavigation(OutLocation, Projected, SquadNavProjectExtent))
 		{
 			OutLocation = Projected.Location;
 			return true;
