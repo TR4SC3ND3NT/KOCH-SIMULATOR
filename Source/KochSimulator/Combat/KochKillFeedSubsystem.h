@@ -49,6 +49,9 @@ public:
 	/** Call once when Victim dies, with the arguments of the killing TakeDamage. Safe with null instigator/causer. */
 	static void ReportDeath(AActor* Victim, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser);
 
+	/** Same, with the headshot already resolved (zoned victims: any hit in the head zone, neck included). */
+	static void ReportDeath(AActor* Victim, AController* EventInstigator, AActor* DamageCauser, bool bHeadshot);
+
 	/** Bone name the projectile puts in FPointDamageEvent::HitInfo for head hits. */
 	static const FName HeadshotBone;
 
@@ -60,5 +63,8 @@ protected:
 
 private:
 	static FText GetDisplayName(const AActor* Actor);
+
+	/** Icon of what dealt the damage: a hand item (knife), the weapon of a hitscan shot or projectile, or the gun in the shooter's hands. */
+	static UTexture2D* FindWeaponIcon(const AActor* DamageCauser, const AActor* Killer);
 	static bool IsPlayer(const AActor* Actor);
 };

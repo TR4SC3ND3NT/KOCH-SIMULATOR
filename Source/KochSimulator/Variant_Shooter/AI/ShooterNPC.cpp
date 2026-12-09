@@ -3,6 +3,7 @@
 
 #include "Variant_Shooter/AI/ShooterNPC.h"
 #include "ShooterWeapon.h"
+#include "AIController.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Kismet/KismetMathLibrary.h"
@@ -11,10 +12,31 @@
 #include "Components/CapsuleComponent.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "TimerManager.h"
+#include "Combat/KochHealthComponent.h"
+#include "Combat/KochHitReactionComponent.h"
+#include "Combat/KochKillFeedSubsystem.h"
+#include "Combat/KochStatusComponent.h"
+
+AShooterNPC::AShooterNPC()
+{
+	// names kept from AKochGuard: BP_KochGuard's saved component data still applies
+	HealthComponent = CreateDefaultSubobject<UKochHealthComponent>(TEXT("Health"));
+	HitReactionComponent = CreateDefaultSubobject<UKochHitReactionComponent>(TEXT("Hit Reaction"));
+	StatusComponent = CreateDefaultSubobject<UKochStatusComponent>(TEXT("Status"));
+
+	// the knee buckle is a crouch
+	GetCharacterMovement()->GetNavAgentPropertiesRef().bCanCrouch = true;
+}
 
 void AShooterNPC::BeginPlay()
 {
 	Super::BeginPlay();
+
+	if (!bMaxHealthSet)
+	{
+		SetMaxHealth(CurrentHP > 0.0f ? CurrentHP : 100.0f, false);
+	}
+	StatusComponent->OnStatusChanged.AddUniqueDynamic(this, &AShooterNPC::HandleStatusChanged);
 
 	// spawn the weapon
 	FActorSpawnParameters SpawnParams;
@@ -29,28 +51,127 @@ void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	Super::EndPlay(EndPlayReason);
 
-	// clear the death timer
-	GetWorld()->GetTimerManager().ClearTimer(DeathTimer);
+	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
+}
+
+void AShooterNPC::SetMaxHealth(float NewMaxHealth, bool bKeepFraction)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+	HealthComponent->SetMaxHealth(NewMaxHealth, bKeepFraction);
+	CurrentHP = HealthComponent->GetHealth();
+	bMaxHealthSet = true;
+}
+
+bool AShooterNPC::IsBlinded() const
+{
+	return StatusComponent->IsBlinded();
 }
 
 float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	// ignore if already dead
 	if (bIsDead)
 	{
+		// the bullet already pushed the body; a frozen corpse must show it
+		if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
+		{
+			Corpses->WakeCorpse(this);
+		}
 		return 0.0f;
 	}
 
-	// Reduce HP
-	CurrentHP -= Damage;
-
-	// Have we depleted HP?
-	if (CurrentHP <= 0.0f)
+	FKochDamageInfo Info;
+	const float Applied = HealthComponent->HandleDamage(Damage, DamageEvent, EventInstigator, &Info);
+	if (Applied <= 0.0f)
 	{
+		return 0.0f;
+	}
+	CurrentHP = HealthComponent->GetHealth();
+	HitReactionComponent->PlayWoundEffects(Info);
+
+	if (Info.bKilled)
+	{
+		KillingHit = Info;
+		UKochKillFeedSubsystem::ReportDeath(this, EventInstigator, DamageCauser, Info.IsHeadshot());
 		Die();
 	}
+	else
+	{
+		ReactToHit(Info);
+	}
 
-	return Damage;
+	return Applied;
+}
+
+void AShooterNPC::ReactToHit(const FKochDamageInfo& Info)
+{
+	HitReactionComponent->PlayHitReaction(Info);
+	StatusComponent->Stagger(HitReactionComponent->GetStaggerTime(Info));
+
+	if (Info.Zone == EKochHitZone::Leg && KneeBuckleTime > 0.0f && !bIsCrouched && CanCrouch())
+	{
+		// shot in the leg: the knee gives, he drops low and can only limp (crouch speed) until it holds again
+		StopAIMovement();
+		Crouch();
+		bKneeBuckled = true;
+		GetWorld()->GetTimerManager().SetTimer(KneeBuckleTimer, this, &AShooterNPC::EndKneeBuckle, KneeBuckleTime, false);
+	}
+}
+
+void AShooterNPC::EndKneeBuckle()
+{
+	if (bKneeBuckled && !bIsDead)
+	{
+		UnCrouch();
+	}
+	bKneeBuckled = false;
+}
+
+void AShooterNPC::HandleStatusChanged(UKochStatusComponent* Status)
+{
+	if (bIsDead)
+	{
+		return;
+	}
+
+	if (!Status->CanAttack())
+	{
+		StopShooting();
+	}
+
+	const bool bBlinded = Status->IsBlinded();
+	if (bBlinded != bWasBlinded)
+	{
+		bWasBlinded = bBlinded;
+		if (bBlinded)
+		{
+			// eyes burning: stops dead, coughs, cannot aim
+			StopAIMovement();
+			HitReactionComponent->StartBlindReaction();
+		}
+		else
+		{
+			HitReactionComponent->StopBlindReaction();
+		}
+	}
+}
+
+void AShooterNPC::PrepareForTakedown(float Duration)
+{
+	StopShooting();
+	StopAIMovement();
+	StatusComponent->Stagger(Duration);
+	GetCharacterMovement()->StopMovementImmediately();
+}
+
+void AShooterNPC::StopAIMovement() const
+{
+	if (AAIController* AI = Cast<AAIController>(GetController()))
+	{
+		AI->StopMovement();
+	}
 }
 
 void AShooterNPC::AttachWeaponMeshes(AShooterWeapon* WeaponToAttach)
@@ -100,7 +221,7 @@ FVector AShooterNPC::GetWeaponTargetLocation()
 		AimDir = (AimTarget - AimSource).GetSafeNormal();
 		AimDir = UKismetMathLibrary::RandomUnitVectorInConeInDegrees(AimDir, AimVarianceHalfAngle);
 
-		
+
 	} else {
 
 		// no aim target, so just use the camera facing
@@ -141,7 +262,7 @@ void AShooterNPC::OnWeaponDeactivated(AShooterWeapon* InWeapon)
 void AShooterNPC::OnSemiWeaponRefire()
 {
 	// are we still shooting?
-	if (bIsShooting)
+	if (bIsShooting && Weapon)
 	{
 		// fire the weapon
 		Weapon->StartFiring();
@@ -159,8 +280,12 @@ void AShooterNPC::Die()
 	// raise the dead flag
 	bIsDead = true;
 
-	// grant the death tag to the character
-	Tags.Add(DeathTag);
+	// grant the death tags: the template's, and the corpse contract (the body stays; UKochCorpseSubsystem caps them)
+	Tags.AddUnique(DeathTag);
+	Tags.AddUnique(Koch::CorpseTag);
+
+	StatusComponent->ClearAll();
+	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
 
 	// call the delegate
 	OnPawnDeath.Broadcast();
@@ -174,36 +299,41 @@ void AShooterNPC::Die()
 	// disable capsule collision
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-	// stop movement
+	// stop movement for good: a capsule without collision would otherwise fall out of the world and take the body with it
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->StopActiveMovement();
+	GetCharacterMovement()->DisableMovement();
+	GetCharacterMovement()->SetComponentTickEnabled(false);
 
 	StartDeathPhysics();
-
-	// schedule actor destruction
-	if (DeferredDestructionTime > 0.0f)
-	{
-		GetWorld()->GetTimerManager().SetTimer(DeathTimer, this, &AShooterNPC::DeferredDestruction, DeferredDestructionTime, false);
-	}
 }
 
 void AShooterNPC::StartDeathPhysics()
 {
-	// enable ragdoll physics on the third person mesh
-	GetMesh()->SetCollisionProfileName(RagdollCollisionProfile);
-	GetMesh()->SetSimulatePhysics(true);
-	GetMesh()->SetPhysicsBlendWeight(1.0f);
-}
+	if (Weapon)
+	{
+		StopShooting();
 
-void AShooterNPC::DeferredDestruction()
-{
-	Destroy();
+		// the gun falls out of the dead hand
+		USkeletalMeshComponent* Gun = Weapon->GetThirdPersonMesh();
+		Gun->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		Gun->SetCollisionProfileName(FName("PhysicsActor"));
+		Gun->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+		Gun->SetSimulatePhysics(true);
+	}
+
+	HitReactionComponent->StartDeath(KillingHit);
 }
 
 void AShooterNPC::StartShooting(AActor* ActorToShoot)
 {
 	// save the aim target
 	CurrentAimTarget = ActorToShoot;
+
+	if (bIsDead || !Weapon || !StatusComponent->CanAttack())
+	{
+		return;
+	}
 
 	// raise the flag
 	bIsShooting = true;
@@ -218,5 +348,8 @@ void AShooterNPC::StopShooting()
 	bIsShooting = false;
 
 	// signal the weapon
-	Weapon->StopFiring();
+	if (Weapon)
+	{
+		Weapon->StopFiring();
+	}
 }

@@ -173,15 +173,11 @@ void AKochEnemyCharacter::HandleDifficultyChanged(EKochDifficulty NewDifficulty)
 
 void AKochEnemyCharacter::ApplyTuning(EKochDifficulty Difficulty)
 {
-	const float OldMaxHealth = ActiveTuning.MaxHealth;
 	const FKochEnemyTuning* Found = Tuning.Find(Difficulty);
 	ActiveTuning = Found ? *Found : FKochEnemyTuning();
 
-	// Full HP on the first apply (spawn); keep the HP fraction when difficulty changes mid-fight.
-	if (!bIsDead)
-	{
-		CurrentHP = bTuningApplied ? CurrentHP / FMath::Max(OldMaxHealth, 1.0f) * ActiveTuning.MaxHealth : ActiveTuning.MaxHealth;
-	}
+	// Full HP on the first apply (spawn); keep the HP fraction when difficulty changes mid-fight. Ignored once dead.
+	SetMaxHealth(ActiveTuning.MaxHealth, bTuningApplied);
 	bTuningApplied = true;
 
 	if (UCharacterMovementComponent* Move = GetCharacterMovement())
@@ -276,7 +272,8 @@ void AKochEnemyCharacter::HandleAwarenessStateChanged(UKochAwarenessComponent* S
 
 bool AKochEnemyCharacter::IsBlinded() const
 {
-	if (Tags.Contains(BlindedTag))
+	// pepper spray sets the status component (AShooterNPC); the tags are for tools without their own state
+	if (Super::IsBlinded() || Tags.Contains(BlindedTag))
 	{
 		return true;
 	}
@@ -396,36 +393,11 @@ void AKochEnemyCharacter::PlayFiringMontage(UAnimMontage* Montage)
 
 float AKochEnemyCharacter::TakeDamage(float Damage, FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	const bool bWasDead = bIsDead;
+	// zones, reactions, death and the kill feed live in AShooterNPC; encounters only need to hear about the hit
 	const float Applied = Super::TakeDamage(Damage, DamageEvent, EventInstigator, DamageCauser);
-	if (bIsDead && !bWasDead)
-	{
-		UKochKillFeedSubsystem::ReportDeath(this, DamageEvent, EventInstigator, DamageCauser);
-	}
 	if (Applied > 0.0f)
 	{
 		OnEnemyDamaged.Broadcast(this, Applied, EventInstigator, DamageCauser);
-	}
-	if (bIsDead || Applied <= 0.0f)
-	{
-		return Applied;
-	}
-
-	// Flinch away from the shooter (the projectile may already be past us, so prefer the instigator).
-	const AActor* Source = EventInstigator && EventInstigator->GetPawn() ? EventInstigator->GetPawn() : DamageCauser;
-	UAnimInstance* AnimInstance = GetMesh() ? GetMesh()->GetAnimInstance() : nullptr;
-	if (!Source || !AnimInstance)
-	{
-		return Applied;
-	}
-	const FVector LocalDir = GetActorRotation().UnrotateVector(Source->GetActorLocation() - GetActorLocation());
-	const float Angle = FMath::RadiansToDegrees(FMath::Atan2(LocalDir.Y, LocalDir.X)); // 0 = front, +90 = right
-	UAnimMontage* HitReact = FMath::Abs(Angle) <= 45.0f ? HitReactFront.Get()
-		: FMath::Abs(Angle) >= 135.0f ? HitReactBack.Get()
-		: Angle > 0.0f ? HitReactRight.Get() : HitReactLeft.Get();
-	if (HitReact)
-	{
-		AnimInstance->Montage_Play(HitReact);
 	}
 	return Applied;
 }

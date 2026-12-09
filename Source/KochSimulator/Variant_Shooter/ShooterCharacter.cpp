@@ -22,6 +22,7 @@
 #include "Weapons/KochGuitarCaseComponent.h"
 #include "Weapons/KochInventoryComponent.h"
 #include "Weapons/KochWeaponData.h"
+#include "Player/KochHurtFeedbackComponent.h"
 #include "HAL/IConsoleManager.h"
 
 static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
@@ -122,6 +123,7 @@ float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dam
 
 	// Reduce HP
 	CurrentHP -= Damage;
+	UKochHurtFeedbackComponent::NotifyDamaged(this, Damage, DamageEvent, EventInstigator, DamageCauser, FMath::Max(0.0f, CurrentHP / MaxHP));
 
 	// Have we depleted HP?
 	if (CurrentHP <= 0.0f)

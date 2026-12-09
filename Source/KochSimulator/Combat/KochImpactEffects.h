@@ -76,9 +76,18 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Blood", meta=(ClampMin=0, Units="s"))
 	float BloodPoolFadeIn = 6.0f;
 
+	/** Seconds the pool keeps spreading to full size (fast at first, then slower, like a real pool). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Blood", meta=(ClampMin=0.1, Units="s"))
+	float BloodPoolSpreadTime = 14.0f;
+
+	/** Size at the start of the spread, as a share of the final radius. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Blood", meta=(ClampMin=0.05, ClampMax=1))
+	float BloodPoolStartScale = 0.2f;
+
 	const FKochImpactEffect& FindEffect(EKochSurface Surface) const;
 };
 
+/** Plays and caps impact effects for the whole world: decal rings, a Niagara budget, spreading blood pools. */
 UCLASS()
 class KOCHSIMULATOR_API UKochImpactSubsystem : public UWorldSubsystem
 {
@@ -86,28 +95,66 @@ class KOCHSIMULATOR_API UKochImpactSubsystem : public UWorldSubsystem
 
 public:
 
-	/** Particles, sound and decal for one hit; on flesh also the blood splatter behind the victim. ShotDirection is the bullet's travel direction. */
+	/** Particles, sound and decal for one hit; on flesh also the blood splatter behind the victim (the exit mist is the victim's, UKochHitReactionComponent). ShotDirection is the bullet's travel direction. */
 	void PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface);
 
-	/** Blood pool on the ground under Location (searches 150 cm down). IgnoredActor: the corpse. */
+	/** Blood pool on the ground under Location (searches 150 cm down) that spreads over BloodPoolSpreadTime. IgnoredActor: the corpse. */
 	void SpawnBloodPool(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor);
+
+	/**
+	 * Spawns a pooled one-shot Niagara system unless MaxFX systems started within the last FXSlotTime seconds.
+	 * bForce skips the budget (player feedback that must show, e.g. the spray). Returns false when skipped.
+	 */
+	bool SpawnFX(UNiagaraSystem* System, const FVector& Location, const FRotator& Rotation, bool bForce = false);
 
 protected:
 
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Deinitialize() override;
 
 private:
 
 	/** Projects a decal into a surface; attached when the surface can move (bone, prop). Returns null if it could not be created. */
-	UDecalComponent* SpawnDecal(UMaterialInterface* Material, float Radius, UPrimitiveComponent* OnComponent, FName BoneName, const FVector& Location, const FVector& Normal);
+	UDecalComponent* SpawnDecal(UMaterialInterface* Material, float Radius, UPrimitiveComponent* OnComponent, FName BoneName, const FVector& Location, const FVector& Normal,
+		TArray<TWeakObjectPtr<UDecalComponent>>& Ring, int32& NextIndex, int32 MaxCount);
 
-	/** Ring of live decals; weak because attached ones die with their owner. */
+	/** Grows the spreading pools; runs on a timer only while one is spreading. */
+	void UpdatePools();
+
+	struct FSpreadingPool
+	{
+		TWeakObjectPtr<UDecalComponent> Decal;
+		double StartTime = 0.0;
+		float Duration = 1.0f;
+		float StartScale = 0.2f;
+	};
+
+	/** Ring of live bullet holes, wounds and splatters; weak because attached ones die with their owner. */
 	TArray<TWeakObjectPtr<UDecalComponent>> Decals;
-
 	int32 NextDecal = 0;
+
+	/** Pools have their own ring so gunfire never recycles them. */
+	TArray<TWeakObjectPtr<UDecalComponent>> Pools;
+	int32 NextPool = 0;
+
+	TArray<FSpreadingPool> Spreading;
+	FTimerHandle SpreadTimer;
+
+	/** Start times of the last MaxFX systems (ring). */
+	TArray<double> FXStartTimes;
+	int32 NextFX = 0;
 
 	/** Oldest decal is destroyed past this count. DBuffer cost follows on-screen overlap, so the cap is about memory and clutter. */
 	static constexpr int32 MaxDecals = 128;
+
+	static constexpr int32 MaxPools = 24;
+
+	/** Niagara budget: at most MaxFX one-shot systems started per FXSlotTime (s); our impact systems live under a second. */
+	static constexpr int32 MaxFX = 24;
+	static constexpr double FXSlotTime = 1.0;
+
+	/** Pool spread update rate (s): 10 Hz is smooth for a slow spread. */
+	static constexpr float SpreadInterval = 0.1f;
 
 	/** Half-depth of the projection box (cm): thin, so decals do not wrap around corners. */
 	static constexpr float DecalDepth = 6.0f;

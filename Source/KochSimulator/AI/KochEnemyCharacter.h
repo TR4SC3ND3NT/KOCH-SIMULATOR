@@ -55,6 +55,9 @@ public:
 
 	FKochEnemyDamaged OnEnemyDamaged;
 
+	/** Forwards to AShooterNPC (zones, reactions, death) and broadcasts OnEnemyDamaged for encounters. */
+	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
+
 	/**
 	 * Turns this enemy into unarmed KOCH staff: the weapon is removed, he walks at WalkSpeed with the unarmed
 	 * locomotion blend space (idle to walk to run by speed) instead of the rifle animation graph.
@@ -78,8 +81,6 @@ public:
 	/** The weapon calls this per shot and at reload start; plays FireMontage or ReloadMontage on the body. */
 	virtual void PlayFiringMontage(UAnimMontage* Montage) override;
 	//~End IShooterWeaponHolder
-
-	virtual float TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser) override;
 
 protected:
 	virtual void BeginPlay() override;
@@ -155,19 +156,6 @@ protected:
 	/** Third-person reload (Lyra AM_MM_Rifle_Reload, slot UpperBody; carries the mag sounds). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
 	TObjectPtr<UAnimMontage> ReloadMontage;
-
-	/** Additive flinches by hit side (slot AdditiveHitReact); an empty side plays nothing. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
-	TObjectPtr<UAnimMontage> HitReactFront;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
-	TObjectPtr<UAnimMontage> HitReactBack;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
-	TObjectPtr<UAnimMontage> HitReactLeft;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Animation")
-	TObjectPtr<UAnimMontage> HitReactRight;
 
 	/** Played in 2D when this enemy kills with a headshot (Donk); empty = silent. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound")

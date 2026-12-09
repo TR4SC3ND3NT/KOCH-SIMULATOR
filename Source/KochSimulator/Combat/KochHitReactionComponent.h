@@ -1,20 +1,85 @@
-// Physical hit reactions and death for a character: flinch where the bullet lands, then a powered ragdoll that goes limp.
-// Owner: AKochGuard (any ACharacter with a physics asset works). Also holds UKochCorpseSubsystem, which caps bodies left in the world.
-// Method: Epic's physics-based hit reaction recipe (simulate bodies below a bone, blend back) plus UPhysicalAnimationComponent
-// motors faded to zero on death. Physics Control (5.8, production) is the planned upgrade; it needs a .uproject change.
+// What a body does when hit: a directional flinch on the hit bone chain, a powered-ragdoll death that goes limp, blind coughing.
+// Owner: AShooterNPC (all enemies; works on any ACharacter with a physics asset). Also holds UKochCorpseSubsystem (caps and freezes bodies).
+// Method: additive Lyra hit-react montages (slot AdditiveHitReact) layered with Epic's physics-based hit reaction recipe
+// (simulate the bodies below the hit chain under UPhysicalAnimationComponent motors, blend back). Deaths play a death clip as the
+// motor target, then fade the motors (powered ragdoll, as in Epic's "Physical Animation" docs). Physics Control and Motion Warping
+// would need a .uproject change; this uses engine modules only.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/DataAsset.h"
 #include "PhysicsEngine/PhysicalAnimationComponent.h"
 #include "Subsystems/WorldSubsystem.h"
 #include "Combat/KochCombatTypes.h"
 #include "KochHitReactionComponent.generated.h"
 
+class UAnimMontage;
 class UAnimSequenceBase;
 class UKochImpactEffectSet;
+class UNiagaraSystem;
 class USkeletalMeshComponent;
+class USoundBase;
+
+/** Animations and sounds of hit reactions, shared by every enemy (DA_KochHitReactions). Clips are on the UE5 mannequin skeleton (compatible with our MetaHuman bodies). */
+UCLASS(BlueprintType)
+class KOCHSIMULATOR_API UKochHitReactionSet : public UDataAsset
+{
+	GENERATED_BODY()
+
+public:
+
+	/** Additive flinches by the side the hit came from (montages in the AdditiveHitReact slot). Back/Left/Right fall back to Front when empty. */
+	UPROPERTY(EditAnywhere, Category="Flinch")
+	TArray<TObjectPtr<UAnimMontage>> FlinchFront;
+
+	UPROPERTY(EditAnywhere, Category="Flinch")
+	TArray<TObjectPtr<UAnimMontage>> FlinchBack;
+
+	UPROPERTY(EditAnywhere, Category="Flinch")
+	TArray<TObjectPtr<UAnimMontage>> FlinchLeft;
+
+	UPROPERTY(EditAnywhere, Category="Flinch")
+	TArray<TObjectPtr<UAnimMontage>> FlinchRight;
+
+	/** Big flinch: leg hits, knife hits, pepper spray in the face. Falls back to the side flinch when empty. */
+	UPROPERTY(EditAnywhere, Category="Flinch")
+	TArray<TObjectPtr<UAnimMontage>> FlinchHeavy;
+
+	/** Death clips by the side the killing hit came from (full-body sequences; the dying body is pulled toward them). Back = falls forward. */
+	UPROPERTY(EditAnywhere, Category="Death")
+	TArray<TObjectPtr<UAnimSequenceBase>> DeathFront;
+
+	UPROPERTY(EditAnywhere, Category="Death")
+	TArray<TObjectPtr<UAnimSequenceBase>> DeathBack;
+
+	UPROPERTY(EditAnywhere, Category="Death")
+	TArray<TObjectPtr<UAnimSequenceBase>> DeathLeft;
+
+	UPROPERTY(EditAnywhere, Category="Death")
+	TArray<TObjectPtr<UAnimSequenceBase>> DeathRight;
+
+	/** Fine blood mist leaving a wound along the shot (the exit spray), X axis along the shot. Every damaging hit. */
+	UPROPERTY(EditAnywhere, Category="Blood")
+	TObjectPtr<UNiagaraSystem> BloodMist;
+
+	/** Blood pool under the corpse (its BloodPool* fields); none: no pool. */
+	UPROPERTY(EditAnywhere, Category="Death")
+	TObjectPtr<UKochImpactEffectSet> BloodEffects;
+
+	/** Thud when a body hits the floor (optional). */
+	UPROPERTY(EditAnywhere, Category="Death")
+	TObjectPtr<USoundBase> BodyFallSound;
+
+	/** Coughs while blinded by pepper spray, one at random every CoughInterval. */
+	UPROPERTY(EditAnywhere, Category="Blind")
+	TArray<TObjectPtr<USoundBase>> CoughSounds;
+
+	/** Seconds between coughs, random in [X, Y]. */
+	UPROPERTY(EditAnywhere, Category="Blind")
+	FVector2D CoughInterval = FVector2D(0.9, 1.6);
+};
 
 UCLASS(ClassGroup=(Koch), meta=(BlueprintSpawnableComponent))
 class KOCHSIMULATOR_API UKochHitReactionComponent : public UActorComponent
@@ -25,11 +90,27 @@ public:
 
 	UKochHitReactionComponent();
 
-	/** Non-lethal hit: a hit-react animation plus a physical shove of the upper body. */
+	/** Non-lethal hit: directional additive flinch plus a physical shove of the hit chain (not the legs). */
 	void PlayHitReaction(const FKochDamageInfo& Info);
 
-	/** Lethal hit: the whole body simulates, pushed by the shot; its muscles fade over DeathLimpTime (at once for a headshot). */
+	/** Exit mist at the wound, along the shot; a headshot sprays twice as much. Call for every damaging hit, lethal ones too. */
+	void PlayWoundEffects(const FKochDamageInfo& Info) const;
+
+	/** Seconds the owner should not shoot after this hit (by zone and damage type). */
+	float GetStaggerTime(const FKochDamageInfo& Info) const;
+
+	/**
+	 * Lethal hit. Headshot: limp at once. Takedown: held slump. Otherwise the death clip for the hit side drives motors that fade
+	 * over DeathHoldTime + DeathLimpTime. The bullet's impulse is applied at the hit bone.
+	 */
 	void StartDeath(const FKochDamageInfo& Info);
+
+	/** Pepper spray: big flinch now, then coughs and small flinches until StopBlindReaction. */
+	void StartBlindReaction();
+	void StopBlindReaction();
+
+	/** False when the owner has no physics asset (bullets then hit its capsule and no physical reactions play). */
+	bool HasPhysicsBodies() const { return bHasBodies; }
 
 	/** Ticks only while a flinch or a death is playing out. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -39,43 +120,43 @@ protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
-	/** Bodies from this bone down simulate during a flinch. Legs stay animated: simulated legs under a moving capsule look broken. */
+	/** Shared reaction set. Default: /Game/KochSimulator/Combat/DA_KochHitReactions (made by Scripts/Unreal/Combat/setup_kills.py). */
+	UPROPERTY(EditAnywhere, Category="Reactions")
+	TSoftObjectPtr<UKochHitReactionSet> ReactionSet;
+
+	/** Root of the simulated chain for torso and head hits. Legs stay animated: simulated legs under a moving capsule look broken. */
 	UPROPERTY(EditAnywhere, Category="Flinch")
 	FName FlinchRootBone = FName("spine_02");
 
-	/** Impulse per point of damage (kg*cm/s). */
+	/** Impulse per point of damage (kg*cm/s) at the hit bone. */
 	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0))
-	float FlinchImpulsePerDamage = 45.0f;
+	float FlinchImpulsePerDamage = 55.0f;
+
+	/** Cap on one flinch impulse (kg*cm/s), so shotgun point-blank does not fold the spine. */
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0))
+	float MaxFlinchImpulse = 6000.0f;
 
 	/** Seconds fully physical before blending back. */
 	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="s"))
-	float FlinchHoldTime = 0.12f;
+	float FlinchHoldTime = 0.1f;
 
 	/** Seconds to blend back to animation. */
 	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0.01, Units="s"))
-	float FlinchRecoverTime = 0.35f;
+	float FlinchRecoverTime = 0.3f;
 
-	/** Motors pulling the simulated upper body back to its animated pose. */
+	/** Motors pulling the simulated chain back to its animated pose. */
 	UPROPERTY(EditAnywhere, Category="Flinch")
 	FPhysicalAnimationData FlinchDrive;
 
-	/** Played in HitAnimSlot, one at random. Back is used for shots from behind (falls back to Front). */
-	UPROPERTY(EditAnywhere, Category="Animation")
-	TArray<TObjectPtr<UAnimSequenceBase>> HitAnimsFront;
+	/** No shooting after a hit (s), by zone. Legs also buckle the knee (AShooterNPC). */
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="s"))
+	float TorsoStaggerTime = 0.35f;
 
-	UPROPERTY(EditAnywhere, Category="Animation")
-	TArray<TObjectPtr<UAnimSequenceBase>> HitAnimsBack;
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="s"))
+	float ArmStaggerTime = 0.6f;
 
-	/** Death animation the dying body is pulled toward while its motors fade. Same front/back rule. */
-	UPROPERTY(EditAnywhere, Category="Animation")
-	TArray<TObjectPtr<UAnimSequenceBase>> DeathAnimsFront;
-
-	UPROPERTY(EditAnywhere, Category="Animation")
-	TArray<TObjectPtr<UAnimSequenceBase>> DeathAnimsBack;
-
-	/** The Anim Blueprint needs a Slot node with this name for the animations above to show. */
-	UPROPERTY(EditAnywhere, Category="Animation")
-	FName HitAnimSlot = FName("DefaultSlot");
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="s"))
+	float LegStaggerTime = 0.9f;
 
 	UPROPERTY(EditAnywhere, Category="Death")
 	FName RagdollRootBone = FName("pelvis");
@@ -83,29 +164,34 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Death")
 	FName RagdollCollisionProfile = FName("Ragdoll");
 
-	/** Impulse per point of damage at the hit bone (kg*cm/s). */
+	/** Impulse per point of damage at the hit bone (kg*cm/s), capped by MaxDeathImpulse. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
-	float DeathImpulsePerDamage = 60.0f;
+	float DeathImpulsePerDamage = 70.0f;
 
-	/** Seconds the body keeps muscle tone before it is a plain ragdoll. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
+	float MaxDeathImpulse = 9000.0f;
+
+	/** Seconds the motors stay at full strength (the death clip reads), then they fade over DeathLimpTime. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
+	float DeathHoldTime = 0.15f;
+
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0.01, Units="s"))
-	float DeathLimpTime = 0.7f;
+	float DeathLimpTime = 0.35f;
 
-	/** Same, for a headshot: the body drops at once. */
+	/** Takedown: the victim is held in the death pose longer before slumping. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
+	float TakedownHoldTime = 0.6f;
+
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0.01, Units="s"))
-	float HeadshotLimpTime = 0.06f;
+	float TakedownLimpTime = 0.6f;
 
-	/** Motors at the moment of death; their strength fades to zero. */
+	/** Motors at the moment of death; their strength fades to zero. Weaker than the flinch so the shot can move the body. */
 	UPROPERTY(EditAnywhere, Category="Death")
 	FPhysicalAnimationData DeathDrive;
 
-	/** Blood pool under the corpse (none: no pool). */
-	UPROPERTY(EditAnywhere, Category="Death")
-	TObjectPtr<UKochImpactEffectSet> BloodEffects;
-
 	/** Seconds after death before the pool starts, so the body has come to rest. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
-	float BloodPoolDelay = 2.5f;
+	float BloodPoolDelay = 1.5f;
 
 private:
 
@@ -118,10 +204,23 @@ private:
 		Dead
 	};
 
-	/** Plays one of the sequences in the slot; Back when the shot came from behind and Back has entries. */
-	void PlayDirectionalAnim(const TArray<TObjectPtr<UAnimSequenceBase>>& Front, const TArray<TObjectPtr<UAnimSequenceBase>>& Back, const FVector& ShotDirection, float BlendOutTime) const;
+	/** Montage for this side; empty side falls back to Front. */
+	UAnimMontage* PickFlinch(EKochHitSide Side, bool bHeavy) const;
+
+	UAnimSequenceBase* PickDeath(EKochHitSide Side) const;
+
+	/** Bone whose bodies simulate for a hit on Bone in Zone (the upper arm for arm hits). */
+	FName FindFlinchRoot(EKochHitZone Zone, FName Bone) const;
+
+	/** Simulated chain off, blend weight back to 0. */
+	void EndFlinch();
 
 	void SpawnBloodPool();
+	void PlayBodyFall();
+	void Cough();
+
+	UPROPERTY(Transient)
+	TObjectPtr<UKochHitReactionSet> Reactions;
 
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> Mesh;
@@ -134,13 +233,27 @@ private:
 	/** Seconds in the current state. */
 	float StateTime = 0.0f;
 
-	/** DeathLimpTime or HeadshotLimpTime for the death in progress. */
+	/** Motor timing of the death in progress. */
+	float HoldTime = 0.0f;
 	float LimpTime = 0.0f;
 
+	/** Chain simulating during the current flinch. */
+	FName ActiveFlinchRoot;
+
+	/** Bone the pool spreads from (the head for headshots, else the chest). */
+	FName PoolBone;
+
+	bool bHasBodies = false;
+
 	FTimerHandle BloodPoolTimer;
+	FTimerHandle BodyFallTimer;
+	FTimerHandle CoughTimer;
 };
 
-/** Caps corpses: past MaxCorpses the oldest is destroyed. Replaces the template's 5 s despawn. */
+/**
+ * Bodies left in the world. Caps simulating ragdolls (oldest are frozen early), freezes settled ones (bodies asleep, mesh tick off,
+ * so a corpse costs almost nothing), wakes them when shot, and past MaxCorpses removes the oldest one not on screen.
+ */
 UCLASS()
 class KOCHSIMULATOR_API UKochCorpseSubsystem : public UWorldSubsystem
 {
@@ -148,12 +261,53 @@ class KOCHSIMULATOR_API UKochCorpseSubsystem : public UWorldSubsystem
 
 public:
 
-	void AddCorpse(AActor* Corpse);
+	void AddCorpse(AActor* Corpse, USkeletalMeshComponent* Body);
+
+	/** A frozen corpse was hit: let it simulate again until it settles. */
+	void WakeCorpse(AActor* Corpse);
+
+protected:
+
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+	virtual void Deinitialize() override;
 
 private:
 
-	TArray<TWeakObjectPtr<AActor>> Corpses;
+	struct FCorpse
+	{
+		TWeakObjectPtr<AActor> Actor;
+		TWeakObjectPtr<USkeletalMeshComponent> Body;
+		double SettleStart = 0.0;
+		int32 SlowChecks = 0;
+		bool bFrozen = false;
+	};
 
-	/** A sleeping ragdoll costs almost nothing on the CPU; the cap bounds skinned-mesh draw cost and physics wake-ups. */
-	static constexpr int32 MaxCorpses = 16;
+	void CheckCorpses();
+	void Freeze(FCorpse& Corpse);
+	void Unfreeze(FCorpse& Corpse);
+	void EnsureTimer();
+
+	/** Oldest first. */
+	TArray<FCorpse> Corpses;
+
+	FTimerHandle CheckTimer;
+
+	/** Sleeping corpses cost almost nothing; the cap bounds skinned-mesh draw cost and memory. */
+	static constexpr int32 MaxCorpses = 24;
+
+	/** Ragdolls simulating at once; the oldest beyond this are frozen early. */
+	static constexpr int32 MaxActiveRagdolls = 6;
+
+	/** Seconds between settle checks. */
+	static constexpr float CheckInterval = 0.25f;
+
+	/** A body slower than this (cm/s) for SettleChecks checks in a row is at rest. */
+	static constexpr float SettleSpeed = 12.0f;
+	static constexpr int32 SettleChecks = 3;
+
+	/** Seconds after which a still-twitching ragdoll is frozen anyway. */
+	static constexpr double MaxSimulateTime = 10.0;
+
+	/** Minimum seconds before a body may be frozen: longer than any held death pose, so the slump plays out. */
+	static constexpr double MinSimulateTime = 2.0;
 };

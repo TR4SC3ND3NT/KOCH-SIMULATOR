@@ -1,6 +1,7 @@
 // See KochKillFeedSubsystem.h.
 
 #include "KochKillFeedSubsystem.h"
+#include "Combat/KochHandItem.h"
 #include "KochEnemyCharacter.h"
 #include "ShooterProjectile.h"
 #include "ShooterWeapon.h"
@@ -25,6 +26,16 @@ bool UKochKillFeedSubsystem::DoesSupportWorldType(const EWorldType::Type WorldTy
 
 void UKochKillFeedSubsystem::ReportDeath(AActor* Victim, const FDamageEvent& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	bool bHeadshot = false;
+	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
+	{
+		bHeadshot = static_cast<const FPointDamageEvent&>(DamageEvent).HitInfo.BoneName == HeadshotBone;
+	}
+	ReportDeath(Victim, EventInstigator, DamageCauser, bHeadshot);
+}
+
+void UKochKillFeedSubsystem::ReportDeath(AActor* Victim, AController* EventInstigator, AActor* DamageCauser, bool bHeadshot)
+{
 	UWorld* World = Victim ? Victim->GetWorld() : nullptr;
 	UKochKillFeedSubsystem* Subsystem = World ? World->GetSubsystem<UKochKillFeedSubsystem>() : nullptr;
 	if (!Subsystem)
@@ -43,20 +54,8 @@ void UKochKillFeedSubsystem::ReportDeath(AActor* Victim, const FDamageEvent& Dam
 	Kill.bVictimIsPlayer = IsPlayer(Victim);
 	Kill.KillerName = (Killer && Killer != Victim) ? GetDisplayName(Killer) : FText::GetEmpty(); // CS shows suicides with no killer
 	Kill.bKillerIsPlayer = IsPlayer(Killer);
-
-	const AShooterWeapon* SourceWeapon = Cast<AShooterWeapon>(DamageCauser); // hitscan: the weapon deals the damage
-	if (const AShooterProjectile* Projectile = Cast<AShooterProjectile>(DamageCauser))
-	{
-		SourceWeapon = Projectile->GetSourceWeapon();
-	}
-	if (SourceWeapon)
-	{
-		Kill.WeaponIcon = SourceWeapon->GetKillFeedIcon();
-	}
-	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
-	{
-		Kill.bHeadshot = static_cast<const FPointDamageEvent&>(DamageEvent).HitInfo.BoneName == HeadshotBone;
-	}
+	Kill.bHeadshot = bHeadshot;
+	Kill.WeaponIcon = FindWeaponIcon(DamageCauser, Killer);
 
 	if (const AKochEnemyCharacter* Enemy = Cast<AKochEnemyCharacter>(Killer);
 		Kill.bHeadshot && Enemy && Enemy != Victim && Enemy->GetHeadshotKillSound())
@@ -67,6 +66,36 @@ void UKochKillFeedSubsystem::ReportDeath(AActor* Victim, const FDamageEvent& Dam
 	UE_LOG(LogKochSimulator, Log, TEXT("Kill: %s [%s]%s %s"), *Kill.KillerName.ToString(),
 		Kill.WeaponIcon ? *Kill.WeaponIcon->GetName() : TEXT("-"), Kill.bHeadshot ? TEXT(" [headshot]") : TEXT(""), *Kill.VictimName.ToString());
 	Subsystem->OnKill.Broadcast(Kill);
+}
+
+UTexture2D* UKochKillFeedSubsystem::FindWeaponIcon(const AActor* DamageCauser, const AActor* Killer)
+{
+	if (const AKochHandItem* Item = Cast<AKochHandItem>(DamageCauser))
+	{
+		return Item->GetKillFeedIcon();
+	}
+
+	const AShooterWeapon* SourceWeapon = Cast<AShooterWeapon>(DamageCauser); // hitscan: the weapon deals the damage
+	if (const AShooterProjectile* Projectile = Cast<AShooterProjectile>(DamageCauser))
+	{
+		SourceWeapon = Projectile->GetSourceWeapon();
+	}
+	if (!SourceWeapon && Killer && DamageCauser == Killer)
+	{
+		// simulated bullets name the shooter as causer: the gun in hand is the visible weapon attached to him
+		TArray<AActor*> Attached;
+		Killer->GetAttachedActors(Attached);
+		for (const AActor* Actor : Attached)
+		{
+			const AShooterWeapon* Weapon = Cast<AShooterWeapon>(Actor);
+			if (Weapon && !Weapon->IsHidden())
+			{
+				SourceWeapon = Weapon;
+				break;
+			}
+		}
+	}
+	return SourceWeapon ? SourceWeapon->GetKillFeedIcon() : nullptr;
 }
 
 FText UKochKillFeedSubsystem::GetDisplayName(const AActor* Actor)
