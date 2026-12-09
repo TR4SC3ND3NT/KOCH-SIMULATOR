@@ -53,6 +53,9 @@ public:
 	/** Lets go of the gun (out of the fight for good): it falls with physics if it has a physics asset, else it is hidden. */
 	void DropWeapon();
 
+	/** Multiplies BodyScale before BeginPlay (population variety: a few percent taller or shorter). */
+	void SetBodyScaleMultiplier(float Multiplier) { BodyScale *= FMath::Clamp(Multiplier, 0.8f, 1.2f); }
+
 	/** Cheaper animation for crowds: update-rate optimisation and montage-only ticking when off screen. */
 	void ApplyCrowdOptimizations();
 

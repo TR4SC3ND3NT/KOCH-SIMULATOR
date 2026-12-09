@@ -143,6 +143,7 @@ void UKochAwarenessComponent::HandlePerceptionUpdated(AActor* Actor, FAIStimulus
 	{
 		Target = Actor;
 		bInSight = Stimulus.WasSuccessfullySensed();
+		bDirectSight = false; // perception has the say again
 		if (!bInSight)
 		{
 			// Lost sight: remember where he was last seen (not where he is now).
@@ -268,6 +269,61 @@ void UKochAwarenessComponent::ReceiveSearchOrder(const FVector& Location)
 		return;
 	}
 	SetState(EKochAwareness::Search);
+}
+
+void UKochAwarenessComponent::HearGunfire(AActor* Shooter, const FVector& Location)
+{
+	if (!Shooter || !Shooter->ActorHasTag(TargetTag))
+	{
+		return;
+	}
+	KochAwarenessRaiseGunfireAlarm(*this, Location);
+	if (bPassive)
+	{
+		OnProvoked.Broadcast(this, Location);
+		return;
+	}
+	Target = Shooter;
+	if (State != EKochAwareness::Engage)
+	{
+		LastKnownLocation = Location;
+		LastKnownVelocity = FVector::ZeroVector;
+		LastSeenTime = GetWorld()->GetTimeSeconds();
+		SetState(EKochAwareness::Hunt);
+	}
+}
+
+void UKochAwarenessComponent::ReportDirectSight(AActor* InTarget, bool bVisible, float Seconds)
+{
+	if (!bVisible || !InTarget || bPassive || bBlinded)
+	{
+		CloseSightTime = 0.0f;
+		if (bDirectSight)
+		{
+			bDirectSight = false;
+			bInSight = false; // perception sets it again if it really sees him
+		}
+		return;
+	}
+	CloseSightTime += Seconds;
+	if (CloseSightTime < CloseNoticeTime || (bInSight && State == EKochAwareness::Engage))
+	{
+		return;
+	}
+	Target = InTarget;
+	if (!bInSight)
+	{
+		bInSight = true;
+		bDirectSight = true;
+	}
+	if (State != EKochAwareness::Engage)
+	{
+		LastKnownLocation = InTarget->GetActorLocation();
+		LastKnownVelocity = InTarget->GetVelocity();
+		LastSeenTime = GetWorld()->GetTimeSeconds();
+		Exposure = KochAwarenessForcedExposure;
+		SetState(EKochAwareness::Engage);
+	}
 }
 
 void UKochAwarenessComponent::RequestRush(float Seconds)

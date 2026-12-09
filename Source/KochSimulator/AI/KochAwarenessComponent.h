@@ -70,6 +70,19 @@ public:
 	/** Site search or a found body: walk over and sweep around Location (no knowledge of the player). Ignored while fighting. */
 	void ReceiveSearchOrder(const FVector& Location);
 
+	/** The player's gunfire within earshot (population director, 40 m): passive enemies are provoked, others hunt the shot. */
+	void HearGunfire(AActor* Shooter, const FVector& Location);
+
+	/**
+	 * Director's own line-of-sight check at close range (perception can miss a target, e.g. a stimuli source that was
+	 * never registered): clear sight for CloseNoticeTime engages; losing it drops the sight it forced.
+	 */
+	void ReportDirectSight(AActor* InTarget, bool bVisible, float Seconds);
+
+	/** Clear sight this long at close range always engages (s). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0, Units = "s"))
+	float CloseNoticeTime = 0.5f;
+
 	/** While engaged, close in on the target for Seconds (he is reloading). */
 	void RequestRush(float Seconds);
 	bool IsRushing() const;
@@ -156,6 +169,9 @@ private:
 	bool bPassive = false;
 	/** Cached each Think from the owner's blinded tag. */
 	bool bBlinded = false;
+	/** bInSight was set by ReportDirectSight, not by perception. */
+	bool bDirectSight = false;
+	float CloseSightTime = 0.0f;
 
 	FTimerHandle ThinkTimer;
 };
