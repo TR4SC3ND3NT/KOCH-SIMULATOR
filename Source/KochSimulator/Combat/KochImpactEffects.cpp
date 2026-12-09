@@ -11,11 +11,12 @@
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSystem.h"
 #include "Sound/SoundBase.h"
+#include "TimerManager.h"
 
 namespace
 {
 	/** Random entry, or null for an empty list. */
-	UMaterialInterface* PickDecal(const TArray<TObjectPtr<UMaterialInterface>>& Decals)
+	UMaterialInterface* PickImpactDecal(const TArray<TObjectPtr<UMaterialInterface>>& Decals)
 	{
 		return Decals.Num() > 0 ? Decals[FMath::RandHelper(Decals.Num())].Get() : nullptr;
 	}
@@ -32,16 +33,56 @@ bool UKochImpactSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType
 	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
 }
 
+void UKochImpactSubsystem::Deinitialize()
+{
+	if (UWorld* World = GetWorld())
+	{
+		World->GetTimerManager().ClearTimer(SpreadTimer);
+	}
+	Super::Deinitialize();
+}
+
+bool UKochImpactSubsystem::SpawnFX(UNiagaraSystem* System, const FVector& Location, const FRotator& Rotation, bool bForce)
+{
+	if (!System)
+	{
+		return false;
+	}
+
+	UWorld* World = GetWorld();
+	const double Now = World->GetTimeSeconds();
+	if (FXStartTimes.Num() < MaxFX)
+	{
+		FXStartTimes.Add(Now);
+	}
+	else if (bForce || Now - FXStartTimes[NextFX] >= FXSlotTime)
+	{
+		FXStartTimes[NextFX] = Now;
+		NextFX = (NextFX + 1) % MaxFX;
+	}
+	else
+	{
+		return false;
+	}
+
+	// pooled: a rifle fires 10 of these a second
+	UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, System, Location, Rotation, FVector::OneVector, true, true, ENCPoolMethod::AutoRelease);
+	return true;
+}
+
 void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const FHitResult& Hit, const FVector& ShotDirection, EKochSurface Surface)
 {
 	UWorld* World = GetWorld();
 	const FKochImpactEffect& Effect = Effects.FindEffect(Surface);
 	const FVector Location = Hit.ImpactPoint;
+	const bool bFlesh = Surface == EKochSurface::Flesh;
 
-	if (Effect.Particles)
+	SpawnFX(Effect.Particles, Location, Hit.ImpactNormal.Rotation());
+
+	if (bFlesh && !ShotDirection.IsNearlyZero())
 	{
-		// pooled: a rifle fires 10 of these a second
-		UNiagaraFunctionLibrary::SpawnSystemAtLocation(World, Effect.Particles, Location, Hit.ImpactNormal.Rotation(), FVector::OneVector, true, true, ENCPoolMethod::AutoRelease);
+		// exit mist: leaves along the shot, the read that says "this went through someone"
+		SpawnFX(Effects.BloodMist, Location, ShotDirection.Rotation());
 	}
 
 	if (Effect.Sound)
@@ -49,13 +90,13 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 		UGameplayStatics::PlaySoundAtLocation(World, Effect.Sound, Location, FRotator::ZeroRotator);
 	}
 
-	if (UMaterialInterface* Decal = PickDecal(Effect.Decals))
+	if (UMaterialInterface* Decal = PickImpactDecal(Effect.Decals))
 	{
-		SpawnDecal(Decal, FMath::FRandRange(Effect.DecalRadius.X, Effect.DecalRadius.Y), Hit.GetComponent(), Hit.BoneName, Location, Hit.ImpactNormal);
+		SpawnDecal(Decal, FMath::FRandRange(Effect.DecalRadius.X, Effect.DecalRadius.Y), Hit.GetComponent(), Hit.BoneName, Location, Hit.ImpactNormal, Decals, NextDecal, MaxDecals);
 	}
 
-	UMaterialInterface* Splatter = Surface == EKochSurface::Flesh ? PickDecal(Effects.BloodSplatterDecals) : nullptr;
-	if (Splatter)
+	UMaterialInterface* Splatter = bFlesh ? PickImpactDecal(Effects.BloodSplatterDecals) : nullptr;
+	if (Splatter && !ShotDirection.IsNearlyZero())
 	{
 		// spray leaves along the shot, sagging a little; it lands on the first non-pawn surface behind the victim
 		FHitResult Behind;
@@ -64,33 +105,80 @@ void UKochImpactSubsystem::PlayImpact(const UKochImpactEffectSet& Effects, const
 		if (World->LineTraceSingleByChannel(Behind, Location, Location + SprayDirection * Effects.BloodSplatterDistance, Koch::BulletChannel, Params)
 			&& !Cast<APawn>(Behind.GetActor()))
 		{
-			SpawnDecal(Splatter, FMath::FRandRange(Effects.BloodSplatterRadius.X, Effects.BloodSplatterRadius.Y), Behind.GetComponent(), Behind.BoneName, Behind.ImpactPoint, Behind.ImpactNormal);
+			SpawnDecal(Splatter, FMath::FRandRange(Effects.BloodSplatterRadius.X, Effects.BloodSplatterRadius.Y), Behind.GetComponent(), Behind.BoneName,
+				Behind.ImpactPoint, Behind.ImpactNormal, Decals, NextDecal, MaxDecals);
 		}
 	}
 }
 
 void UKochImpactSubsystem::SpawnBloodPool(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor)
 {
-	UMaterialInterface* PoolDecal = PickDecal(Effects.BloodPoolDecals);
+	UMaterialInterface* PoolDecal = PickImpactDecal(Effects.BloodPoolDecals);
 	if (!PoolDecal)
 	{
 		return;
 	}
 
+	UWorld* World = GetWorld();
 	FHitResult Ground;
 	const FCollisionQueryParams Params(SCENE_QUERY_STAT(KochBloodPool), true, IgnoredActor);
-	if (!GetWorld()->LineTraceSingleByChannel(Ground, Location, Location - FVector(0.0, 0.0, 150.0), Koch::BulletChannel, Params) || Cast<APawn>(Ground.GetActor()))
+	if (!World->LineTraceSingleByChannel(Ground, Location + FVector(0.0, 0.0, 30.0), Location - FVector(0.0, 0.0, 150.0), Koch::BulletChannel, Params)
+		|| Cast<APawn>(Ground.GetActor()))
 	{
 		return;
 	}
 
-	if (UDecalComponent* Pool = SpawnDecal(PoolDecal, FMath::FRandRange(Effects.BloodPoolRadius.X, Effects.BloodPoolRadius.Y), Ground.GetComponent(), Ground.BoneName, Ground.ImpactPoint, Ground.ImpactNormal))
+	// never attached: the pool stays on the floor even if the body is pushed away later
+	UDecalComponent* Pool = SpawnDecal(PoolDecal, FMath::FRandRange(Effects.BloodPoolRadius.X, Effects.BloodPoolRadius.Y), nullptr, NAME_None,
+		Ground.ImpactPoint, Ground.ImpactNormal, Pools, NextPool, MaxPools);
+	if (!Pool)
 	{
-		Pool->SetFadeIn(0.0f, Effects.BloodPoolFadeIn);
+		return;
+	}
+
+	Pool->SetFadeIn(0.0f, Effects.BloodPoolFadeIn);
+
+	FSpreadingPool& Entry = Spreading.AddDefaulted_GetRef();
+	Entry.Decal = Pool;
+	Entry.StartTime = World->GetTimeSeconds();
+	Entry.Duration = Effects.BloodPoolSpreadTime;
+	Entry.StartScale = Effects.BloodPoolStartScale;
+	Pool->SetRelativeScale3D(FVector(1.0, Entry.StartScale, Entry.StartScale));
+
+	if (!SpreadTimer.IsValid())
+	{
+		World->GetTimerManager().SetTimer(SpreadTimer, this, &UKochImpactSubsystem::UpdatePools, SpreadInterval, true);
 	}
 }
 
-UDecalComponent* UKochImpactSubsystem::SpawnDecal(UMaterialInterface* Material, float Radius, UPrimitiveComponent* OnComponent, FName BoneName, const FVector& Location, const FVector& Normal)
+void UKochImpactSubsystem::UpdatePools()
+{
+	const double Now = GetWorld()->GetTimeSeconds();
+	for (int32 Index = Spreading.Num() - 1; Index >= 0; --Index)
+	{
+		const FSpreadingPool& Entry = Spreading[Index];
+		UDecalComponent* Pool = Entry.Decal.Get();
+		const float Alpha = FMath::Clamp(static_cast<float>((Now - Entry.StartTime) / Entry.Duration), 0.0f, 1.0f);
+		if (Pool)
+		{
+			// ease-out: blood spreads fast while the wound pumps, then creeps
+			const float Scale = FMath::Lerp(Entry.StartScale, 1.0f, 1.0f - FMath::Square(1.0f - Alpha));
+			Pool->SetRelativeScale3D(FVector(1.0, Scale, Scale));
+		}
+		if (!Pool || Alpha >= 1.0f)
+		{
+			Spreading.RemoveAtSwap(Index, EAllowShrinking::No);
+		}
+	}
+
+	if (Spreading.IsEmpty())
+	{
+		GetWorld()->GetTimerManager().ClearTimer(SpreadTimer);
+	}
+}
+
+UDecalComponent* UKochImpactSubsystem::SpawnDecal(UMaterialInterface* Material, float Radius, UPrimitiveComponent* OnComponent, FName BoneName, const FVector& Location, const FVector& Normal,
+	TArray<TWeakObjectPtr<UDecalComponent>>& Ring, int32& NextIndex, int32 MaxCount)
 {
 	// a decal projects along its local +X; random roll hides the repeat
 	FRotator Rotation = (-Normal).Rotation();
@@ -108,18 +196,18 @@ UDecalComponent* UKochImpactSubsystem::SpawnDecal(UMaterialInterface* Material, 
 	// stop drawing once it covers under ~0.1 % of the screen
 	Decal->SetFadeScreenSize(0.001f);
 
-	if (Decals.Num() < MaxDecals)
+	if (Ring.Num() < MaxCount)
 	{
-		Decals.Add(Decal);
+		Ring.Add(Decal);
 	}
 	else
 	{
-		if (UDecalComponent* Oldest = Decals[NextDecal].Get())
+		if (UDecalComponent* Oldest = Ring[NextIndex].Get())
 		{
 			Oldest->DestroyComponent();
 		}
-		Decals[NextDecal] = Decal;
-		NextDecal = (NextDecal + 1) % MaxDecals;
+		Ring[NextIndex] = Decal;
+		NextIndex = (NextIndex + 1) % MaxCount;
 	}
 
 	return Decal;

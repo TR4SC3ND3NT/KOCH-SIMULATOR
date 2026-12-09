@@ -1,8 +1,9 @@
 # UE 5.8 editor script (R3 combat): assets for simulated bullets, hit zones, hit reactions and impact effects.
-# Logic is C++ (Source/KochSimulator/Combat, AI/KochGuard); this only creates data and thin Blueprint children.
+# Logic is C++ (Source/KochSimulator/Combat, Variant_Shooter/AI/ShooterNPC); this only creates data and thin Blueprint children.
 # Creates under /Game/KochSimulator/Combat: decal textures and materials (blood splatter / pool / wound, bullet hole),
 # gunshot and impact Sound Cues with attenuation, DA_KochImpactEffects. Under /Game/KochSimulator/AI: BP_KochGuard
 # (BP_ShooterNPC re-parented to AKochGuard). Under Weapons: BP_Rifle_AK_Guard; BP_Rifle_AK switched to simulated bullets.
+# Hit reactions, deaths, blood mist, knife and pepper spray: Combat/setup_kills.py (run after this one).
 # Idempotent: existing assets are kept, their tuning values are re-applied.
 # BP_Rifle_AK is LFS-lockable: lock it first (git lfs lock), or the script changes it in memory only and says so.
 # No module-level aliases of unreal classes or bound methods (EAL = unreal.EditorAssetLibrary, L = unreal.EditorAssetLibrary.load_asset):
@@ -22,7 +23,6 @@ ROOT = "/Game/KochSimulator/Combat"
 TEX, MAT, AUDIO = f"{ROOT}/Textures", f"{ROOT}/Materials", f"{ROOT}/Audio"
 AI = "/Game/KochSimulator/AI"
 WEAPONS = "/Game/KochSimulator/Weapons"
-ANIMS = "/Game/Characters/Mannequins/Anims"
 
 LOCAL = os.path.join(unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir()), "_local")
 TEX_SRC = os.path.join(LOCAL, "generated", "combat_textures")
@@ -251,10 +251,6 @@ def set_bullet(weapon_cdo, damage, effects):
     weapon_cdo.set_editor_property("bullet_spec", spec)
 
 
-def anims(folder, names):
-    return [L(f"{ANIMS}/{folder}/{n}") for n in names]
-
-
 def main():
     # decals
     splat_tex = [decal_textures(f"T_BloodSplat_{i:02d}") for i in range(1, 5)]
@@ -330,15 +326,9 @@ def main():
     guard = L(guard_path)
     c = cdo(guard)
     c.set_editor_property("weapon_class", guard_rifle.generated_class())
-    c.set_editor_property("deferred_destruction_time", 0.0)
     c.set_editor_property("aim_variance_half_angle", 4.0)
-    reaction = c.get_editor_property("hit_reaction")
-    reaction.set_editor_property("hit_anims_front", anims("Rifle/HitReact", [f"MM_HitReact_Front_Lgt_{i:02d}" for i in range(1, 5)] + ["MM_HitReact_Front_Med_01", "MM_HitReact_Front_Med_02"]))
-    reaction.set_editor_property("hit_anims_back", anims("Rifle/HitReact", ["MM_HitReact_Back_Med_01"]))
-    reaction.set_editor_property("death_anims_front", anims("Death", ["MM_Death_Front_01", "MM_Death_Front_02", "MM_Death_Front_03"]))
-    reaction.set_editor_property("death_anims_back", anims("Death", ["MM_Death_Back_01"]))
-    reaction.set_editor_property("blood_effects", effects)
-    del c, reaction
+    # hit reactions, deaths and blood now come from DA_KochHitReactions (Combat/setup_kills.py), shared by every enemy
+    del c
     apply_defaults(guard)
 
     unreal.log(f"setup_combat: done ({len(splats)} splatters, {len(holes)} bullet holes, guard at {guard_path})")

@@ -3,6 +3,28 @@
 #include "Combat/KochHealthComponent.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/DamageEvents.h"
+#include "GameFramework/Actor.h"
+
+EKochHitSide FKochDamageInfo::GetHitSide(const AActor& Victim, const FVector& ShotDirection)
+{
+	if (ShotDirection.IsNearlyZero())
+	{
+		return EKochHitSide::Front;
+	}
+
+	// the hit comes from where the shot travelled from
+	const FVector From = Victim.GetActorRotation().UnrotateVector(-ShotDirection);
+	const float Angle = FMath::RadiansToDegrees(FMath::Atan2(From.Y, From.X)); // 0 = front, +90 = right
+	if (FMath::Abs(Angle) <= 45.0f)
+	{
+		return EKochHitSide::Front;
+	}
+	if (FMath::Abs(Angle) >= 135.0f)
+	{
+		return EKochHitSide::Back;
+	}
+	return Angle > 0.0f ? EKochHitSide::Right : EKochHitSide::Left;
+}
 
 UKochHealthComponent::UKochHealthComponent()
 {
@@ -26,10 +48,27 @@ void UKochHealthComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	Health = MaxHealth;
+	if (!bHealthSet)
+	{
+		Health = MaxHealth;
+		bHealthSet = true;
+	}
 }
 
-float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator)
+void UKochHealthComponent::SetMaxHealth(float NewMaxHealth, bool bKeepFraction)
+{
+	if (bDead)
+	{
+		return;
+	}
+
+	NewMaxHealth = FMath::Max(NewMaxHealth, 1.0f);
+	Health = (bKeepFraction && bHealthSet) ? Health / MaxHealth * NewMaxHealth : NewMaxHealth;
+	MaxHealth = NewMaxHealth;
+	bHealthSet = true;
+}
+
+float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& DamageEvent, AController* EventInstigator, FKochDamageInfo* OutInfo)
 {
 	if (bDead || Damage <= 0.0f)
 	{
@@ -38,13 +77,14 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 
 	FKochDamageInfo Info;
 	Info.Instigator = EventInstigator;
+	Info.DamageType = DamageEvent.DamageTypeClass;
 
 	if (DamageEvent.IsOfType(FPointDamageEvent::ClassID))
 	{
 		const FPointDamageEvent& Point = static_cast<const FPointDamageEvent&>(DamageEvent);
 		Info.BoneName = Point.HitInfo.BoneName;
 		Info.HitLocation = Point.HitInfo.ImpactPoint;
-		Info.ShotDirection = Point.ShotDirection;
+		Info.ShotDirection = Point.ShotDirection.GetSafeNormal();
 		Info.Zone = FindZone(Cast<USkinnedMeshComponent>(Point.HitInfo.GetComponent()), Info.BoneName);
 	}
 	else
@@ -54,12 +94,20 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 
 	const float* Multiplier = ZoneDamageMultipliers.Find(Info.Zone);
 	Info.Damage = Damage * (Multiplier ? *Multiplier : 1.0f);
+	if (bHeadshotKills && Info.Zone == EKochHitZone::Head && Damage >= HeadshotKillMinDamage)
+	{
+		Info.Damage = FMath::Max(Info.Damage, Health);
+	}
 
 	Health = FMath::Max(Health - Info.Damage, 0.0f);
 	bDead = Health <= 0.0f;
 	Info.bKilled = bDead;
 
 	OnDamaged.Broadcast(Info);
+	if (OutInfo)
+	{
+		*OutInfo = Info;
+	}
 
 	return Info.Damage;
 }

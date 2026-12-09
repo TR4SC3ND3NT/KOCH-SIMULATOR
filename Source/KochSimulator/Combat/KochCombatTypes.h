@@ -14,7 +14,20 @@ namespace Koch
 {
 	/** Channel bullets trace on: the template's "Projectile" object channel (Config/DefaultEngine.ini). Capsules of zoned characters ignore it so the trace reaches the physics-asset bodies. */
 	inline constexpr ECollisionChannel BulletChannel = ECC_GameTraceChannel1;
+
+	/** Actor tag of a dead body that stays in the world (corpse contract: agent AI reads it with UKochHealthComponent::IsDead). */
+	inline const FName CorpseTag = FName("KochCorpse");
 }
+
+/** Side of the body a hit came from, relative to the victim's facing. */
+UENUM(BlueprintType)
+enum class EKochHitSide : uint8
+{
+	Front,
+	Back,
+	Left,
+	Right
+};
 
 /** Body region a hit landed in; picks the damage multiplier and the hit reaction. */
 UENUM(BlueprintType)
@@ -159,7 +172,16 @@ struct FKochDamageInfo
 	UPROPERTY(BlueprintReadOnly, Category="Damage")
 	TObjectPtr<AController> Instigator;
 
+	/** Damage type of the event (melee and takedowns pick their own reactions). */
+	UPROPERTY(BlueprintReadOnly, Category="Damage")
+	TSubclassOf<UDamageType> DamageType;
+
 	/** True on the hit that brought health to zero. */
 	UPROPERTY(BlueprintReadOnly, Category="Damage")
 	bool bKilled = false;
+
+	bool IsHeadshot() const { return Zone == EKochHitZone::Head; }
+
+	/** Which side of Victim the hit came from; Front when the direction is unknown. */
+	static EKochHitSide GetHitSide(const AActor& Victim, const FVector& ShotDirection);
 };
