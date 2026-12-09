@@ -87,11 +87,14 @@ void AKochThrowable::BeginPlay()
 	Super::BeginPlay();
 
 	Mesh->OnComponentHit.AddDynamic(this, &AKochThrowable::OnBounce);
-	if (APawn* Thrower = GetInstigator())
+
+	// it leaves the hand just outside the thrower's capsule: pawns are ignored until it is clear of them
+	// (rigid bodies do not honour IgnoreActorWhenMoving), then it bounces off people like off anything else
+	Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	GetWorldTimerManager().SetTimer(PawnCollisionTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
-		// leaves the hand without hitting the thrower's own capsule
-		Mesh->IgnoreActorWhenMoving(Thrower, true);
-	}
+		Mesh->SetCollisionResponseToChannel(ECC_Pawn, ECR_Block);
+	}), 0.3f, false);
 	GetWorldTimerManager().SetTimer(FuseTimer, this, &AKochThrowable::Detonate, FuseTime, false);
 }
 
@@ -99,6 +102,7 @@ void AKochThrowable::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
 	GetWorldTimerManager().ClearTimer(FuseTimer);
 	GetWorldTimerManager().ClearTimer(LightTimer);
+	GetWorldTimerManager().ClearTimer(PawnCollisionTimer);
 	Super::EndPlay(EndPlayReason);
 }
 

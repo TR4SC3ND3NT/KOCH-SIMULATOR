@@ -141,6 +141,7 @@ private:
 
 	FTimerHandle FuseTimer;
 	FTimerHandle LightTimer;
+	FTimerHandle PawnCollisionTimer;
 	double LastBounceTime = -1.0;
 	bool bDetonated = false;
 };
