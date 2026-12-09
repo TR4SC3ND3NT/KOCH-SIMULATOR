@@ -99,6 +99,10 @@ void UKochWindMeshSubsystem::ProcessLevel(ULevel* Level)
 				// is cleared too (UActorComponent::SetupActorComponentTickFunction).
 				Component->PrimaryComponentTick.bStartWithTickEnabled = false;
 				Component->SetComponentTickEnabled(false);
+				// Without the CPU update the previous-frame bones are stale, so per-bone velocity was garbage and motion
+				// blur / TSR smeared the trees into vertical streaks. The wind is GPU-only anyway: no bone velocity at all.
+				Component->bPerBoneMotionBlur = false;
+				Component->MarkRenderStateDirty();
 				++NumStopped;
 			}
 		}

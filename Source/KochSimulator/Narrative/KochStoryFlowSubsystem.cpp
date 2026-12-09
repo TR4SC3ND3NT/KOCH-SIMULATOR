@@ -57,12 +57,16 @@ bool UKochStoryFlowSubsystem::IsBeat(FName EventName)
 		|| EventName == StoryEventPrologueEnd;
 }
 
+bool UKochStoryFlowSubsystem::IsPrologueWorld(const UWorld& World)
+{
+	return UWorld::RemovePIEPrefix(World.GetOutermost()->GetName()) == GetDefault<UKochUISettings>()->PrologueMap.GetLongPackageName();
+}
+
 void UKochStoryFlowSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 
-	const FString MapPackage = UWorld::RemovePIEPrefix(InWorld.GetOutermost()->GetName());
-	bActive = MapPackage == GetDefault<UKochUISettings>()->PrologueMap.GetLongPackageName();
+	bActive = IsPrologueWorld(InWorld);
 	if (!bActive)
 	{
 		return;

@@ -1,5 +1,6 @@
 // Interaction prompt logic: looks where the player looks and shows "E  <action>" for what can be used, and runs it on E.
-// What can be used: a passive KOCH staff member (talk), or any actor tagged "Prompt:<text>". The speech lines are
+// What can be used: a passive KOCH staff member (talk), an IKochInteractable (documents), or any actor tagged
+// "Prompt:<text>". The speech lines are
 // placeholders until the guard dialogue (Ink) exists. Used by AShooterPlayerController (key E) and the HUD widget.
 
 #pragma once
@@ -9,6 +10,7 @@
 #include "KochInteractionSubsystem.generated.h"
 
 class UKochInteractionWidget;
+class APawn;
 
 UCLASS()
 class KOCHSIMULATOR_API UKochInteractionSubsystem : public UTickableWorldSubsystem
@@ -23,6 +25,10 @@ public:
 	void Interact();
 
 	static UKochInteractionSubsystem* Get(const UObject* WorldContext);
+
+	/** E pressed on a "Prompt:" actor: (target, the player's pawn). Weapon pickups listen here. */
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FKochInteractDelegate, AActor*, APawn*);
+	FKochInteractDelegate OnInteract;
 
 	/** How far the player can reach (cm). */
 	UPROPERTY(EditAnywhere, Category = "Koch|Interaction")

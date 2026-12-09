@@ -49,6 +49,21 @@ private:
 	void CollectCorpses();
 	void CheckCorpses();
 	void UpdateReloadRush(const APawn& Player);
+	/** The player's gunfire reaches every enemy within KochPopGunfireRange, whatever perception heard. */
+	void UpdateGunfire(APawn& Player);
+	/** Close-range line of sight fallback for every armed enemy (perception can miss). */
+	void UpdateDirectSight(APawn& Player);
+	/** Fall-through and stuck recovery for spawned guards. */
+	void UpdateGuardSafety(AKochGuardSpawner& Spawner, AKochEnemyCharacter& Guard, double Now);
+	/** koch.AIDebug 1: one log line per enemy every 2 s. */
+	void DumpDebug(const APawn& Player) const;
+	bool IsGateWon() const;
+	/** Feet location for a spawn near Hint: navmesh, else the walkable ground nearest the hint height. False = not yet. */
+	bool ResolveSpawnPoint(const FVector& Hint, float HalfHeight, FVector& OutFeet) const;
+	/** Yaw (deg) with the most free space from Feet, preferring Preferred when it is not facing a wall. */
+	float PickOpenYaw(const FVector& Feet, float Preferred) const;
+	/** New random patrol point around Spawner.Home. */
+	void PickPatrolPoint(AKochGuardSpawner& Spawner, AKochEnemyCharacter& Guard) const;
 	void SpawnGuard(AKochGuardSpawner& Spawner, APawn& Player);
 	void DespawnGuard(AKochGuardSpawner& Spawner);
 	/** Calm guards near Location (within Radius) go and search there. */
@@ -77,5 +92,9 @@ private:
 	double NextCorpseCheckTime = 0.0;
 	double LastBarkTime = -1.0e9;
 	bool bPlayerWasReloading = false;
+	double LastGunfireTime = -1.0e9;
+	double NextDebugTime = 0.0;
+	mutable TWeakObjectPtr<class AKochGateEncounter> GateEncounter;
+	mutable bool bGateSearched = false;
 	bool bWarnedNoNavMesh = false;
 };

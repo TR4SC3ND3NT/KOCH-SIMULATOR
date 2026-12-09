@@ -56,6 +56,7 @@ private:
 	FString Objective;
 	FString AlertName;
 	FString LastDeathCause;
+	double LastDeathRow = -100.0;
 
 	FVector IdleAnchor = FVector::ZeroVector;
 	double IdleSince = 0.0;

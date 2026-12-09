@@ -3,6 +3,7 @@
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "HAL/IConsoleManager.h"
 
 UKochNarrativeSubsystem* UKochNarrativeSubsystem::Get(const UObject* WorldContextObject)
 {
@@ -42,3 +43,31 @@ void UKochNarrativeSubsystem::NotifyStoryEvent(FName EventName)
 {
 	OnStoryEvent.Broadcast(EventName);
 }
+
+void UKochNarrativeSubsystem::SetBossHealth(const FText& BossName, float Fraction)
+{
+	OnBossHealthChanged.Broadcast(BossName, FMath::Clamp(Fraction, 0.0f, 1.0f));
+}
+
+void UKochNarrativeSubsystem::HideBossHealth()
+{
+	OnBossHealthChanged.Broadcast(FText::GetEmpty(), -1.0f);
+}
+
+// testing aid for the HUD boss bar: "koch.BossHealth 0.4" shows it, "koch.BossHealth -1" hides it
+static FAutoConsoleCommandWithWorldAndArgs KochBossHealthCommand(
+	TEXT("koch.BossHealth"),
+	TEXT("Shows the HUD boss bar at a fraction 0..1 (negative hides it), testing."),
+	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+	{
+		UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(World);
+		const float Fraction = Args.Num() > 0 ? FCString::Atof(*Args[0]) : 1.0f;
+		if (Narrative && Fraction < 0.0f)
+		{
+			Narrative->HideBossHealth();
+		}
+		else if (Narrative)
+		{
+			Narrative->SetBossHealth(NSLOCTEXT("KochNarrative", "TestBoss", "TODO_LORE: boss name"), Fraction);
+		}
+	}));

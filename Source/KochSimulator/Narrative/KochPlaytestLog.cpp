@@ -191,6 +191,13 @@ void UKochPlaytestLog::HandleStoryEvent(FName EventName)
 {
 	if (EventName == PlaytestPlayerDied)
 	{
+		// the controller and the checkpoint subsystem may both report one death
+		const double Now = FPlatformTime::Seconds();
+		if (Now - LastDeathRow < 2.0)
+		{
+			return;
+		}
+		LastDeathRow = Now;
 		WriteRow(TEXT("Death"), LastDeathCause.IsEmpty() ? TEXT("unknown cause") : LastDeathCause, nullptr, -1.0);
 		LastDeathCause.Reset();
 		return;

@@ -1,14 +1,16 @@
-# Builds the player rifle's layered shot and the guitar-case zipper sounds (R3 weapons). Offline, numpy only.
-# Inputs: AK-47 field recordings of The Free Firearm Sound Library (Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney),
-# CC0, https://opengameart.org/content/the-free-firearm-sound-library ("Prepared SFX Library/AK-47": C_28P near single,
-# C_29P near burst, C_31P / C_34P mid-distance). Outputs, 48 kHz 16-bit stereo, into <out>:
-#   AK_Close_01..04  near shot cut to the blast and body (outdoor decay removed)
-#   AK_TailOut_01..04  mid-distance recording minus its direct crack: the open-air slapback and decay
-#   AK_TailIn_01..04  wet-only convolution of the close shot with a synthetic concrete-corridor impulse response
-#                     (early reflections + flutter between parallel walls + two-band exponential decay, RT60 ~1 s)
+# Builds the player guns' layered shots, the guitar-case zipper and the throwable sounds (R3 weapons). Offline, numpy only.
+# Inputs: field recordings of The Free Firearm Sound Library (Ben Jaszczak, Brian Nelson, Kevin Heras, Matthew Nanney),
+# CC0, https://opengameart.org/content/the-free-firearm-sound-library ("Prepared SFX Library": AK-47, Walther PPQ,
+# Carl Gustav M45, Nova / Model 12 / CD pump shotguns, Mosin Nagant; near- and mid-distance takes, see GUNS).
+# Outputs, 48 kHz 16-bit stereo, into <out>:
+#   <Gun>_Close_01..04  near shot cut to the blast and body (outdoor decay removed)
+#   <Gun>_TailOut_01..04  mid-distance recording minus its direct crack: the open-air slapback and decay
+#   <Gun>_TailIn_01..04  wet-only convolution of the close shot with a synthetic concrete-corridor impulse response
+#                        (early reflections + flutter between parallel walls + two-band exponential decay, RT60 ~1 s)
 #   Case_Unzip, Case_Zip  procedural zipper (teeth clicks at the pull rate over a friction bed) + fabric flap
+#   Frag_Blast, Flash_Bang, Ear_Ringing, Grenade_Bounce_01..03, Grenade_Throw  synthesized (no recording needed)
 # Imported by setup_player_weapons.py. Run:
-#   uv run --no-project --python 3.12 --with numpy python Scripts/Unreal/weapons/make_gun_audio.py <AK-47 dir> <out dir>
+#   uv run --no-project --python 3.12 --with numpy python Scripts/Unreal/weapons/make_gun_audio.py "<Prepared SFX Library>" <out dir>
 import os
 import sys
 import wave
@@ -17,6 +19,20 @@ import numpy as np
 
 RATE = 48000
 RNG = np.random.default_rng(1977)
+
+# gun -> near takes, mid takes (folder, file), length of the close layer (s) and when its decay is pulled down (s)
+GUNS = {
+    "AK": dict(near=[("AK-47", "C_28P"), ("AK-47", "C_29P"), ("AK-47", "C_27P")],
+               mid=[("AK-47", "C_31P"), ("AK-47", "C_34P"), ("AK-47", "C_36P")], close=0.32, body=0.09),
+    "Pistol": dict(near=[("Walther PPQ", "X_39P")], mid=[("Walther PPQ", "X_31P")], close=0.28, body=0.07),
+    "SMG": dict(near=[("Carl Gustav M45", "G_31P"), ("Carl Gustav M45", "G_33P"), ("Carl Gustav M45", "G_35P")],
+                mid=[("Carl Gustav M45", "G_20P"), ("Carl Gustav M45", "G_22P"), ("Carl Gustav M45", "G_24P")],
+                close=0.26, body=0.07),
+    "Shotgun": dict(near=[("Nova", "O_21P"), ("Model 12", "K_22P"), ("CD", "H_21P")],
+                    mid=[("Nova", "O_17P"), ("Model 12", "K_17P"), ("CD", "H_16P")], close=0.45, body=0.13),
+    # no machine-gun takes in the library: the full-power 7.62x54 Mosin is the closest to a machine gun report
+    "LMG": dict(near=[("Mosin Nagant", "M_21P")], mid=[("Mosin Nagant", "M_26P")], close=0.36, body=0.1),
+}
 
 
 # ---------------------------------------------------------------- io
@@ -139,12 +155,12 @@ def is_single(shot, window, limit):
     return env[14:].max() < limit * first if len(env) > 14 else True
 
 
-def close_layer(shot):
-    """Blast and body: 0.32 s, the recorded outdoor decay pulled down after 90 ms."""
-    n = int(0.32 * RATE)
+def close_layer(shot, length=0.32, body=0.09):
+    """Blast and body: `length` s, the recorded outdoor decay pulled down after `body` s (rifle: 0.32 / 0.09)."""
+    n = int(length * RATE)
     c = shot[:n].copy()
     t = np.arange(n) / RATE
-    env = np.where(t < 0.09, 1.0, np.exp(-(t - 0.09) / 0.045))
+    env = np.where(t < body, 1.0, np.exp(-(t - body) / 0.045))
     return fades(c * env[:, None], 0.0005, 0.02)
 
 
@@ -228,34 +244,119 @@ def zipper(pulls, seconds, flap_at=None, tick_at=None):
     return fades(np.stack([out * 0.9, right], 1), 0.002, 0.05)
 
 
-def main(src, dst):
-    os.makedirs(dst, exist_ok=True)
+def gun_layers(lib, dst, gun, spec, ir):
+    """Four close / indoor-tail / outdoor-tail variants of one gun."""
+    near, mid = [], []
+    for folder, take in spec["near"]:
+        x = load(os.path.join(lib, folder, take + ".wav"))
+        starts = onsets(x, 0.35)
+        singles = [s for s in (x[o: o + RATE] for o in starts) if is_single(s, 0.3, 0.35)]
+        near += singles or [x[o: o + RATE] for o in starts[:2]]
+    for folder, take in spec["mid"]:
+        x = load(os.path.join(lib, folder, take + ".wav"))
+        starts = onsets(x, 1.0)
+        singles = [s for s in (x[o: o + 2 * RATE] for o in starts) if is_single(s, 0.9, 0.7)]
+        mid += singles or [x[o: o + 2 * RATE] for o in starts[:1]]
+    print(f"{gun}: {len(near)} near, {len(mid)} mid shots")
+    if not near or not mid:
+        raise RuntimeError(f"{gun}: no usable shots")
 
-    near = []
-    for name in ("C_28P.wav", "C_29P.wav", "C_27P.wav"):
-        x = load(os.path.join(src, name))
-        near += [s for s in (x[o: o + RATE] for o in onsets(x, 0.35)) if is_single(s, 0.3, 0.35)]
-    mid = []
-    for name in ("C_31P.wav", "C_34P.wav", "C_36P.wav"):
-        x = load(os.path.join(src, name))
-        mid += [s for s in (x[o: o + 2 * RATE] for o in onsets(x, 1.0)) if is_single(s, 0.9, 0.7)]
-    print(f"single shots: {len(near)} near, {len(mid)} mid")
-    if len(near) < 4 or len(mid) < 1:
-        raise RuntimeError(f"too few shots found: {len(near)} near, {len(mid)} mid")
-
-    # the four loudest near shots: the cleanest transients
+    # the loudest near shots: the cleanest transients
     near.sort(key=lambda s: -np.abs(s[: RATE // 20]).max())
-    ir = [corridor_ir() for _ in range(2)]
     for i in range(4):
-        close = close_layer(near[i])
-        save(os.path.join(dst, f"AK_Close_{i + 1:02d}.wav"), close, -1.0)
-        save(os.path.join(dst, f"AK_TailIn_{i + 1:02d}.wav"), tail_in(close, ir[i % 2]), -3.0)
-        save(os.path.join(dst, f"AK_TailOut_{i + 1:02d}.wav"), tail_out(mid[i % len(mid)]), -3.0)
+        close = close_layer(near[i % len(near)], spec["close"], spec["body"])
+        save(os.path.join(dst, f"{gun}_Close_{i + 1:02d}.wav"), close, -1.0)
+        save(os.path.join(dst, f"{gun}_TailIn_{i + 1:02d}.wav"), tail_in(close, ir[i % 2]), -3.0)
+        save(os.path.join(dst, f"{gun}_TailOut_{i + 1:02d}.wav"), tail_out(mid[i % len(mid)]), -3.0)
+
+
+# ---------------------------------------------------------------- throwables (synthesized)
+
+def decay(seconds, tau):
+    return np.exp(-np.arange(int(seconds * RATE)) / (tau * RATE))
+
+
+def stereo(mono, delay=10):
+    return np.stack([mono, np.concatenate([np.zeros(delay), mono[:-delay]])], 1)
+
+
+def frag_blast():
+    """Supersonic crack, a body of low-passed noise, a sub thump falling in pitch, then a long rumble with debris."""
+    n = int(2.4 * RATE)
+    t = np.arange(n) / RATE
+    out = np.zeros(n)
+    out[: int(0.004 * RATE)] += RNG.standard_normal(int(0.004 * RATE))
+    body = biquad(RNG.standard_normal(n), "low", 1800.0) * np.exp(-t / 0.09)
+    sub = np.sin(2 * np.pi * np.cumsum(35 + 70 * np.exp(-t / 0.08)) / RATE) * np.exp(-t / 0.35)
+    rumble = biquad(RNG.standard_normal(n), "low", 260.0) * np.exp(-t / 0.7) * np.clip(t / 0.05, 0, 1)
+    out += 1.2 * body + 1.6 * sub + 2.5 * rumble
+    for _ in range(40):   # stones and fragments landing
+        i = int(RNG.uniform(0.15, 1.6) * RATE)
+        m = int(0.006 * RATE)
+        out[i: i + m] += RNG.uniform(0.02, 0.12) * RNG.standard_normal(m) * decay(0.006, 0.0015)
+    return fades(stereo(out, 13), 0.0, 0.3)
+
+
+def flash_bang():
+    """A flashbang is mostly one very sharp report: broadband crack, short bright decay, little low end."""
+    n = int(1.4 * RATE)
+    t = np.arange(n) / RATE
+    noise = RNG.standard_normal(n)
+    crack = noise * np.exp(-t / 0.012)
+    bright = biquad(noise, "high", 1200.0) * np.exp(-t / 0.18)
+    thump = biquad(noise, "low", 400.0) * np.exp(-t / 0.06)
+    return fades(stereo(1.4 * crack + 0.6 * bright + 0.5 * thump, 9), 0.0, 0.3)
+
+
+def ear_ringing():
+    """Acoustic-trauma tinnitus: two close high tones beating slowly, fading over seconds."""
+    n = int(4.5 * RATE)
+    t = np.arange(n) / RATE
+    tone = np.sin(2 * np.pi * 3800 * t) + 0.6 * np.sin(2 * np.pi * 3806 * t) + 0.25 * np.sin(2 * np.pi * 6150 * t)
+    env = np.clip(t / 0.08, 0, 1) * np.exp(-t / 1.6)
+    return fades(stereo(tone * env, 3), 0.0, 0.5)
+
+
+def grenade_bounce():
+    """Steel body on hard ground: a few inharmonic partials over a dull knock."""
+    n = int(0.2 * RATE)
+    t = np.arange(n) / RATE
+    ring = sum(a * np.sin(2 * np.pi * f * RNG.uniform(0.97, 1.03) * t) * np.exp(-t / d)
+               for f, a, d in ((2150, 0.5, 0.03), (3420, 0.35, 0.02), (5630, 0.25, 0.012)))
+    knock = biquad(RNG.standard_normal(n), "low", 700.0) * np.exp(-t / 0.01)
+    return fades(stereo(ring + 1.5 * knock, 6), 0.0, 0.03)
+
+
+def grenade_throw():
+    """Pin pulled (spring ring), lever flying off, then the arm swish."""
+    n = int(0.6 * RATE)
+    t = np.arange(n) / RATE
+    out = 0.5 * np.sin(2 * np.pi * 4400 * t) * np.exp(-t / 0.02)
+    i = int(0.18 * RATE)
+    lever = np.zeros(n)
+    lever[i:] = np.sin(2 * np.pi * 2900 * t[: n - i]) * np.exp(-t[: n - i] / 0.012)
+    out += 0.4 * lever
+    out += 0.9 * biquad(RNG.standard_normal(n), "band", 900.0, 0.7) * np.exp(-((t - 0.38) / 0.08) ** 2)
+    return fades(stereo(out, 8), 0.0, 0.05)
+
+
+def main(lib, dst):
+    os.makedirs(dst, exist_ok=True)
+    ir = [corridor_ir() for _ in range(2)]
+    for gun, spec in GUNS.items():
+        gun_layers(lib, dst, gun, spec, ir)
 
     # unzip: a long pull round the body of the case, a short one up the neck, the lid falls open
     save(os.path.join(dst, "Case_Unzip.wav"), zipper([(0.03, 0.46, 140, 260, 1.0), (0.58, 0.18, 220, 300, 0.8)], 0.9, flap_at=0.78), -4.0)
     # zip: one quick continuous pull, the tab knocks at the end
     save(os.path.join(dst, "Case_Zip.wav"), zipper([(0.02, 0.5, 200, 330, 1.0)], 0.7, tick_at=0.54), -4.0)
+
+    save(os.path.join(dst, "Frag_Blast.wav"), frag_blast(), -0.5)
+    save(os.path.join(dst, "Flash_Bang.wav"), flash_bang(), -0.5)
+    save(os.path.join(dst, "Ear_Ringing.wav"), ear_ringing(), -12.0)
+    for i in range(3):
+        save(os.path.join(dst, f"Grenade_Bounce_{i + 1:02d}.wav"), grenade_bounce(), -6.0)
+    save(os.path.join(dst, "Grenade_Throw.wav"), grenade_throw(), -8.0)
 
 
 if __name__ == "__main__":

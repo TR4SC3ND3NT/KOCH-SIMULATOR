@@ -8,6 +8,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "AudioMixerBlueprintLibrary.h"
 #include "KochAutoplaySubsystem.generated.h"
 
 class AKochEnemyCharacter;
@@ -62,6 +63,13 @@ private:
 	UFUNCTION()
 	void HandleStoryEvent(FName EventName);
 
+	/** koch.AutoplayAudioDevice: the run plays on that output device (a real-time clock), then recording starts. */
+	UFUNCTION()
+	void HandleAudioDevices(const TArray<FAudioOutputDeviceInfo>& Devices);
+	UFUNCTION()
+	void HandleAudioDeviceSwapped(const FSwapAudioOutputResult& Result);
+	void StartAudioRecording();
+
 	void SetStep(EStep NewStep);
 	void Restart(AShooterCharacter& Player);
 	void SetRoute(TArray<FKochAutoplayPoint>&& Points, bool bUseNav);
@@ -112,4 +120,8 @@ private:
 	FName AimBone;
 	bool bFiring = false;
 	int32 BurstsSinceReload = 0;
+	/** A target he could not kill in KochAutoplayMaxDuel is skipped for a while, so the run always finishes. */
+	double TargetSince = 0.0;
+	TWeakObjectPtr<AKochEnemyCharacter> IgnoredTarget;
+	double IgnoreUntil = 0.0;
 };

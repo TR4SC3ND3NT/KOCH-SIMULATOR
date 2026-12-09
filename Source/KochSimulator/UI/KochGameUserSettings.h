@@ -11,6 +11,7 @@
 #include "KochGameUserSettings.generated.h"
 
 class USoundMix;
+class USoundBase;
 
 UENUM()
 enum class EKochUpscaler : uint8
@@ -48,6 +49,9 @@ public:
 	/** Saves both the engine and the KOCH settings (they are one object unless the config line is missing). */
 	static void SaveAll();
 
+	/** Menu hover (false) or click (true) sound, loaded once and kept by this settings object; null if missing. */
+	USoundBase* GetUISound(bool bClick);
+
 	float GetFieldOfView() const { return FieldOfView; }
 	void SetFieldOfView(float Degrees) { FieldOfView = FMath::Clamp(Degrees, MinFieldOfView, MaxFieldOfView); }
 
@@ -59,6 +63,17 @@ public:
 
 	bool GetSubtitlesEnabled() const { return bSubtitles; }
 	void SetSubtitlesEnabled(bool bEnabled) { bSubtitles = bEnabled; }
+
+	/** 0 small, 1 medium, 2 large. */
+	int32 GetSubtitleSize() const { return SubtitleSize; }
+	void SetSubtitleSize(int32 Size) { SubtitleSize = FMath::Clamp(Size, 0, 2); }
+
+	/** Percent of the default display gamma (2.2): above 100 brightens dark scenes. */
+	float GetBrightness() const { return Brightness; }
+	void SetBrightness(float Percent) { Brightness = FMath::Clamp(Percent, 70.0f, 130.0f); }
+
+	bool GetMotionBlur() const { return bMotionBlur; }
+	void SetMotionBlur(bool bEnabled) { bMotionBlur = bEnabled; }
 
 	EKochUpscaler GetUpscaler() const { return Upscaler; }
 	void SetUpscaler(EKochUpscaler Value) { Upscaler = Value; }
@@ -91,6 +106,15 @@ protected:
 	bool bSubtitles = true;
 
 	UPROPERTY(Config)
+	int32 SubtitleSize = 1;
+
+	UPROPERTY(Config)
+	float Brightness = 100.0f;
+
+	UPROPERTY(Config)
+	bool bMotionBlur = true;
+
+	UPROPERTY(Config)
 	EKochUpscaler Upscaler = EKochUpscaler::TSR;
 
 	UPROPERTY(Config)
@@ -115,4 +139,12 @@ private:
 	/** Runtime-only mix carrying the per-class volume overrides. */
 	UPROPERTY(Transient)
 	TObjectPtr<USoundMix> VolumeMix;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> UIHover;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> UIClick;
+
+	bool bUISoundsLoaded = false;
 };

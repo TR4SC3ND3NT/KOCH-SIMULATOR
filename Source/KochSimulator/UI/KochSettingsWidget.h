@@ -25,10 +25,14 @@ public:
 	/** Saves and broadcasts OnClosed (the owner removes the widget). */
 	void Close();
 
+	/** Keyboard / gamepad focus on the first option (call after adding to the screen). */
+	void FocusFirst();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeDestruct() override;
 	virtual FReply NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent) override;
+	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 private:
 	void AddSection(const FText& Title);
@@ -41,6 +45,10 @@ private:
 	void RefreshAll();
 
 	void ApplyResolution();
+
+	/** Display change confirmation: keep, or revert to the last confirmed mode (also on timeout). */
+	void KeepDisplay();
+	void RevertDisplay();
 	void ApplyKoch();
 	void ResetToDefaults();
 
@@ -82,6 +90,25 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UKochSettingRow> SubtitlesRow;
+
+	UPROPERTY()
+	TObjectPtr<UKochSettingRow> SubtitleSizeRow;
+
+	UPROPERTY()
+	TObjectPtr<UKochSettingRow> BrightnessRow;
+
+	UPROPERTY()
+	TObjectPtr<UKochSettingRow> MotionBlurRow;
+
+	/** "Keep these display settings?" bar with a countdown */
+	UPROPERTY()
+	TObjectPtr<UWidget> ConfirmBar;
+
+	UPROPERTY()
+	TObjectPtr<class UTextBlock> ConfirmText;
+
+	/** s left before the display change reverts; < 0 when nothing waits */
+	float ConfirmLeft = -1.0f;
 
 	TArray<FIntPoint> Resolutions;
 	bool bClosed = false;

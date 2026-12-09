@@ -1,6 +1,7 @@
 // In-game HUD: alert meter (top left), objective (top centre), subtitles (bottom centre), health (bottom
 // left), ammo (bottom right) and the death screen. Listens to UKochNarrativeSubsystem and UKochAlertSubsystem; the
-// player controller feeds health/ammo/death. Event driven (timers only while something fades). Built in C++.
+// player controller feeds health/ammo/death. Boss bar (top centre) from UKochNarrativeSubsystem::OnBossHealthChanged.
+// Event driven (timers only while something fades). Built in C++.
 // The interaction prompt and kill feed stay separate widgets. Owner: R4 UI.
 
 #pragma once
@@ -45,6 +46,12 @@ private:
 
 	UFUNCTION()
 	void HandleAlert(EKochAlertLevel NewLevel, EKochAlertLevel OldLevel);
+
+	UFUNCTION()
+	void HandleBossHealth(const FText& BossName, float Fraction);
+
+	void StepBossChip();
+	void HideBoss();
 
 	void HideSubtitle();
 	void ShowAlert(EKochAlertLevel Level);
@@ -96,6 +103,19 @@ private:
 	UPROPERTY()
 	TObjectPtr<UTextBlock> DeathCause;
 
+	UPROPERTY()
+	TObjectPtr<UWidget> BossBlock;
+
+	UPROPERTY()
+	TObjectPtr<UTextBlock> BossNameText;
+
+	UPROPERTY()
+	TObjectPtr<UProgressBar> BossBar;
+
+	/** Trailing white bar that drains after a hit, so the damage reads */
+	UPROPERTY()
+	TObjectPtr<UProgressBar> BossChipBar;
+
 	struct FFade
 	{
 		TWeakObjectPtr<UWidget> Widget;
@@ -109,6 +129,12 @@ private:
 	FTimerHandle FadeTimer;
 	FTimerHandle SubtitleTimer;
 	FTimerHandle AlarmBlinkTimer;
+	FTimerHandle BossChipTimer;
+	FTimerHandle BossHideTimer;
+	float BossFraction = 1.0f;
+	float BossChip = 1.0f;
+	/** s the chip bar waits before draining */
+	float BossChipHold = 0.0f;
 	float LastHealth = 1.0f;
 	bool bDeathShown = false;
 };

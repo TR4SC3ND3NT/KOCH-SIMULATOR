@@ -29,6 +29,8 @@ public:
 
 protected:
 	virtual void NativeOnInitialized() override;
+	virtual void NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent) override;
+	virtual void NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent) override;
 
 private:
 	UFUNCTION()
@@ -39,6 +41,11 @@ private:
 
 	UFUNCTION()
 	void HandleUnhovered();
+
+	void SetLit(bool bLit);
+
+	bool bHovered = false;
+	bool bFocused = false;
 
 	UPROPERTY()
 	TObjectPtr<UButton> Button;

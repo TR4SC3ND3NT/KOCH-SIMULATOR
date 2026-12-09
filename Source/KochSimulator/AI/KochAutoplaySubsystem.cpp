@@ -37,6 +37,12 @@ namespace
 		TEXT("1: autoplay runs with koch.God 1 and a fixed random seed, so a recorded run repeats."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<FString> CVarKochAutoplayAudioDevice(
+		TEXT("koch.AutoplayAudioDevice"), TEXT(""),
+		TEXT("Part of an output device name (e.g. \"Realtek\"): the run plays there before recording. The audio clock is the device's, so an idle or ")
+		TEXT("disconnected default device (a headset dongle) records slower than real time and the WAV drifts from the video."),
+		ECVF_Default);
+
 	TAutoConsoleVariable<int32> CVarKochAutoplayRecordAudio(
 		TEXT("koch.AutoplayRecordAudio"), 0,
 		TEXT("1: autoplay records the game's audio output and writes Saved/BouncedWavFiles/KochAutoplay.wav when it stops (for the run video)."),
@@ -76,6 +82,8 @@ namespace
 	constexpr double KochAutoplayStuckTime = 2.0;           // s without progress = stuck
 	constexpr float KochAutoplayStuckDistance = 40.0f;      // cm
 	constexpr float KochAutoplayCombatRange = 3000.0f;      // cm
+	constexpr double KochAutoplayMaxDuel = 20.0;            // s on one target before giving up on him
+	constexpr double KochAutoplayIgnoreTime = 15.0;         // s
 	constexpr float KochAutoplayViewCos = 0.17f;            // cos(80 deg): roughly on screen
 	constexpr double KochAutoplayQuestionWait = 7.5;        // s of questioning before acting: last line (3 x 3.5 s) heard, well before the 5 s patience runs out
 	constexpr double KochAutoplaySprayTime = 1.0;           // s
@@ -187,8 +195,16 @@ void UKochAutoplaySubsystem::StartAutoplay()
 #if !UE_BUILD_SHIPPING
 	if (CVarKochAutoplayRecordAudio.GetValueOnGameThread() != 0)
 	{
-		UAudioMixerBlueprintLibrary::StartRecordingOutput(World, 900.0f); // main output; the duration only sizes the buffer
-		bRecordingAudio = true;
+		if (CVarKochAutoplayAudioDevice.GetValueOnGameThread().IsEmpty())
+		{
+			StartAudioRecording();
+		}
+		else
+		{
+			FOnAudioOutputDevicesObtained OnDevices;
+			OnDevices.BindDynamic(this, &UKochAutoplaySubsystem::HandleAudioDevices);
+			UAudioMixerBlueprintLibrary::GetAvailableAudioOutputDevices(World, OnDevices);
+		}
 	}
 #endif
 	bRunning = true;
@@ -214,6 +230,43 @@ void UKochAutoplaySubsystem::StopAutoplay(const TCHAR* Reason)
 		UAudioMixerBlueprintLibrary::StopRecordingOutput(GetWorld(), EAudioRecordingExportType::WavFile, TEXT("KochAutoplay"), FString());
 	}
 	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: stopped (%s)."), Reason);
+}
+
+void UKochAutoplaySubsystem::StartAudioRecording()
+{
+	if (bRunning && !bRecordingAudio)
+	{
+		UAudioMixerBlueprintLibrary::StartRecordingOutput(GetWorld(), 900.0f); // main output; the duration only sizes the buffer
+		bRecordingAudio = true;
+		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: recording audio.")); // the video is synced to this line
+	}
+}
+
+void UKochAutoplaySubsystem::HandleAudioDevices(const TArray<FAudioOutputDeviceInfo>& Devices)
+{
+#if !UE_BUILD_SHIPPING
+	const FString Wanted = CVarKochAutoplayAudioDevice.GetValueOnGameThread();
+	for (const FAudioOutputDeviceInfo& Device : Devices)
+	{
+		if (Device.Name.Contains(Wanted))
+		{
+			UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: audio output -> %s"), *Device.Name);
+			FOnCompletedDeviceSwap OnSwapped;
+			OnSwapped.BindDynamic(this, &UKochAutoplaySubsystem::HandleAudioDeviceSwapped);
+			UAudioMixerBlueprintLibrary::SwapAudioOutputDevice(GetWorld(), Device.DeviceId, OnSwapped);
+			return;
+		}
+	}
+	UE_LOG(LogKochSimulator, Warning, TEXT("Autoplay: no audio output matches '%s'; recording on the current one."), *Wanted);
+#endif
+	StartAudioRecording();
+}
+
+void UKochAutoplaySubsystem::HandleAudioDeviceSwapped(const FSwapAudioOutputResult& Result)
+{
+	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: audio device swap %s."),
+		Result.Result == ESwapAudioOutputDeviceResultState::Success ? TEXT("done") : TEXT("failed, recording on the current device"));
+	StartAudioRecording();
 }
 
 void UKochAutoplaySubsystem::HandleStoryEvent(FName EventName)
@@ -681,6 +734,10 @@ AKochEnemyCharacter* UKochAutoplaySubsystem::FindTarget(const AShooterCharacter&
 	for (TActorIterator<AKochEnemyCharacter> It(World); It; ++It)
 	{
 		AKochEnemyCharacter* Enemy = *It;
+		if (Enemy == IgnoredTarget.Get() && GetWorld()->GetTimeSeconds() < IgnoreUntil)
+		{
+			continue;
+		}
 		const UKochAwarenessComponent* Awareness = Enemy->IsAlive() ? Enemy->GetAwareness() : nullptr;
 		if (!Awareness || Awareness->IsPassive() || Awareness->GetState() == EKochAwareness::Unaware)
 		{
@@ -689,7 +746,10 @@ AKochEnemyCharacter* UKochAutoplaySubsystem::FindTarget(const AShooterCharacter&
 		const FVector Chest = BodyPoint(*Enemy, KochAutoplayChestBone, 130.0f);
 		const FVector ToChest = Chest - Eye;
 		const float Distance = ToChest.Size();
-		if (Distance >= BestDistance || FVector::DotProduct(ToChest / FMath::Max(Distance, 1.0f), View) < KochAutoplayViewCos)
+		// On screen, or fighting him from anywhere (turn round to whoever shoots at him).
+		const bool bOnScreen = FVector::DotProduct(ToChest / FMath::Max(Distance, 1.0f), View) >= KochAutoplayViewCos;
+		const bool bFightingHim = Awareness->GetState() == EKochAwareness::Engage || Awareness->GetState() == EKochAwareness::Hunt;
+		if (Distance >= BestDistance || (!bOnScreen && !bFightingHim))
 		{
 			continue;
 		}
@@ -723,6 +783,7 @@ bool UKochAutoplaySubsystem::UpdateCombat(AShooterCharacter& Player, float Delta
 			if (Found != Target.Get())
 			{
 				Target = Found;
+				TargetSince = Now;
 				AimBone = FMath::FRand() < 0.3f ? KochAutoplayHeadBone : KochAutoplayChestBone;
 				NextErrorTime = 0.0;
 				NextBurstTime = Now + FMath::FRandRange(0.25, 0.45); // reaction time
@@ -733,6 +794,14 @@ bool UKochAutoplaySubsystem::UpdateCombat(AShooterCharacter& Player, float Delta
 	}
 
 	AKochEnemyCharacter* Enemy = Target.Get();
+	if (Enemy && Now - TargetSince > KochAutoplayMaxDuel)
+	{
+		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: giving up on %s for now."), *Enemy->GetName());
+		IgnoredTarget = Enemy;
+		IgnoreUntil = Now + KochAutoplayIgnoreTime;
+		Target.Reset();
+		Enemy = nullptr;
+	}
 	if (!Enemy || !Enemy->IsAlive() || Now - LastTargetTime > 1.0)
 	{
 		ReleaseInputs(Player);
