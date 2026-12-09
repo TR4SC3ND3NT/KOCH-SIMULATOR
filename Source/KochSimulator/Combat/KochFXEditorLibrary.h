@@ -30,6 +30,10 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Koch|Editor")
 	static int32 SetupSpriteRenderers(UNiagaraSystem* System, UMaterialInterface* SpriteMaterial);
 
+	/** Sprites stretch along their velocity (sparks, streaking debris) or face the camera freely. Returns the sprite renderers changed. */
+	UFUNCTION(BlueprintCallable, Category="Koch|Editor")
+	static int32 SetSpriteVelocityAligned(UNiagaraSystem* System, bool bVelocityAligned);
+
 	/** "Stage Name (Type) = values" for every rapid-iteration parameter of the emitter, for the setup log. */
 	UFUNCTION(BlueprintCallable, Category="Koch|Editor")
 	static TArray<FString> ListEmitterParameters(UNiagaraSystem* System, FName EmitterName);

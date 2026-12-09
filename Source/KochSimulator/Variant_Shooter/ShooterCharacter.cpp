@@ -23,6 +23,7 @@
 #include "Weapons/KochInventoryComponent.h"
 #include "Weapons/KochWeaponData.h"
 #include "Player/KochHurtFeedbackComponent.h"
+#include "Combat/KochQuickMeleeComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
@@ -45,6 +46,7 @@ AShooterCharacter::AShooterCharacter()
 	InventoryComponent = CreateDefaultSubobject<UKochInventoryComponent>(TEXT("Inventory"));
 	GuitarCase = CreateDefaultSubobject<UKochGuitarCaseComponent>(TEXT("Guitar Case"));
 	GuitarCase->SetupAttachment(GetMesh());
+	CreateDefaultSubobject<UKochQuickMeleeComponent>(TEXT("Quick Melee")); // V: knife stab, takedown or finisher (Combat/)
 
 	// first-person rendering: the gun in hand is drawn at a narrower FOV than the world (90) so it reads at a natural
 	// size without the fish-eye stretch; 74 keeps it smaller on screen than the template's 70

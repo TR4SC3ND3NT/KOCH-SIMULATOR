@@ -136,6 +136,39 @@ int32 UKochFXEditorLibrary::SetupSpriteRenderers(UNiagaraSystem* System, UMateri
 	return Changed;
 }
 
+int32 UKochFXEditorLibrary::SetSpriteVelocityAligned(UNiagaraSystem* System, bool bVelocityAligned)
+{
+	int32 Changed = 0;
+	if (!System)
+	{
+		return Changed;
+	}
+	for (const FNiagaraEmitterHandle& Handle : System->GetEmitterHandles())
+	{
+		const FVersionedNiagaraEmitterData* Data = Handle.GetEmitterData();
+		if (!Data)
+		{
+			continue;
+		}
+		for (UNiagaraRendererProperties* Renderer : Data->GetRenderers())
+		{
+			if (UNiagaraSpriteRendererProperties* Sprite = Cast<UNiagaraSpriteRendererProperties>(Renderer))
+			{
+				Sprite->Modify();
+				Sprite->Alignment = bVelocityAligned ? ENiagaraSpriteAlignment::VelocityAligned : ENiagaraSpriteAlignment::Automatic;
+				Sprite->PostEditChange();
+				++Changed;
+			}
+		}
+	}
+	if (Changed > 0)
+	{
+		System->Modify();
+		System->MarkPackageDirty();
+	}
+	return Changed;
+}
+
 TArray<FString> UKochFXEditorLibrary::ListEmitterParameters(UNiagaraSystem* System, FName EmitterName)
 {
 	TArray<FString> Lines;

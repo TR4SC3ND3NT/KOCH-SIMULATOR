@@ -32,6 +32,15 @@ public:
 	/** The gun left the hand (Weapon: the gun actor, lying in the world). SetDisarmed(nullptr) when it is back in hand. */
 	void SetDisarmed(AActor* Weapon);
 
+	/**
+	 * Open to a finisher for Duration seconds (s): reeling from a leg or arm shot, a stab, or a flashbang (call Daze). The player's
+	 * melee key then does a takedown from the front. A longer remaining window is kept.
+	 */
+	void SetFinishable(float Duration);
+
+	/** Flashbang and similar: staggered and open to a finisher for Duration seconds (s). */
+	void Daze(float Duration) { Stagger(Duration); SetFinishable(Duration + 0.4f); }
+
 	/** Down and dying (no longer a fighter, not yet a corpse). */
 	void SetDowned(bool bNewDowned);
 
@@ -48,6 +57,10 @@ public:
 	/** Reeling from a hit; brief. AI should not shoot. */
 	UFUNCTION(BlueprintPure, Category="Koch|Status")
 	bool IsStaggered() const { return bStaggered; }
+
+	/** Reeling and open to a finisher (melee key): the HUD shows "[V] Finish". */
+	UFUNCTION(BlueprintPure, Category="Koch|Status")
+	bool IsFinishable() const { return bFinishable; }
 
 	/** Gun on the floor: go for it (GetDroppedWeapon) or retreat. AShooterNPC picks it up by itself if it lies at his feet. */
 	UFUNCTION(BlueprintPure, Category="Koch|Status")
@@ -95,14 +108,17 @@ private:
 
 	void EndBlind();
 	void EndStagger();
+	void EndFinishable();
 	void SetTag(FName Tag, bool bPresent) const;
 
 	FTimerHandle BlindTimer;
 	FTimerHandle StaggerTimer;
+	FTimerHandle FinishableTimer;
 	TWeakObjectPtr<AActor> BlindSource;
 	TWeakObjectPtr<AActor> DroppedWeapon;
 	bool bBlinded = false;
 	bool bStaggered = false;
+	bool bFinishable = false;
 	bool bDowned = false;
 	bool bSurrendered = false;
 };

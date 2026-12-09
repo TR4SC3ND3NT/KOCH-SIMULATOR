@@ -17,6 +17,7 @@
 #include "Combat/KochDyingComponent.h"
 #include "Combat/KochHealthComponent.h"
 #include "Combat/KochHitReactionComponent.h"
+#include "Combat/KochKillFeel.h"
 #include "Combat/KochKillFeedSubsystem.h"
 #include "Combat/KochStatusComponent.h"
 #include "Combat/KochVoice.h"
@@ -193,6 +194,10 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 	{
 		KillingHit = Info;
 		UKochKillFeedSubsystem::ReportDeath(this, EventInstigator, DamageCauser, Info.IsHeadshot());
+		if (UKochKillFeelSubsystem* KillFeel = GetWorld()->GetSubsystem<UKochKillFeelSubsystem>())
+		{
+			KillFeel->OnKill(this, Info);
+		}
 
 		// some lethal hits leave him dying on the floor for a few seconds (capped world-wide)
 		const UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>();
@@ -214,6 +219,12 @@ void AShooterNPC::ReactToHit(const FKochDamageInfo& Info)
 	const bool bMelee = Info.DamageType && Info.DamageType->IsChildOf(UKochMeleeDamageType::StaticClass());
 	const bool bHeavy = bMelee || Info.Zone == EKochHitZone::Leg || Info.Damage >= 40.0f;
 	Speak(bHeavy ? EKochVoiceCue::PainHeavy : EKochVoiceCue::Pain);
+
+	// a leg or arm shot, or a blade, leaves him reeling: open to a finisher (melee key) for a moment
+	if (bMelee || Info.Zone == EKochHitZone::Leg || Info.Zone == EKochHitZone::Arm)
+	{
+		StatusComponent->SetFinishable(FinishableTime);
+	}
 
 	if (bSurrendered)
 	{

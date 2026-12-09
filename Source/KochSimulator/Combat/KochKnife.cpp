@@ -6,6 +6,8 @@
 #include "Combat/KochDamageTypes.h"
 #include "Combat/KochImpactEffects.h"
 #include "Combat/KochStatusComponent.h"
+#include "Camera/CameraComponent.h"
+#include "KochSimulatorCharacter.h"
 #include "Components/StaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
@@ -379,6 +381,70 @@ void AKochKnife::EndHitStop()
 	CustomTimeDilation = 1.0f;
 }
 
+EKochTakedownKind AKochKnife::FindTakedown(const ACharacter& Viewer, const FVector& Eye, const FRotator& View, AShooterNPC*& OutVictim, bool& bOutBehind) const
+{
+	OutVictim = nullptr;
+	bOutBehind = false;
+
+	// capsules: the whole body counts, not just the bone the crosshair is on
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochTakedown), false, &Viewer);
+	Params.AddIgnoredActor(this);
+	FHitResult Hit;
+	if (!GetWorld()->SweepSingleByObjectType(Hit, Eye, Eye + View.Vector() * TakedownRange, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
+		FCollisionShape::MakeSphere(25.0f), Params))
+	{
+		return EKochTakedownKind::None;
+	}
+
+	AShooterNPC* Victim = Cast<AShooterNPC>(Hit.GetActor());
+	if (!Victim || Victim->IsDead())
+	{
+		return EKochTakedownKind::None;
+	}
+
+	const FVector ToVictim = (Victim->GetActorLocation() - Viewer.GetActorLocation()).GetSafeNormal2D();
+	const bool bBehind = FVector::DotProduct(Victim->GetActorForwardVector().GetSafeNormal2D(), ToVictim) >= FMath::Cos(FMath::DegreesToRadians(BehindHalfAngle));
+
+	bool bUnaware = false;
+	if (const AKochEnemyCharacter* Enemy = Cast<AKochEnemyCharacter>(Victim))
+	{
+		const UKochAwarenessComponent* Awareness = Enemy->GetAwareness();
+		bUnaware = Awareness && (Awareness->GetState() == EKochAwareness::Unaware || Awareness->GetState() == EKochAwareness::Suspicious);
+	}
+
+	// reeling from a hit, hands up or gun gone: open from the front too (stab, then LMB again before he recovers)
+	const UKochStatusComponent* VictimStatus = Victim->GetStatusComponent();
+	const bool bOpen = Victim->IsBlinded() || Victim->IsSurrendered()
+		|| (VictimStatus && (VictimStatus->IsStaggered() || VictimStatus->IsFinishable() || VictimStatus->IsDisarmed()));
+	if (!bBehind && !bUnaware && !bOpen)
+	{
+		return EKochTakedownKind::None;
+	}
+
+	OutVictim = Victim;
+	bOutBehind = bBehind;
+	return (bBehind || bUnaware) && !bOpen ? EKochTakedownKind::Takedown : EKochTakedownKind::Finish;
+}
+
+EKochTakedownKind AKochKnife::PeekTakedown(const ACharacter& Viewer) const
+{
+	FVector Eye;
+	FRotator View;
+	const AKochSimulatorCharacter* KochViewer = Cast<AKochSimulatorCharacter>(&Viewer);
+	if (const UCameraComponent* Camera = KochViewer ? KochViewer->GetFirstPersonCameraComponent() : nullptr)
+	{
+		Eye = Camera->GetComponentLocation();
+		View = Camera->GetComponentRotation();
+	}
+	else
+	{
+		Viewer.GetActorEyesViewPoint(Eye, View);
+	}
+	AShooterNPC* Victim = nullptr;
+	bool bBehind = false;
+	return FindTakedown(Viewer, Eye, View, Victim, bBehind);
+}
+
 bool AKochKnife::TryTakedown()
 {
 	ACharacter* Character = Holder.Get();
@@ -392,39 +458,13 @@ bool AKochKnife::TryTakedown()
 	FRotator View;
 	GetHolderView(Eye, View);
 
-	// capsules: the whole body counts, not just the bone the crosshair is on
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochTakedown), false, Character);
-	Params.AddIgnoredActor(this);
-	FHitResult Hit;
-	if (!GetWorld()->SweepSingleByObjectType(Hit, Eye, Eye + View.Vector() * TakedownRange, FQuat::Identity, FCollisionObjectQueryParams(ECC_Pawn),
-		FCollisionShape::MakeSphere(25.0f), Params))
+	AShooterNPC* Victim = nullptr;
+	bool bBehind = false;
+	if (FindTakedown(*Character, Eye, View, Victim, bBehind) == EKochTakedownKind::None || !Victim)
 	{
 		return false;
 	}
-
-	AShooterNPC* Victim = Cast<AShooterNPC>(Hit.GetActor());
-	if (!Victim || Victim->IsDead())
-	{
-		return false;
-	}
-
 	const FVector ToVictim = (Victim->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
-	const bool bBehind = FVector::DotProduct(Victim->GetActorForwardVector().GetSafeNormal2D(), ToVictim) >= FMath::Cos(FMath::DegreesToRadians(BehindHalfAngle));
-
-	bool bUnaware = false;
-	if (const AKochEnemyCharacter* Enemy = Cast<AKochEnemyCharacter>(Victim))
-	{
-		const UKochAwarenessComponent* Awareness = Enemy->GetAwareness();
-		bUnaware = Awareness && (Awareness->GetState() == EKochAwareness::Unaware || Awareness->GetState() == EKochAwareness::Suspicious);
-	}
-
-	// reeling from a hit, hands up or gun gone: open from the front too (stab, then LMB again before he recovers)
-	const UKochStatusComponent* VictimStatus = Victim->GetStatusComponent();
-	const bool bOpen = Victim->IsBlinded() || Victim->IsSurrendered() || (VictimStatus && (VictimStatus->IsStaggered() || VictimStatus->IsDisarmed()));
-	if (!bBehind && !bUnaware && !bOpen)
-	{
-		return false;
-	}
 
 	TakedownVictim = Victim;
 	Victim->PrepareForTakedown(TakedownDuration + 0.5f);

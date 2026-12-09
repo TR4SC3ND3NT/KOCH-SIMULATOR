@@ -6,6 +6,7 @@
 #include "CoreMinimal.h"
 #include "Engine/DataAsset.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "UObject/ObjectKey.h"
 #include "Combat/KochCombatTypes.h"
 #include "KochImpactEffects.generated.h"
 
@@ -22,9 +23,17 @@ struct FKochImpactEffect
 {
 	GENERATED_BODY()
 
-	/** Spawned at the hit, X axis along the surface normal. */
+	/** Spawned at the hit, X axis along the surface normal (dust puff, sparks, dirt kick, flesh spray). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Impact")
 	TObjectPtr<UNiagaraSystem> Particles;
+
+	/** Second burst with the same frame: heavy, fast, falling bits (concrete chips, splinters, glass shards). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Impact")
+	TObjectPtr<UNiagaraSystem> Debris;
+
+	/** Particles leave between the normal and the ricochet direction (sparks off metal) instead of along the normal. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Impact")
+	bool bAlongRicochet = false;
 
 	/** Bullet hole or wound, projected into the surface. One is picked at random per hit. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Impact")
@@ -104,6 +113,13 @@ public:
 	/** Small drop of blood on the floor under Location (a crawl trail). Uses the pool decals, shrunk, in the general decal ring. */
 	void SpawnBloodDrip(const UKochImpactEffectSet& Effects, const FVector& Location, const AActor* IgnoredActor, float Radius);
 
+	/**
+	 * What a non-pawn hit struck: the UKochPhysicalMaterial if it has one, else guessed once per render material from its name
+	 * (MI_Steel_* = metal, MI_Glass = glass, MI_Ground_Dirt = dirt, ...); landscape counts as dirt. Needs bReturnFaceIndex on
+	 * complex traces to find the material of the face that was hit.
+	 */
+	EKochSurface ResolveSurface(const FHitResult& Hit);
+
 	/** Counts for koch.CombatStats: live decals, live pools, Niagara starts in the last FXSlotTime. */
 	void GetStats(int32& OutDecals, int32& OutPools, int32& OutRecentFX) const;
 
@@ -147,6 +163,9 @@ private:
 	int32 NextPool = 0;
 
 	TArray<FSpreadingPool> Spreading;
+
+	/** Surface per render material, guessed from its name once. */
+	TMap<TObjectKey<UMaterialInterface>, EKochSurface> SurfaceCache;
 	FTimerHandle SpreadTimer;
 
 	/** Start times of the last MaxFX systems (ring). */
@@ -158,8 +177,9 @@ private:
 
 	static constexpr int32 MaxPools = 24;
 
-	/** Niagara budget: at most MaxFX one-shot systems started per FXSlotTime (s); our impact systems live under a second. */
-	static constexpr int32 MaxFX = 24;
+	/** Niagara budget: at most MaxFX one-shot systems started per FXSlotTime (s); our impact systems live under a second.
+	 *  40/s covers a 10 rounds/s rifle with two bursts per impact, plus blood. */
+	static constexpr int32 MaxFX = 40;
 	static constexpr double FXSlotTime = 1.0;
 
 	/** Pool spread update rate (s): 10 Hz is smooth for a slow spread. */
