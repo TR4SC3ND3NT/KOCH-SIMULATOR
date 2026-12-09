@@ -481,8 +481,10 @@ void AKochKnife::UpdateTakedown(float DeltaSeconds)
 	if (Victim && !Victim->IsDead() && PhaseTime <= TakedownAlignTime + DeltaSeconds)
 	{
 		const float Alpha = FMath::SmoothStep(0.0f, 1.0f, FMath::Clamp(PhaseTime / TakedownAlignTime, 0.0f, 1.0f));
+		// no physics teleport: it would make the physical animation rebuild its motors outside its guarded tick, and he has no
+		// simulated bodies now anyway (PrepareForTakedown cancelled any flinch)
 		Victim->SetActorLocationAndRotation(LerpKnifeLocation(VictimStartLocation, VictimTargetLocation, Alpha),
-			FQuat::Slerp(VictimStartRotation, VictimTargetRotation, Alpha), false, nullptr, ETeleportType::TeleportPhysics);
+			FQuat::Slerp(VictimStartRotation, VictimTargetRotation, Alpha), false, nullptr, ETeleportType::None);
 	}
 
 	const int32 StyleIndex = static_cast<int32>(Style);

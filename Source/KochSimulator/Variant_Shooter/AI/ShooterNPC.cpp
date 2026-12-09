@@ -423,6 +423,8 @@ void AShooterNPC::HandleStatusChanged(UKochStatusComponent* Status)
 
 void AShooterNPC::PrepareForTakedown(float Duration)
 {
+	// no simulated chain while the knife pulls him into place
+	HitReactionComponent->CancelFlinch();
 	StopShooting();
 	StopAIMovement();
 	StatusComponent->Stagger(Duration);

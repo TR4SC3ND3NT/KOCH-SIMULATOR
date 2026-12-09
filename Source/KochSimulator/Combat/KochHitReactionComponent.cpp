@@ -70,6 +70,8 @@ UKochHitReactionComponent::UKochHitReactionComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
+	// drives the physical animation (see DrivePhysicalAnimation): before physics, after the mesh's animation (prerequisite set in BeginPlay)
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 
 	ReactionSet = TSoftObjectPtr<UKochHitReactionSet>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/DA_KochHitReactions.DA_KochHitReactions")));
 
@@ -122,6 +124,31 @@ void UKochHitReactionComponent::BeginPlay()
 	PhysicalAnimation = NewObject<UPhysicalAnimationComponent>(GetOwner(), TEXT("KochPhysicalAnimation"));
 	PhysicalAnimation->RegisterComponent();
 	PhysicalAnimation->SetSkeletalMeshComponent(Mesh);
+	// its own tick is replaced by ours (DrivePhysicalAnimation), which runs after the mesh and checks the mesh's pose first
+	PhysicalAnimation->SetComponentTickEnabled(false);
+	AddTickPrerequisiteComponent(Mesh);
+}
+
+void UKochHitReactionComponent::DrivePhysicalAnimation(float DeltaTime, ELevelTick TickType)
+{
+	// Engine 5.8 issue (PhysicalAnimationComponent.cpp, comment in UpdateTargetActors): when physics blending starts mid-frame
+	// (a hit or a death from inside a damage call), the mesh's animation tick may already have been deferred past physics.
+	// Our prerequisite then puts us there too, while the mesh's end-physics blend has moved its component-space pose away.
+	// UpdateTargetActors returns early in that case, but UpdatePhysicsEngineImp (creating the motors) indexes the empty pose
+	// and asserts. So: no pose this frame, no update; the motors are created next frame, which runs in the normal order.
+	if (PhysicalAnimation && !Mesh->GetEditableComponentSpaceTransforms().IsEmpty())
+	{
+		PhysicalAnimation->TickComponent(DeltaTime, TickType, nullptr);
+	}
+}
+
+void UKochHitReactionComponent::CancelFlinch()
+{
+	if (State == EState::FlinchHold || State == EState::FlinchRecover)
+	{
+		EndFlinch();
+		SetComponentTickEnabled(false);
+	}
 }
 
 void UKochHitReactionComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -530,6 +557,11 @@ void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	if (State != EState::Idle && State != EState::Dead)
+	{
+		DrivePhysicalAnimation(DeltaTime, TickType);
+	}
+
 	StateTime += DeltaTime;
 
 	switch (State)
@@ -561,10 +593,10 @@ void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		PhysicalAnimation->SetStrengthMultiplyer(FMath::Lerp(StartTone, EndTone, Alpha));
 		if (Alpha >= 1.0f)
 		{
-			SetComponentTickEnabled(false);
 			if (EndTone > 0.0f)
 			{
-				// down but alive: the motors hold a weak pose; a writhing loop takes over the target when the set has one
+				// down but alive: the motors hold a weak pose (they keep following the pose, so the tick stays on);
+				// a writhing loop takes over the target when the set has one
 				State = EState::Downed;
 				if (Reactions && Reactions->DyingLoop)
 				{
@@ -576,10 +608,14 @@ void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 				// plain ragdoll from here: the animation has nothing left to add
 				Mesh->bPauseAnims = true;
 				State = EState::Dead;
+				SetComponentTickEnabled(false);
 			}
 		}
 		break;
 	}
+
+	case EState::Downed:
+		break;
 
 	default:
 		SetComponentTickEnabled(false);

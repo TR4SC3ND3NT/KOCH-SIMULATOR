@@ -125,6 +125,9 @@ public:
 	/** The last of his strength fades over FadeTime (s); then a plain ragdoll, the blood pool, and the corpse may freeze. */
 	void GoLimp(float FadeTime);
 
+	/** Ends a flinch at once (no simulated chain left): a takedown is about to move the body. */
+	void CancelFlinch();
+
 	/** Plays the set's SurrenderLoop on the body; false when there is none. */
 	bool PlaySurrenderPose() const;
 
@@ -247,6 +250,9 @@ private:
 	UAnimMontage* PickFlinch(EKochHitSide Side, bool bHeavy) const;
 
 	UAnimSequenceBase* PickDeath(EKochHitSide Side) const;
+
+	/** Runs the physical-animation update in our tick, only when the mesh's pose is available this frame (engine assert guard). */
+	void DrivePhysicalAnimation(float DeltaTime, ELevelTick TickType);
 
 	/** Bone whose bodies simulate for a hit on Bone in Zone (the upper arm for arm hits). */
 	FName FindFlinchRoot(EKochHitZone Zone, FName Bone) const;
