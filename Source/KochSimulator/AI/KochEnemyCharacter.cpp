@@ -296,6 +296,30 @@ void AKochEnemyCharacter::ClearBlinded()
 	GetWorldTimerManager().ClearTimer(BlindTimer);
 }
 
+void AKochEnemyCharacter::DropWeapon()
+{
+	USkeletalMeshComponent* GunMesh = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
+	if (!GunMesh)
+	{
+		return;
+	}
+	if (bIsShooting)
+	{
+		StopShooting();
+	}
+	// The weapon actor stays (StartShooting expects one); only its visible mesh leaves the hand.
+	if (GunMesh->GetPhysicsAsset())
+	{
+		GunMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		GunMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
+		GunMesh->SetSimulatePhysics(true);
+	}
+	else
+	{
+		GunMesh->SetVisibility(false, true);
+	}
+}
+
 void AKochEnemyCharacter::ApplyCrowdOptimizations()
 {
 	// URO skips anim updates by screen size (far = fewer updates); off screen only montages tick (hit reacts, reload).

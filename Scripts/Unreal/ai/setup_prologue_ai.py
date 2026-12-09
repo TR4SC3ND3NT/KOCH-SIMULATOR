@@ -5,10 +5,12 @@
 # Idempotent: actors tagged "KochAI:Prologue" are deleted and placed again. Ground heights come from line traces; the
 # World Partition actors around each spot are loaded first so the traces hit. Every placement is logged.
 # Coordinates: UE cm, +X east, +Y south (street side); the turnstile spot comes from the level (actor tag KochId:Turnstile_In).
-# Run (Output Log, Cmd = Python), not during PIE:  py "<repo>/Scripts/Unreal/ai/setup_prologue_ai.py"
+# Run (Output Log, Cmd = Python), not during PIE:  py "<repo>/Scripts/Unreal/ai/setup_prologue_ai.py" [--replace]
+# Without --replace it does nothing once the actors exist (they were height-fixed by hand in PIE on 2026-12-09).
 import math
 import os
 import struct
+import sys
 import wave
 
 import unreal
@@ -204,9 +206,14 @@ def comp(actor, name):
     return actor.get_editor_property(name)
 
 
+def placed_actors():
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    return [a for a in eas.get_all_level_actors() if TAG in [str(t) for t in a.get_editor_property("tags")]]
+
+
 def remove_old():
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
-    old = [a for a in eas.get_all_level_actors() if TAG in [str(t) for t in a.get_editor_property("tags")]]
+    old = placed_actors()
     for a in old:
         eas.destroy_actor(a)
     log("removed %d old actors" % len(old))
@@ -300,6 +307,11 @@ def main():
         les.load_level(LEVEL)
     world = ues.get_editor_world()
 
+    if placed_actors() and "--replace" not in sys.argv:
+        # The placed actors were hand-fixed in PIE (heights: yard 535, hall 640, alley lawn 661); a re-run with WP cells
+        # unloaded would trace nothing and fall back to z 690.
+        warn("prologue AI already placed; pass --replace to delete and place it again")
+        return
     sounds = import_sounds()
     remove_old()
     place_encounter(world, sounds)
