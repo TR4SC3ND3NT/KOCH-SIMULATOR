@@ -1,0 +1,55 @@
+// Story beats at run time: the current objective, subtitle lines and named story events.
+// Gameplay code (encounters, AI barks, triggers) calls it; the HUD and the Ink dialogue layer listen. Owner: R4 story/UI.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Subsystems/WorldSubsystem.h"
+#include "KochNarrativeSubsystem.generated.h"
+
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKochObjectiveChanged, const FText&, Objective);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_ThreeParams(FKochSubtitleDelegate, const FText&, Speaker, const FText&, Line, float, Seconds);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FKochStoryEventDelegate, FName, EventName);
+
+UCLASS()
+class KOCHSIMULATOR_API UKochNarrativeSubsystem : public UWorldSubsystem
+{
+	GENERATED_BODY()
+
+public:
+
+	/** Null outside game/PIE worlds. */
+	static UKochNarrativeSubsystem* Get(const UObject* WorldContextObject);
+
+	/** Replaces the objective line; empty text clears it. */
+	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
+	void SetObjective(const FText& NewObjective);
+
+	UFUNCTION(BlueprintPure, Category="Koch|Narrative")
+	const FText& GetObjective() const { return Objective; }
+
+	/** One subtitle line. Seconds <= 0 picks a reading time from the line length. */
+	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
+	void ShowSubtitle(const FText& Speaker, const FText& Line, float Seconds = 0.0f);
+
+	/** A named story beat happened (e.g. "Gate.Refused", "Prologue.End"); listeners start dialogue, music or cards. */
+	UFUNCTION(BlueprintCallable, Category="Koch|Narrative")
+	void NotifyStoryEvent(FName EventName);
+
+	UPROPERTY(BlueprintAssignable, Category="Koch|Narrative")
+	FKochObjectiveChanged OnObjectiveChanged;
+
+	UPROPERTY(BlueprintAssignable, Category="Koch|Narrative")
+	FKochSubtitleDelegate OnSubtitle;
+
+	UPROPERTY(BlueprintAssignable, Category="Koch|Narrative")
+	FKochStoryEventDelegate OnStoryEvent;
+
+protected:
+
+	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+
+private:
+
+	FText Objective;
+};
