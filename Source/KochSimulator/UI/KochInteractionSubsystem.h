@@ -9,6 +9,7 @@
 #include "KochInteractionSubsystem.generated.h"
 
 class UKochInteractionWidget;
+class APawn;
 
 UCLASS()
 class KOCHSIMULATOR_API UKochInteractionSubsystem : public UTickableWorldSubsystem
@@ -23,6 +24,10 @@ public:
 	void Interact();
 
 	static UKochInteractionSubsystem* Get(const UObject* WorldContext);
+
+	/** E pressed on a "Prompt:" actor: (target, the player's pawn). Weapon pickups listen here. */
+	DECLARE_MULTICAST_DELEGATE_TwoParams(FKochInteractDelegate, AActor*, APawn*);
+	FKochInteractDelegate OnInteract;
 
 	/** How far the player can reach (cm). */
 	UPROPERTY(EditAnywhere, Category = "Koch|Interaction")

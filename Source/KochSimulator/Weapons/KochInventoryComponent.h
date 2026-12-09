@@ -1,7 +1,8 @@
-// The player's arsenal: four slots (Primary = the rifle, Sidearm, Melee, Tool), each holding an AShooterWeapon gun or an
-// IKochEquippable item (knife, pepper spray). Owner: AShooterCharacter, which routes LMB / R / Q / swap input here.
-// Keys 1-4 pick a slot, the wheel steps through the filled ones, B switches the fire mode. Drawing and holstering take
-// time and block use; a key pressed meanwhile is queued, so the switch happens as soon as the hands are free.
+// The player's arsenal: one slot per EKochItemSlot (1 rifle, 2 pistol, 3 knife, 4 pepper spray, 5 shotgun, 6 SMG,
+// 7 LMG), each holding an AShooterWeapon gun or an IKochEquippable item. Owner: AShooterCharacter, which routes
+// LMB / R / Q / swap input here. Keys 1-7 pick a slot, the wheel steps through the filled ones, B switches the fire
+// mode, G / F throw a frag / flashbang (counts, no slot switch). Drawing and holstering take time and block use; a key
+// pressed meanwhile is queued, so the switch happens as soon as the hands are free.
 // The rifle starts packed in the guitar case (UKochGuitarCaseComponent): drawing it then unzips the case first, and the
 // holster key (Q) packs it back; switching to another slot only slings it (fast).
 
@@ -22,6 +23,8 @@ class UInputAction;
 class UInputMappingContext;
 class UKochGuitarCaseComponent;
 class UKochStanceComponent;
+class AKochThrowable;
+class USoundBase;
 
 UENUM(BlueprintType)
 enum class EKochHandsState : uint8
@@ -63,7 +66,7 @@ public:
 
 	UKochInventoryComponent();
 
-	/** Binds 1-4, wheel and the fire-mode key; adds the mapping context. Call from the owner's SetupPlayerInputComponent. */
+	/** Binds the slot keys, wheel, fire-mode and throw keys; adds the mapping context. Call from the owner's SetupPlayerInputComponent. */
 	void SetupInput(UEnhancedInputComponent* Input);
 
 	/** Spawns StartingLoadout plus ExtraClass (the character's starter weapon) into their slots, all put away. */
@@ -113,6 +116,21 @@ public:
 
 	AShooterWeapon* GetWeaponInSlot(EKochItemSlot Slot) const;
 
+	/** The carried gun of exactly this class (or a child of it), if any. */
+	AShooterWeapon* FindWeapon(TSubclassOf<AShooterWeapon> WeaponClass) const;
+
+	/** Player gun to give for a dropped gun of DroppedClass (PickupVersions, most specific parent wins); null: none. */
+	TSubclassOf<AShooterWeapon> FindPickupVersion(const UClass* DroppedClass) const;
+
+	/** Throws a frag (bFlashbang false) or a flashbang from the eyes, if one is left and the last throw is done. */
+	UFUNCTION(BlueprintCallable, Category="Inventory")
+	bool Throw(bool bFlashbang);
+
+	int32 GetThrowableCount(bool bFlashbang) const { return bFlashbang ? Flashbangs : Frags; }
+
+	/** Adds throwables up to MaxThrowables of each kind; returns how many were taken. */
+	int32 AddThrowables(bool bFlashbang, int32 Count);
+
 	/** Contents or hands changed (HUD). */
 	FKochInventoryChanged OnInventoryChanged;
 
@@ -133,7 +151,43 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Inventory", meta=(ClampMin=0, ClampMax=2, Units="s"))
 	float ItemHolsterTime = 0.25f;
 
-	/** Optional input assets; any left empty is created in code with the default keys (1-4, wheel, B). */
+	/** Enemy gun class -> the player gun the hero gets from it (UKochWeaponPickupSubsystem). Children of a key match it. */
+	UPROPERTY(EditAnywhere, Category="Inventory")
+	TMap<TSubclassOf<AShooterWeapon>, TSubclassOf<AShooterWeapon>> PickupVersions;
+
+	UPROPERTY(EditAnywhere, Category="Throwables")
+	TSubclassOf<AKochThrowable> FragClass;
+
+	UPROPERTY(EditAnywhere, Category="Throwables")
+	TSubclassOf<AKochThrowable> FlashbangClass;
+
+	/** Carried at the start. */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0))
+	int32 StartingFrags = 2;
+
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0))
+	int32 StartingFlashbangs = 2;
+
+	/** Most of each kind the hero can carry. */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=1))
+	int32 MaxThrowables = 4;
+
+	/** Throw speed along the view (cm/s; an overhand throw ~15-20 m/s) plus a little lift so it arcs. */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0, Units="cm/s"))
+	float ThrowSpeed = 1700.0f;
+
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0, Units="cm/s"))
+	float ThrowLift = 250.0f;
+
+	/** Seconds between throws (pin, wind-up, release). */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0, Units="s"))
+	float ThrowCooldown = 0.9f;
+
+	/** Pin pull and throw swish, played at the hand. */
+	UPROPERTY(EditAnywhere, Category="Throwables")
+	TObjectPtr<USoundBase> ThrowSound;
+
+	/** Optional input assets; any left empty is created in code with the default keys (1-7, wheel, B, G, F). */
 	UPROPERTY(EditAnywhere, Category="Input")
 	TArray<TObjectPtr<UInputAction>> SlotActions;
 
@@ -145,6 +199,12 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category="Input")
 	TObjectPtr<UInputAction> FireModeAction;
+
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputAction> ThrowFragAction;
+
+	UPROPERTY(EditAnywhere, Category="Input")
+	TObjectPtr<UInputAction> ThrowFlashbangAction;
 
 	UPROPERTY(EditAnywhere, Category="Input")
 	TObjectPtr<UInputMappingContext> MappingContext;
@@ -159,6 +219,15 @@ private:
 	void SelectSlot2() { SelectSlot(EKochItemSlot::Sidearm); }
 	void SelectSlot3() { SelectSlot(EKochItemSlot::Melee); }
 	void SelectSlot4() { SelectSlot(EKochItemSlot::Tool); }
+	void SelectSlot5() { SelectSlot(EKochItemSlot::Shotgun); }
+	void SelectSlot6() { SelectSlot(EKochItemSlot::SMG); }
+	void SelectSlot7() { SelectSlot(EKochItemSlot::Heavy); }
+	void ThrowFrag() { Throw(false); }
+	void ThrowFlashbang() { Throw(true); }
+
+	int32 Frags = 0;
+	int32 Flashbangs = 0;
+	double LastThrowTime = -100.0;
 	void SelectNext() { SelectAdjacent(1); }
 	void SelectPrevious() { SelectAdjacent(-1); }
 

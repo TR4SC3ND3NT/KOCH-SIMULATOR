@@ -9,14 +9,20 @@
 
 class ACharacter;
 
-/** Inventory slot; one item per slot. Primary = the rifle from the guitar case. */
+/** Inventory slot; one item per slot, key = position + 1. Primary = the rifle from the guitar case. New values go at the end. */
 UENUM(BlueprintType)
 enum class EKochItemSlot : uint8
 {
 	Primary,
 	Sidearm,
 	Melee,
-	Tool
+	Tool,
+	Shotgun,
+	SMG,
+	/** Light machine gun. */
+	Heavy,
+	/** Frag and flashbang (thrown with G). */
+	Throwable
 };
 
 UINTERFACE(MinimalAPI, meta=(CannotImplementInterfaceInBlueprint))

@@ -64,6 +64,34 @@ struct FKochGunSounds
 	/** Fire-mode selector click. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
 	TObjectPtr<USoundBase> Selector;
+
+	/** One round pushed into a tube magazine (bReloadOneByOne guns). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
+	TObjectPtr<USoundBase> ReloadRound;
+
+	/** Spare rounds picked up. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
+	TObjectPtr<USoundBase> AmmoPickup;
+};
+
+/** Procedural first-person handling for guns without (enough) clips: the weapon dips and shifts during a reload,
+ *  and each round pushed in gives a small jolt. View space, cm: X away from the eye, Y right, Z up. Zero = off. */
+USTRUCT(BlueprintType)
+struct FKochHandlingMotion
+{
+	GENERATED_BODY()
+
+	/** Where the weapon sits while the reload runs (cm). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
+	FVector ReloadOffset = FVector::ZeroVector;
+
+	/** Jolt per round pushed in (cm, applied as an impulse that springs back). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling")
+	FVector RoundJolt = FVector::ZeroVector;
+
+	/** Spring rate of the offset (Hz); lower = heavier gun. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling", meta=(ClampMin=0.5, ClampMax=20))
+	float Frequency = 4.0f;
 };
 
 UCLASS(BlueprintType)
@@ -98,9 +126,37 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin=1, ClampMax=200))
 	int32 MagazineSize = 30;
 
-	/** Seconds until the new magazine is in; firing is blocked meanwhile. */
+	/** Seconds until the new magazine is in; firing is blocked meanwhile. bReloadOneByOne: seconds per round. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin=0.1, ClampMax=10, Units="s"))
 	float ReloadTime = 2.4f;
+
+	/** Tube magazine (pump shotgun): rounds go in one at a time; pulling the trigger with one in stops the reload and fires. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo")
+	bool bReloadOneByOne = false;
+
+	/** bReloadOneByOne: seconds before the first round goes in (bring the gun up to the loading port). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin=0, ClampMax=3, Units="s", EditCondition="bReloadOneByOne"))
+	float ReloadStartTime = 0.35f;
+
+	/** Spare rounds carried at the start. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin=0))
+	int32 StartingReserve = 0;
+
+	/** Most spare rounds the hero can carry for this gun. 0 = no limit and no tracking (reloads never run dry). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ammo", meta=(ClampMin=0))
+	int32 MaxReserve = 0;
+
+	/** Pellets per shot (12-gauge 00 buck: 9); each one is a simulated bullet with Bullet.Damage. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=1, ClampMax=16))
+	int32 Pellets = 1;
+
+	/** Cone half-angle the pellets spread in around the aimed (already spread) direction. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Ballistics", meta=(ClampMin=0, ClampMax=15, Units="Degrees"))
+	float PelletSpread = 0.0f;
+
+	/** Weapon dip / per-round jolt where there is no clip for it. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Animation")
+	FKochHandlingMotion Handling;
 
 	/** Seconds from the slot key to the first possible shot (raise from the hip/sling). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Handling", meta=(ClampMin=0, ClampMax=3, Units="s"))
@@ -170,6 +226,9 @@ public:
 
 	/** Seconds between rounds at RoundsPerMinute. */
 	float GetRefireInterval() const { return 60.0f / FMath::Max(RoundsPerMinute, 1.0f); }
+
+	/** Spare rounds are counted (MaxReserve set). */
+	bool HasLimitedReserve() const { return MaxReserve > 0; }
 
 	/** Zone factor of this weapon (1 when the zone is not listed). */
 	float GetZoneScale(EKochHitZone Zone) const;

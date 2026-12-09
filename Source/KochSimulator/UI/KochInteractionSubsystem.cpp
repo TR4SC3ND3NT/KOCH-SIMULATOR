@@ -133,4 +133,5 @@ void UKochInteractionSubsystem::Interact()
 		Widget->ShowSpeech(Enemy->GetDisplayName(), Line, 3.0f);
 	}
 	// Actors with a "Prompt:" tag handle the key themselves (Blueprint or other code listens for the interaction later).
+	OnInteract.Broadcast(Actor, UGameplayStatics::GetPlayerPawn(this, 0));
 }

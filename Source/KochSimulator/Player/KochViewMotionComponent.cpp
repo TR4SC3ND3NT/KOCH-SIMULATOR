@@ -45,6 +45,7 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 {
 	CurrentWeapon = Weapon;
 	bHasLastViewRotation = false;
+	HandlingTarget = FVector::ZeroVector;   // a reload cut short by a switch must not leave the next gun dipped
 
 	// after the controller has processed input, so a shot's jolt shows in the frame of the click
 	if (AController* Controller = Character ? Character->GetController() : nullptr)
@@ -54,6 +55,18 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 
 	// with no weapon the tick runs on until everything is back at rest
 	SetComponentTickEnabled(true);
+}
+
+void UKochViewMotionComponent::SetHandlingOffset(const FVector& OffsetCm, float Frequency)
+{
+	// clamped: the camera moves the same distance the other way, and beyond a few cm the world would be seen to shift
+	HandlingTarget = OffsetCm.BoundToCube(MaxHandlingOffset);
+	HandlingFrequency = FMath::Max(Frequency, 0.5f);
+}
+
+void UKochViewMotionComponent::AddHandlingJolt(const FVector& JoltCm)
+{
+	Handling = (Handling + JoltCm).BoundToCube(MaxHandlingOffset * 1.5f);
 }
 
 void UKochViewMotionComponent::NotifyFired(float KickCm)
@@ -124,11 +137,16 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	FMath::SpringDamper(Impulse.X, ImpulseRate.X, 0.0, 0.0, DeltaTime, ImpulseFrequency, 1.0f);
 	FMath::SpringDamper(Impulse.Y, ImpulseRate.Y, 0.0, 0.0, DeltaTime, ImpulseFrequency, 1.0f);
 
+	// handling (reload dip, round-in jolt, throw), critically damped toward its target
+	FMath::SpringDamper(Handling.X, HandlingRate.X, HandlingTarget.X, 0.0, DeltaTime, HandlingFrequency, 1.0f);
+	FMath::SpringDamper(Handling.Y, HandlingRate.Y, HandlingTarget.Y, 0.0, DeltaTime, HandlingFrequency, 1.0f);
+	FMath::SpringDamper(Handling.Z, HandlingRate.Z, HandlingTarget.Z, 0.0, DeltaTime, HandlingFrequency, 1.0f);
+
 	// where the weapon should appear to go, view space: X away from the eye, Y right, Z up
 	const FVector WeaponOffset(
-		-Impulse.X,
-		(BobSideNow - Sway.X) * Loose,
-		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath);
+		-Impulse.X + Handling.X,
+		(BobSideNow - Sway.X) * Loose + Handling.Y,
+		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath + Handling.Z);
 
 	// the camera goes the other way
 	FVector CameraOffset = -WeaponOffset * WeaponAlpha;
@@ -153,6 +171,7 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	{
 		WeaponAlpha = 0.0f;
 		Sway = SwayRate = Impulse = ImpulseRate = FVector2D::ZeroVector;
+		Handling = HandlingRate = HandlingTarget = FVector::ZeroVector;
 		Camera->SetRelativeLocation(RestLocation);
 		SetComponentTickEnabled(false);
 	}

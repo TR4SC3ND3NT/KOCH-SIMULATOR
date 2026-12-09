@@ -10,6 +10,16 @@ class AShooterWeapon;
 class UAnimMontage;
 struct FKochRecoilSpec;
 
+/** Stages of a reload, for procedural handling motion. */
+enum class EKochReloadStep : uint8
+{
+	Started,
+	/** One round pushed into a tube magazine. */
+	RoundIn,
+	/** Finished or cancelled. */
+	Ended
+};
+
 
 // This class does not need to be modified.
 UINTERFACE(MinimalAPI)
@@ -44,6 +54,12 @@ public:
 
 	/** Updates the weapon's HUD with the current ammo count */
 	virtual void UpdateWeaponHUD(int32 CurrentAmmo, int32 MagazineSize) = 0;
+
+	/** Spare rounds of the weapon changed (bLimited false: not counted). Default: none. */
+	virtual void UpdateReserveAmmo(const AShooterWeapon* Weapon, int32 Reserve, bool bLimited) {}
+
+	/** Reload progress, for handling motion. Default: none. */
+	virtual void OnWeaponReloadStep(const AShooterWeapon* Weapon, EKochReloadStep Step) {}
 
 	/** Calculates and returns the aim location for the weapon */
 	virtual FVector GetWeaponTargetLocation() = 0;
