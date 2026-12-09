@@ -49,7 +49,8 @@ def add_shot(seq, sub, cut_track, first, last, keys, focal):
     binding = sub.add_spawnable_from_class(seq, unreal.CineCameraActor)
     template = binding.get_object_template()
     if template:
-        cam = template.get_cine_camera_component()
+        # on a spawnable template the getter returns None in 5.8.4; the property holds the component
+        cam = template.get_cine_camera_component() or template.get_editor_property("camera_component")
         cam.set_editor_property("current_focal_length", focal)
         focus = cam.get_editor_property("focus_settings")
         focus.set_editor_property("focus_method", unreal.CameraFocusMethod.DISABLE)
