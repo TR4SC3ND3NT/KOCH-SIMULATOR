@@ -254,8 +254,9 @@ void AShooterWeapon::FireQueuedShot()
 {
 	bShotQueued = false;
 
-	// semi and burst fire the press even if the button is already up; auto only while it is held
-	if (bIsFiring || FireMode != EKochFireMode::Auto)
+	// player guns: semi and burst fire the press even if the button is already up; auto only while it is held.
+	// AI guns (no data) only while their holder still wants to shoot, as before.
+	if (bIsFiring || (WeaponData && FireMode != EKochFireMode::Auto))
 	{
 		Fire();
 	}
