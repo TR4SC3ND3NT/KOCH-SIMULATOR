@@ -1,27 +1,53 @@
 // KOCH prologue dialogue, played as subtitles by UKochInkDialogue (Source/KochSimulator/Narrative).
-// One knot per story event: "Gate.Refused" plays gate_refused (lower case, '.' becomes '_'). Events without a knot
-// play nothing. Lines run in order; choices are not supported yet.
-// Tags per line: #speaker:NAME (shown above the line), #dur:SECONDS (else reading time), #event:Story.Event (fired
-// when the line shows).
+// A knot named after a story event plays on that event ("Gate.Refused" -> gate_refused); UKochAnnouncerSubsystem plays
+// the PA and radio knots below on alert changes. The gate guard's own lines live in AKochGateEncounter (R3), so there
+// are no gate_* knots here (they would double the subtitles).
+// Tags per line: #speaker:NAME, #dur:SECONDS (else reading time), #event:Story.Event (fired when the line shows),
+// #pre:<sound> (plays first, e.g. pa_chime / radio_on), #sfx:<sound> (plays with the line),
+// #voice:<asset> (recorded line in /Game/KochSimulator/Audio/VO; skipped while it does not exist).
 // Every line is a TODO_LORE placeholder until the lore author writes it (docs/lore/open_questions.md #4).
 // Import into the editor: py "<repo>/Scripts/Unreal/story/import_ink.py"
 
 -> DONE
 
-=== gate_refused ===
-TODO_LORE: the turnstile refuses entry (the hero is wearing a mask). #speaker:TURNSTILE
-TODO_LORE: the guard steps out of the booth and calls the hero over. #speaker:GUARD
+// --- KOCH public address (campus speakers)
+
+=== pa_ambient ===
+{~ -> one | -> two | -> three}
+= one
+TODO_LORE: PA announcement, routine corporate notice. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_01
+-> DONE
+= two
+TODO_LORE: PA announcement, staff reminder. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_02
+-> DONE
+= three
+TODO_LORE: PA announcement, KOCH slogan or productivity message. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_03
 -> DONE
 
-=== gate_questioning ===
-TODO_LORE: the guard asks about the mask. #speaker:GUARD
-TODO_LORE: the guard's second question, getting suspicious. #speaker:GUARD
+=== pa_alarm ===
+TODO_LORE: PA alarm, intruder on the campus, staff stay inside. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Alarm_01
 -> DONE
 
-=== gate_failed ===
-TODO_LORE: the guard (or the turnstile) after a failed attempt. #speaker:GUARD
+=== pa_all_clear ===
+TODO_LORE: PA all clear, back to work. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_AllClear_01
 -> DONE
 
-=== alarm_raised ===
-TODO_LORE: KOCH PA alarm announcement. #speaker:KOCH PA
+// --- security radio (heard through the guards' handsets)
+
+=== radio_suspicious ===
+TODO_LORE: radio, a guard reports something odd. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Suspicious_01
+TODO_LORE: radio, control tells him to check it out. #speaker:RADIO #voice:VO_Radio_Suspicious_02
+-> DONE
+
+=== radio_alarm ===
+TODO_LORE: radio, control sends all units to the intruder. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Alarm_01
+-> DONE
+
+=== radio_search ===
+TODO_LORE: radio, lost him, sweep the area. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Search_01
+-> DONE
+
+=== radio_gate_check ===
+TODO_LORE: radio, control calls the gate guard and gets no answer. #speaker:RADIO #pre:radio_on #voice:VO_Radio_GateCheck_01
+TODO_LORE: radio, control again, more worried. #speaker:RADIO #voice:VO_Radio_GateCheck_02
 -> DONE
