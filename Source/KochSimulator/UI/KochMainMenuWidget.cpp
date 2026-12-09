@@ -2,6 +2,8 @@
 
 #include "UI/KochMainMenuWidget.h"
 #include "UI/KochMenuButton.h"
+#include "UI/KochCreditsWidget.h"
+#include "Components/Button.h"
 #include "UI/KochSettingsWidget.h"
 #include "UI/KochUISettings.h"
 #include "UI/KochUIStyle.h"
@@ -102,6 +104,7 @@ void UKochMainMenuWidget::NativeOnInitialized()
 	{
 		{ LOCTEXT("Play", "PLAY"), &UKochMainMenuWidget::HandlePlay },
 		{ LOCTEXT("Settings", "SETTINGS"), &UKochMainMenuWidget::HandleSettings },
+		{ LOCTEXT("Credits", "CREDITS"), &UKochMainMenuWidget::HandleCredits },
 		{ LOCTEXT("Quit", "QUIT"), &UKochMainMenuWidget::HandleQuit },
 	};
 	for (const TPair<FText, void (UKochMainMenuWidget::*)()>& Entry : Entries)
@@ -110,6 +113,10 @@ void UKochMainMenuWidget::NativeOnInitialized()
 		Button->Setup(Entry.Key, 34);
 		Button->OnClickedNative.AddUObject(this, Entry.Value);
 		Buttons->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
+		if (!FirstButton)
+		{
+			FirstButton = Button;
+		}
 	}
 
 	// loading plate (Play): stays on the last frame while the campus map loads
@@ -161,7 +168,7 @@ void UKochMainMenuWidget::HandleSettings()
 	Settings = CreateWidget<UKochSettingsWidget>(GetOwningPlayer(), UKochSettingsWidget::StaticClass());
 	Settings->OnClosed.AddUObject(this, &UKochMainMenuWidget::HandleSettingsClosed);
 	Settings->AddToViewport(10);
-	Settings->SetKeyboardFocus();
+	Settings->FocusFirst();
 	Buttons->SetVisibility(ESlateVisibility::Hidden);
 }
 
@@ -173,7 +180,7 @@ void UKochMainMenuWidget::HandleSettingsClosed()
 		Settings = nullptr;
 	}
 	Buttons->SetVisibility(ESlateVisibility::Visible);
-	SetKeyboardFocus();
+	FocusDefault();
 }
 
 void UKochMainMenuWidget::HandleQuit()
@@ -182,3 +189,33 @@ void UKochMainMenuWidget::HandleQuit()
 }
 
 #undef LOCTEXT_NAMESPACE
+
+void UKochMainMenuWidget::FocusDefault()
+{
+	if (FirstButton && FirstButton->GetButton())
+	{
+		FirstButton->GetButton()->SetKeyboardFocus();
+	}
+}
+
+void UKochMainMenuWidget::HandleCredits()
+{
+	if (Credits)
+	{
+		return;
+	}
+	Credits = CreateWidget<UKochCreditsWidget>(GetOwningPlayer(), UKochCreditsWidget::StaticClass());
+	Credits->OnFinished.AddUObject(this, &UKochMainMenuWidget::HandleCreditsClosed);
+	Credits->AddToViewport(10);
+	Credits->SetKeyboardFocus();
+}
+
+void UKochMainMenuWidget::HandleCreditsClosed()
+{
+	if (Credits)
+	{
+		Credits->RemoveFromParent();
+		Credits = nullptr;
+	}
+	FocusDefault();
+}

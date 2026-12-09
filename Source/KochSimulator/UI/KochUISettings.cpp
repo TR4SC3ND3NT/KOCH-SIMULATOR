@@ -16,4 +16,6 @@ UKochUISettings::UKochUISettings()
 	NarrativeSounds.Add(TEXT("radio_off"), TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Audio/Narrative/S_Radio_Off.S_Radio_Off"))));
 	VoiceFolder.Path = TEXT("/Game/KochSimulator/Audio/VO");
 	OpeningSequence = TSoftObjectPtr<UObject>(FSoftObjectPath(TEXT("/Game/KochSimulator/Narrative/LS_Opening.LS_Opening")));
+	UIHoverSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Audio/Narrative/S_UI_Hover.S_UI_Hover")));
+	UIClickSound = TSoftObjectPtr<USoundBase>(FSoftObjectPath(TEXT("/Game/KochSimulator/Audio/Narrative/S_UI_Click.S_UI_Click")));
 }

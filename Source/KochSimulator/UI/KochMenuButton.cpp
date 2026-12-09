@@ -52,17 +52,45 @@ void UKochMenuButton::Setup(const FText& InLabel, int32 FontSize)
 
 void UKochMenuButton::HandleClicked()
 {
+	KochUI::PlayUISound(this, true);
 	OnClickedNative.Broadcast();
 }
 
 void UKochMenuButton::HandleHovered()
 {
-	Bar->SetRenderOpacity(1.0f);
-	Label->SetColorAndOpacity(FSlateColor(KochUI::Amber));
+	bHovered = true;
+	KochUI::PlayUISound(this, false);
+	SetLit(true);
 }
 
 void UKochMenuButton::HandleUnhovered()
 {
-	Bar->SetRenderOpacity(0.0f);
-	Label->SetColorAndOpacity(FSlateColor(KochUI::Text));
+	bHovered = false;
+	SetLit(bFocused);
+}
+
+// keyboard / gamepad focus lights the button like a hover, so menus can be used without a mouse
+void UKochMenuButton::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	if (!bFocused && !bHovered && InFocusEvent.GetCause() == EFocusCause::Navigation)
+	{
+		KochUI::PlayUISound(this, false);
+	}
+	// a mouse click also focuses the button; only keyboard / gamepad focus keeps it lit
+	bFocused = InFocusEvent.GetCause() != EFocusCause::Mouse;
+	SetLit(bFocused || bHovered);
+}
+
+void UKochMenuButton::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnRemovedFromFocusPath(InFocusEvent);
+	bFocused = false;
+	SetLit(bHovered);
+}
+
+void UKochMenuButton::SetLit(bool bLit)
+{
+	Bar->SetRenderOpacity(bLit ? 1.0f : 0.0f);
+	Label->SetColorAndOpacity(FSlateColor(bLit ? KochUI::Amber : KochUI::Text));
 }

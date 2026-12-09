@@ -58,4 +58,11 @@ public:
 	/** Opening scene played before the prologue (skippable); without it the intro card shows instead. */
 	UPROPERTY(Config, EditAnywhere, Category = "Story", meta = (AllowedClasses = "/Script/LevelSequence.LevelSequence"))
 	TSoftObjectPtr<UObject> OpeningSequence;
+
+	/** Menu hover and click sounds (Effects volume). */
+	UPROPERTY(Config, EditAnywhere, Category = "Menu")
+	TSoftObjectPtr<USoundBase> UIHoverSound;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Menu")
+	TSoftObjectPtr<USoundBase> UIClickSound;
 };

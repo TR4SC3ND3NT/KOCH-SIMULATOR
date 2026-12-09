@@ -278,6 +278,12 @@ void UKochHUDWidget::HandleSubtitle(const FText& Speaker, const FText& Line, flo
 	{
 		return;
 	}
+	// subtitle size setting: small / medium / large
+	static const int32 LineSizes[] = { 18, 22, 28 };
+	static const int32 SpeakerSizes[] = { 15, 17, 21 };
+	const int32 Size = UKochGameUserSettings::Get()->GetSubtitleSize();
+	SubtitleLine->SetFont(KochUI::Font("Regular", LineSizes[Size]));
+	SubtitleSpeaker->SetFont(KochUI::Font("BoldCondensed", SpeakerSizes[Size], 200));
 	SubtitleSpeaker->SetText(Speaker);
 	SubtitleSpeaker->SetVisibility(Speaker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	SubtitleLine->SetText(Line);

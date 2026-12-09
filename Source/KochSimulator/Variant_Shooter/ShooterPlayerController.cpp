@@ -28,6 +28,7 @@
 #include "UI/KochPauseMenuWidget.h"
 #include "UI/KochUISettings.h"
 #include "UI/KochOpeningWidget.h"
+#include "UI/KochCreditsWidget.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
@@ -398,6 +399,7 @@ void AShooterPlayerController::OpenPauseMenu()
 	Mode.SetHideCursorDuringCapture(false);
 	SetInputMode(Mode);
 	SetShowMouseCursor(true);
+	PauseMenu->FocusDefault();
 
 	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
 	{
@@ -469,13 +471,19 @@ void AShooterPlayerController::OnStoryCardFinished()
 	}
 	Card->RemoveFromParent();
 	Card = nullptr;
-	SetPause(false);
 
 	if (ShownCard == EKochStoryCard::PrologueEnd)
 	{
-		ReturnToMainMenu();
+		// end card -> credits (still paused, input stays with the UI) -> main menu
+		UKochCreditsWidget* Credits = CreateWidget<UKochCreditsWidget>(this, UKochCreditsWidget::StaticClass());
+		Credits->OnFinished.AddUObject(this, &AShooterPlayerController::ReturnToMainMenu);
+		Credits->AddToPlayerScreen(50);
+		FInputModeUIOnly Mode;
+		Mode.SetWidgetToFocus(Credits->TakeWidget());
+		SetInputMode(Mode);
 		return;
 	}
+	SetPause(false);
 	RestoreGameInput();
 	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
 	{

@@ -1,6 +1,6 @@
-# UE 5.8 editor script (R4 story): synthesises the placeholder PA chime and radio squelch clips (no recordings, no
-# licences) and imports them to /Game/KochSimulator/Audio/Narrative as S_PA_Chime, S_Radio_On, S_Radio_Off with the
-# SC_Voice sound class (Dialogue volume). UKochUISettings::NarrativeSounds points at them; Ink lines use #pre:pa_chime.
+# UE 5.8 editor script (R4 story): synthesises the placeholder PA chime, radio squelch and menu clips (no recordings, no
+# licences) and imports them to /Game/KochSimulator/Audio/Narrative: S_PA_Chime, S_Radio_On, S_Radio_Off (sound class
+# SC_Voice = Dialogue volume) and S_UI_Hover, S_UI_Click (Effects). UKochUISettings points at them; Ink uses #pre:pa_chime.
 # Idempotent (re-import). Replace with recorded/licensed sounds later by importing over the same names.
 # Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/story/make_narrative_sounds.py"
 import math
@@ -71,7 +71,21 @@ def squelch(seconds, click_at_end):
     return out
 
 
-def import_sound(name, samples):
+def ui_tick(freq, seconds, decay, body):
+    # menu hover / click: a short damped sine tick plus a low body thump for the click
+    n = int(RATE * seconds)
+    out = []
+    for i in range(n):
+        t = i / RATE
+        attack = min(1.0, t / 0.0015)
+        s = attack * math.sin(2 * math.pi * freq * t) * math.exp(-t * decay)
+        if body:
+            s += 0.8 * attack * math.sin(2 * math.pi * 140.0 * t) * math.exp(-t * 45.0)
+        out.append(s)
+    return out
+
+
+def import_sound(name, samples, sound_class=VOICE_CLASS):
     path = os.path.join(tempfile.gettempdir(), name + ".wav")
     write_wav(path, samples)
     task = unreal.AssetImportTask()
@@ -86,9 +100,10 @@ def import_sound(name, samples):
     if not sound:
         unreal.log_error(f"make_narrative_sounds: import of {name} failed")
         return
-    voice = unreal.EditorAssetLibrary.load_asset(VOICE_CLASS)
-    if voice:
-        sound.set_editor_property("sound_class_object", voice)
+    if sound_class:
+        cls = unreal.EditorAssetLibrary.load_asset(sound_class)
+        if cls:
+            sound.set_editor_property("sound_class_object", cls)
     unreal.EditorAssetLibrary.save_loaded_asset(sound, False)
     unreal.log(f"make_narrative_sounds: {DEST}/{name}")
 
@@ -97,6 +112,9 @@ def main():
     import_sound("S_PA_Chime", pa_chime())
     import_sound("S_Radio_On", squelch(0.22, False))
     import_sound("S_Radio_Off", squelch(0.28, True))
+    # menu sounds use the default sound class (Effects volume)
+    import_sound("S_UI_Hover", ui_tick(2600.0, 0.035, 160.0, False), None)
+    import_sound("S_UI_Click", ui_tick(1900.0, 0.08, 70.0, True), None)
 
 
 main()
