@@ -25,6 +25,7 @@ void UKochSettingRow::NativeOnInitialized()
 	Root->SetBrush(KochUI::Brush(FLinearColor(1.0f, 1.0f, 1.0f, 0.03f), 2.0f));
 	Root->SetPadding(FMargin(16.0f, 6.0f));
 	WidgetTree->RootWidget = Root;
+	RowPlate = Root;
 
 	UHorizontalBox* Row = WidgetTree->ConstructWidget<UHorizontalBox>();
 	Root->SetContent(Row);
@@ -93,6 +94,7 @@ void UKochSettingRow::InitSlider(const FText& Label, float Min, float Max, float
 	Slider->SetMinValue(Min);
 	Slider->SetMaxValue(Max);
 	Slider->SetStepSize(StepSize);
+	SliderStep = StepSize;
 	Slider->SetSliderBarColor(FLinearColor(1.0f, 1.0f, 1.0f, 0.25f));
 	Slider->SetSliderHandleColor(KochUI::Amber);
 	Slider->OnValueChanged.AddDynamic(this, &UKochSettingRow::HandleSlider);
@@ -155,11 +157,13 @@ void UKochSettingRow::Step(int32 Delta)
 
 void UKochSettingRow::HandlePrev()
 {
+	KochUI::PlayUISound(this, true);
 	Step(-1);
 }
 
 void UKochSettingRow::HandleNext()
 {
+	KochUI::PlayUISound(this, true);
 	Step(1);
 }
 
@@ -169,5 +173,53 @@ void UKochSettingRow::HandleSlider(float Value)
 	if (OnSlider)
 	{
 		OnSlider(Value);
+	}
+}
+
+// keyboard / gamepad: Up/Down move between rows (Slate navigation), Left/Right change the focused row's value
+FReply UKochSettingRow::NativeOnKeyDown(const FGeometry& InGeometry, const FKeyEvent& InKeyEvent)
+{
+	const FKey Key = InKeyEvent.GetKey();
+	const int32 Delta = (Key == EKeys::Left || Key == EKeys::Gamepad_DPad_Left || Key == EKeys::A) ? -1
+		: (Key == EKeys::Right || Key == EKeys::Gamepad_DPad_Right || Key == EKeys::D) ? 1 : 0;
+	if (Delta == 0)
+	{
+		return Super::NativeOnKeyDown(InGeometry, InKeyEvent);
+	}
+	if (Slider)
+	{
+		const float Value = FMath::Clamp(Slider->GetValue() + Delta * SliderStep, Slider->GetMinValue(), Slider->GetMaxValue());
+		Slider->SetValue(Value);
+		HandleSlider(Value);
+	}
+	else
+	{
+		Step(Delta);
+		KochUI::PlayUISound(this, true);
+	}
+	return FReply::Handled();
+}
+
+void UKochSettingRow::NativeOnAddedToFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnAddedToFocusPath(InFocusEvent);
+	RowPlate->SetBrushColor(KochUI::Amber.CopyWithNewOpacity(0.12f));
+}
+
+void UKochSettingRow::NativeOnRemovedFromFocusPath(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnRemovedFromFocusPath(InFocusEvent);
+	RowPlate->SetBrushColor(FLinearColor(1.0f, 1.0f, 1.0f, 0.03f));
+}
+
+void UKochSettingRow::FocusValue()
+{
+	if (Slider)
+	{
+		Slider->SetKeyboardFocus();
+	}
+	else if (NextButton)
+	{
+		NextButton->SetKeyboardFocus();
 	}
 }

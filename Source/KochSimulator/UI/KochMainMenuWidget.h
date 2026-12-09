@@ -1,4 +1,4 @@
-// Main menu (L_MainMenu): KOCH wordmark over a slow-drifting campus still, Play / Settings / Quit, a loading plate.
+// Main menu (L_MainMenu): KOCH wordmark over a slow-drifting campus still, Play / Settings / Credits / Quit, a loading plate.
 // Built in C++; created by AKochMenuPlayerController. Owner: R4 UI.
 
 #pragma once
@@ -17,6 +17,10 @@ class KOCHSIMULATOR_API UKochMainMenuWidget : public UUserWidget
 {
 	GENERATED_BODY()
 
+public:
+	/** Keyboard / gamepad focus on Play. */
+	void FocusDefault();
+
 protected:
 	virtual void NativeOnInitialized() override;
 	virtual void NativeConstruct() override;
@@ -26,6 +30,8 @@ private:
 	void HandlePlay();
 	void HandleSettings();
 	void HandleQuit();
+	void HandleCredits();
+	void HandleCreditsClosed();
 	void HandleSettingsClosed();
 	void OpenPrologue();
 
@@ -40,6 +46,12 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UKochSettingsWidget> Settings;
+
+	UPROPERTY()
+	TObjectPtr<class UKochCreditsWidget> Credits;
+
+	UPROPERTY()
+	TObjectPtr<class UKochMenuButton> FirstButton;
 
 	/** Seconds since the menu opened; drives the backdrop drift. */
 	float DriftTime = 0.0f;

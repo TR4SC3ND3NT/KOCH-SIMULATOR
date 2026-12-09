@@ -30,4 +30,5 @@ void AKochMenuPlayerController::BeginPlay()
 	Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
 	SetInputMode(Mode);
 	SetShowMouseCursor(true);
+	Menu->FocusDefault(); // keyboard and gamepad start on Play
 }

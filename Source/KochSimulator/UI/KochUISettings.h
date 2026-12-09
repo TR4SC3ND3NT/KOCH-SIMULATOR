@@ -6,11 +6,13 @@
 
 #include "CoreMinimal.h"
 #include "Engine/DeveloperSettings.h"
+#include "Engine/EngineTypes.h"
 #include "KochUISettings.generated.h"
 
 class UWorld;
 class UTexture2D;
 class USoundClass;
+class USoundBase;
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "KOCH UI"))
 class KOCHSIMULATOR_API UKochUISettings : public UDeveloperSettings
@@ -44,4 +46,23 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Audio")
 	TSoftObjectPtr<USoundClass> VoiceSoundClass;
+
+	/** Sounds Ink lines name with #sfx:<name> / #pre:<name> (PA chime, radio squelch). */
+	UPROPERTY(Config, EditAnywhere, Category = "Story")
+	TMap<FName, TSoftObjectPtr<USoundBase>> NarrativeSounds;
+
+	/** Recorded lines named by #voice:<asset> live here (/Game/.../VO/<asset>); missing ones are skipped. */
+	UPROPERTY(Config, EditAnywhere, Category = "Story", meta = (ContentDir))
+	FDirectoryPath VoiceFolder;
+
+	/** Opening scene played before the prologue (skippable); without it the intro card shows instead. */
+	UPROPERTY(Config, EditAnywhere, Category = "Story", meta = (AllowedClasses = "/Script/LevelSequence.LevelSequence"))
+	TSoftObjectPtr<UObject> OpeningSequence;
+
+	/** Menu hover and click sounds (Effects volume). */
+	UPROPERTY(Config, EditAnywhere, Category = "Menu")
+	TSoftObjectPtr<USoundBase> UIHoverSound;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Menu")
+	TSoftObjectPtr<USoundBase> UIClickSound;
 };

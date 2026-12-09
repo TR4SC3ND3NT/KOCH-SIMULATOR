@@ -2,6 +2,7 @@
 
 #include "UI/KochPauseMenuWidget.h"
 #include "UI/KochMenuButton.h"
+#include "Components/Button.h"
 #include "UI/KochSettingsWidget.h"
 #include "UI/KochUIStyle.h"
 #include "Narrative/KochNarrativeSubsystem.h"
@@ -72,6 +73,10 @@ void UKochPauseMenuWidget::NativeOnInitialized()
 		default: Button->OnClickedNative.AddUObject(this, &UKochPauseMenuWidget::HandleQuit); break;
 		}
 		Column->AddChildToVerticalBox(Button)->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 4.0f));
+		if (!FirstButton)
+		{
+			FirstButton = Button;
+		}
 	}
 }
 
@@ -102,7 +107,7 @@ void UKochPauseMenuWidget::HandleSettings()
 	Settings = CreateWidget<UKochSettingsWidget>(GetOwningPlayer(), UKochSettingsWidget::StaticClass());
 	Settings->OnClosed.AddUObject(this, &UKochPauseMenuWidget::HandleSettingsClosed);
 	Settings->AddToPlayerScreen(30);
-	Settings->SetKeyboardFocus();
+	Settings->FocusFirst();
 	Column->SetVisibility(ESlateVisibility::Hidden);
 }
 
@@ -114,7 +119,7 @@ void UKochPauseMenuWidget::HandleSettingsClosed()
 		Settings = nullptr;
 	}
 	Column->SetVisibility(ESlateVisibility::Visible);
-	SetKeyboardFocus();
+	FocusDefault();
 }
 
 void UKochPauseMenuWidget::HandleQuit()
@@ -123,3 +128,11 @@ void UKochPauseMenuWidget::HandleQuit()
 }
 
 #undef LOCTEXT_NAMESPACE
+
+void UKochPauseMenuWidget::FocusDefault()
+{
+	if (FirstButton && FirstButton->GetButton())
+	{
+		FirstButton->GetButton()->SetKeyboardFocus();
+	}
+}

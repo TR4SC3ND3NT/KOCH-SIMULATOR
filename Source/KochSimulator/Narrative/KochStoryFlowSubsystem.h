@@ -31,6 +31,12 @@ public:
 	/** True on the prologue map. */
 	bool IsActive() const { return bActive; }
 
+	/** True if World is the prologue map (UKochUISettings::PrologueMap). */
+	static bool IsPrologueWorld(const UWorld& World);
+
+	/** Ink dialogue of the prologue (null off the prologue map). */
+	UKochInkDialogue* GetDialogue() const { return Dialogue; }
+
 	/** True once per map load while the intro card is due (false with koch.SkipIntro 1). */
 	bool ConsumeIntro();
 

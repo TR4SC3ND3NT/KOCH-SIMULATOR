@@ -10,6 +10,7 @@
 #include "Components/CanvasPanelSlot.h"
 #include "Components/HorizontalBox.h"
 #include "Components/HorizontalBoxSlot.h"
+#include "Components/Overlay.h"
 #include "Components/ProgressBar.h"
 #include "Components/SizeBox.h"
 #include "Components/TextBlock.h"
@@ -24,6 +25,8 @@ namespace
 {
 	constexpr float HudFadeStep = 1.0f / 30.0f;   // s; the fade timer only runs while something fades
 	constexpr float HudLowHealth = 0.3f;          // fraction where the bar turns red
+	constexpr float HudBossChipHold = 0.5f;       // s the boss damage trail waits
+	constexpr float HudBossChipDrain = 0.6f;      // fraction per s the trail drains
 	const FLinearColor HudSearchOrange(FColor(255, 122, 28));
 
 	UCanvasPanelSlot* HudPlace(UCanvasPanel* Canvas, UWidget* Widget, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
@@ -157,6 +160,39 @@ void UKochHUDWidget::NativeOnInitialized()
 		HudPlace(Canvas, Row, FAnchors(1.0f, 1.0f), FVector2D(1.0, 1.0), FVector2D(-48.0, -36.0));
 	}
 
+	// --- boss bar, top centre under the objective: NAME / chip + fill
+	{
+		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
+		BossNameText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("BoldCondensed", 18, 250), KochUI::Text);
+		Column->AddChildToVerticalBox(BossNameText)->SetHorizontalAlignment(HAlign_Center);
+
+		FProgressBarStyle BarStyle;
+		BarStyle.SetBackgroundImage(KochUI::Brush(FLinearColor(0.0f, 0.0f, 0.0f, 0.55f), 1.0f));
+		BarStyle.SetFillImage(KochUI::Brush(FLinearColor::White, 1.0f));
+		FProgressBarStyle ChipStyle = BarStyle;
+		ChipStyle.SetBackgroundImage(KochUI::Brush(FLinearColor::Transparent));
+
+		UOverlay* Bars = WidgetTree->ConstructWidget<UOverlay>();
+		BossChipBar = WidgetTree->ConstructWidget<UProgressBar>();
+		BossChipBar->SetWidgetStyle(BarStyle);
+		BossChipBar->SetFillColorAndOpacity(FLinearColor(1.0f, 0.9f, 0.8f, 0.75f));
+		Bars->AddChildToOverlay(BossChipBar);
+		BossBar = WidgetTree->ConstructWidget<UProgressBar>();
+		BossBar->SetWidgetStyle(ChipStyle);
+		BossBar->SetFillColorAndOpacity(KochUI::Danger);
+		Bars->AddChildToOverlay(BossBar);
+
+		USizeBox* BarSize = WidgetTree->ConstructWidget<USizeBox>();
+		BarSize->SetWidthOverride(620.0f);
+		BarSize->SetHeightOverride(10.0f);
+		BarSize->SetContent(Bars);
+		Column->AddChildToVerticalBox(BarSize)->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 0.0f));
+
+		BossBlock = Column;
+		BossBlock->SetVisibility(ESlateVisibility::Collapsed);
+		HudPlace(Canvas, Column, FAnchors(0.5f, 0.0f), FVector2D(0.5, 0.0), FVector2D(0.0, 150.0));
+	}
+
 	// --- death screen
 	{
 		DeathPlate = WidgetTree->ConstructWidget<UBorder>();
@@ -188,6 +224,7 @@ void UKochHUDWidget::NativeConstruct()
 	{
 		Narrative->OnObjectiveChanged.AddUniqueDynamic(this, &UKochHUDWidget::HandleObjective);
 		Narrative->OnSubtitle.AddUniqueDynamic(this, &UKochHUDWidget::HandleSubtitle);
+		Narrative->OnBossHealthChanged.AddUniqueDynamic(this, &UKochHUDWidget::HandleBossHealth);
 		if (!Narrative->GetObjective().IsEmpty())
 		{
 			HandleObjective(Narrative->GetObjective());
@@ -210,6 +247,7 @@ void UKochHUDWidget::NativeDestruct()
 	{
 		Narrative->OnObjectiveChanged.RemoveDynamic(this, &UKochHUDWidget::HandleObjective);
 		Narrative->OnSubtitle.RemoveDynamic(this, &UKochHUDWidget::HandleSubtitle);
+		Narrative->OnBossHealthChanged.RemoveDynamic(this, &UKochHUDWidget::HandleBossHealth);
 	}
 	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
 	{
@@ -240,12 +278,79 @@ void UKochHUDWidget::HandleSubtitle(const FText& Speaker, const FText& Line, flo
 	{
 		return;
 	}
+	// subtitle size setting: small / medium / large
+	static const int32 LineSizes[] = { 18, 22, 28 };
+	static const int32 SpeakerSizes[] = { 15, 17, 21 };
+	const int32 Size = UKochGameUserSettings::Get()->GetSubtitleSize();
+	SubtitleLine->SetFont(KochUI::Font("Regular", LineSizes[Size]));
+	SubtitleSpeaker->SetFont(KochUI::Font("BoldCondensed", SpeakerSizes[Size], 200));
 	SubtitleSpeaker->SetText(Speaker);
 	SubtitleSpeaker->SetVisibility(Speaker.IsEmpty() ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
 	SubtitleLine->SetText(Line);
 	SubtitlePlate->SetVisibility(ESlateVisibility::HitTestInvisible);
 	SubtitlePlate->SetRenderOpacity(1.0f);
 	GetWorld()->GetTimerManager().SetTimer(SubtitleTimer, this, &UKochHUDWidget::HideSubtitle, FMath::Max(Seconds, 0.5f), false);
+}
+
+void UKochHUDWidget::HandleBossHealth(const FText& BossName, float Fraction)
+{
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	if (Fraction < 0.0f)
+	{
+		HideBoss();
+		return;
+	}
+	Timers.ClearTimer(BossHideTimer);
+	if (BossBlock->GetVisibility() == ESlateVisibility::Collapsed)
+	{
+		// a new fight: the bar fills in from the current value
+		BossChip = Fraction;
+		BossBlock->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Fade(BossBlock, 0.0f, 1.0f, 0.6f);
+	}
+	BossNameText->SetText(BossName);
+	BossFraction = Fraction;
+	BossBar->SetPercent(Fraction);
+	if (BossChip > Fraction)
+	{
+		BossChipHold = HudBossChipHold;
+		if (!Timers.IsTimerActive(BossChipTimer))
+		{
+			Timers.SetTimer(BossChipTimer, this, &UKochHUDWidget::StepBossChip, HudFadeStep, true);
+		}
+	}
+	else
+	{
+		BossChip = Fraction; // healing: no trail
+	}
+	BossChipBar->SetPercent(BossChip);
+	if (Fraction <= 0.0f)
+	{
+		Timers.SetTimer(BossHideTimer, this, &UKochHUDWidget::HideBoss, 3.0f, false);
+	}
+}
+
+void UKochHUDWidget::StepBossChip()
+{
+	if (BossChipHold > 0.0f)
+	{
+		BossChipHold -= HudFadeStep;
+		return;
+	}
+	BossChip = FMath::Max(BossFraction, BossChip - HudBossChipDrain * HudFadeStep);
+	BossChipBar->SetPercent(BossChip);
+	if (BossChip <= BossFraction)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(BossChipTimer);
+	}
+}
+
+void UKochHUDWidget::HideBoss()
+{
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
+	Timers.ClearTimer(BossChipTimer);
+	Timers.ClearTimer(BossHideTimer);
+	BossBlock->SetVisibility(ESlateVisibility::Collapsed);
 }
 
 void UKochHUDWidget::HideSubtitle()

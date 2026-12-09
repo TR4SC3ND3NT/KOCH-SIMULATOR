@@ -1,5 +1,6 @@
 // Interaction prompt logic: looks where the player looks and shows "E  <action>" for what can be used, and runs it on E.
-// What can be used: a passive KOCH staff member (talk), or any actor tagged "Prompt:<text>". The speech lines are
+// What can be used: a passive KOCH staff member (talk), an IKochInteractable (documents), or any actor tagged
+// "Prompt:<text>". The speech lines are
 // placeholders until the guard dialogue (Ink) exists. Used by AShooterPlayerController (key E) and the HUD widget.
 
 #pragma once
