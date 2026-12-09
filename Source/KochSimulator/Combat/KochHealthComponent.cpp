@@ -3,6 +3,7 @@
 #include "Combat/KochHealthComponent.h"
 #include "Components/SkinnedMeshComponent.h"
 #include "Engine/DamageEvents.h"
+#include "Weapons/KochWeaponData.h"
 
 UKochHealthComponent::UKochHealthComponent()
 {
@@ -53,7 +54,7 @@ float UKochHealthComponent::HandleDamage(float Damage, const FDamageEvent& Damag
 	}
 
 	const float* Multiplier = ZoneDamageMultipliers.Find(Info.Zone);
-	Info.Damage = Damage * (Multiplier ? *Multiplier : 1.0f);
+	Info.Damage = Damage * (Multiplier ? *Multiplier : 1.0f) * UKochWeaponData::GetZoneDamageScale(EventInstigator, Info.Zone); // times the shooter's weapon zone factor
 
 	Health = FMath::Max(Health - Info.Damage, 0.0f);
 	bDead = Health <= 0.0f;

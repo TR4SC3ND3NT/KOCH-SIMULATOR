@@ -30,8 +30,8 @@ public:
 	/** Weapon in hand (null: none or holstered). Motion runs only with a weapon out, then blends back to rest. */
 	void SetWeapon(AShooterWeapon* Weapon);
 
-	/** A shot was fired: the weapon jolts back toward the eye. */
-	void NotifyFired();
+	/** A shot was fired: the weapon jolts back toward the eye by KickCm (negative: FireKick). */
+	void NotifyFired(float KickCm = -1.0f);
 
 	/** Ticks while a weapon is out or an offset is still settling; after the first-person rig so its sockets are current. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;

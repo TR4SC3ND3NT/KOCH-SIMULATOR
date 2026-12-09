@@ -23,6 +23,7 @@
 #include "Sound/SoundBase.h"
 #include "Combat/KochBallisticsSubsystem.h"
 #include "Components/PointLightComponent.h"
+#include "Weapons/KochGunAudio.h"
 
 AShooterWeapon::AShooterWeapon()
 {
@@ -68,6 +69,9 @@ void AShooterWeapon::BeginPlay()
 	// cast the weapon owner
 	WeaponOwner = Cast<IShooterWeaponHolder>(GetOwner());
 	PawnOwner = Cast<APawn>(GetOwner());
+
+	// data-driven guns take their values from the data asset; the rest keep their Blueprint values
+	ApplyWeaponData();
 
 	// fill the first ammo clip
 	CurrentBullets = MagazineSize;
@@ -122,8 +126,12 @@ void AShooterWeapon::ActivateWeapon(const FName& OwnerTag)
 
 void AShooterWeapon::DeactivateWeapon()
 {
-	// ensure we're no longer firing this weapon while deactivated; a holstered weapon drops its reload
+	// ensure we're no longer firing this weapon while deactivated; a holstered weapon drops its reload, burst and queued shot
 	StopFiring();
+	bShotQueued = false;
+	BurstShotsLeft = 0;
+	bRefireLooping = false;
+	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
 	GetWorld()->GetTimerManager().ClearTimer(ReloadTimer);
 	bReloading = false;
 
@@ -134,28 +142,98 @@ void AShooterWeapon::DeactivateWeapon()
 	WeaponOwner->OnWeaponDeactivated(this);
 }
 
+void AShooterWeapon::ApplyWeaponData()
+{
+	if (!WeaponData)
+	{
+		FireMode = bFullAuto ? EKochFireMode::Auto : EKochFireMode::Semi;
+		return;
+	}
+
+	const UKochWeaponData& Data = *WeaponData;
+	MagazineSize = Data.MagazineSize;
+	ReloadTime = Data.ReloadTime;
+	RefireRate = Data.GetRefireInterval();
+	BurstCount = Data.BurstCount;
+	bUseBallistics = true;
+	BulletSpec = Data.Bullet;
+	Recoil = Data.Recoil;
+	AimVariance = Data.HipSpread;
+	ShotLoudness = Data.ShotLoudness;
+	ShotNoiseRange = Data.ShotNoiseRange;
+
+	// empty asset fields keep what the Blueprint has
+	if (Data.Sounds.Reload) { ReloadSound = Data.Sounds.Reload; }
+	if (Data.FireMontage) { FiringMontage = Data.FireMontage; }
+	if (Data.ReloadMontage) { ReloadMontage = Data.ReloadMontage; }
+	if (Data.FirstPersonAnimClass) { FirstPersonAnimInstanceClass = Data.FirstPersonAnimClass; }
+	if (Data.ThirdPersonAnimClass) { ThirdPersonAnimInstanceClass = Data.ThirdPersonAnimClass; }
+	if (Data.KillFeedIcon) { KillFeedIcon = Data.KillFeedIcon; }
+
+	FireModeIndex = 0;
+	FireMode = Data.FireModes.Num() > 0 ? Data.FireModes[0] : (bFullAuto ? EKochFireMode::Auto : EKochFireMode::Semi);
+	bFullAuto = FireMode == EKochFireMode::Auto;
+}
+
+bool AShooterWeapon::CycleFireMode()
+{
+	if (!WeaponData || WeaponData->FireModes.Num() < 2)
+	{
+		return false;
+	}
+
+	// the selector is moved with the trigger released
+	StopFiring();
+	FireModeIndex = (FireModeIndex + 1) % WeaponData->FireModes.Num();
+	FireMode = WeaponData->FireModes[FireModeIndex];
+	bFullAuto = FireMode == EKochFireMode::Auto;
+	PlayHandlingSound(WeaponData->Sounds.Selector);
+	return true;
+}
+
+void AShooterWeapon::PlayHandlingSound(USoundBase* Sound) const
+{
+	if (Sound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, ThirdPersonMesh->GetComponentLocation(), FRotator::ZeroRotator,
+			1.0f, 1.0f, 0.0f, nullptr, nullptr, PawnOwner);
+	}
+}
+
 void AShooterWeapon::StartFiring()
 {
 	// raise the firing flag
 	bIsFiring = true;
 
-	// check how much time has passed since we last shot
-	// this may be under the refire rate if the weapon shoots slow enough and the player is spamming the trigger
-	const float TimeSinceLastShot = GetWorld()->GetTimeSeconds() - TimeOfLastShot;
-
-	if (TimeSinceLastShot > RefireRate)
+	// no round to fire: the hammer falls on nothing. Every press is heard; the reload is already running or starts now.
+	if (bReloading || CurrentBullets <= 0)
 	{
-		// fire the weapon right away
-		Fire();
-
-	} else {
-
-		// if we're full auto, schedule the next shot
-		if (bFullAuto)
+		if (WeaponData)
 		{
-			GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, TimeSinceLastShot, false);
+			PlayHandlingSound(WeaponData->Sounds.DryFire);
 		}
+		StartReload();
+		return;
+	}
 
+	// a burst in progress finishes as it is; a new pull starts the next one
+	if (BurstShotsLeft > 0)
+	{
+		return;
+	}
+	BurstShotsLeft = FireMode == EKochFireMode::Burst ? BurstCount : 0;
+
+	// on the press frame if the bolt is back; a press inside the cyclic interval waits for it instead of being lost
+	const float Wait = RefireRate - (GetWorld()->GetTimeSeconds() - TimeOfLastShot);
+	if (Wait <= 0.0f)
+	{
+		Fire();
+	}
+	else if (!bShotQueued)
+	{
+		bShotQueued = true;
+		bRefireLooping = false;
+		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireQueuedShot, Wait, false);
 	}
 }
 
@@ -164,25 +242,45 @@ void AShooterWeapon::StopFiring()
 	// lower the firing flag
 	bIsFiring = false;
 
-	// clear the refire timer
-	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
+	// a queued press and a running burst still complete; full auto stops with the trigger
+	if (!bShotQueued && BurstShotsLeft <= 0)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
+		bRefireLooping = false;
+	}
+}
+
+void AShooterWeapon::FireQueuedShot()
+{
+	bShotQueued = false;
+
+	// semi and burst fire the press even if the button is already up; auto only while it is held
+	if (bIsFiring || FireMode != EKochFireMode::Auto)
+	{
+		Fire();
+	}
 }
 
 void AShooterWeapon::Fire()
 {
-	// ensure the player still wants to fire. They may have let go of the trigger
-	if (!bIsFiring || bReloading)
+	if (bReloading)
 	{
+		BurstShotsLeft = 0;
 		return;
 	}
+
+	FTimerManager& Timers = GetWorld()->GetTimerManager();
 
 	// empty magazine (a reload was cancelled by holstering): reload instead of firing
 	if (CurrentBullets <= 0)
 	{
+		BurstShotsLeft = 0;
+		bRefireLooping = false;
+		Timers.ClearTimer(RefireTimer);
 		StartReload();
 		return;
 	}
-	
+
 	// fire a projectile at the target
 	FireProjectile(WeaponOwner->GetWeaponTargetLocation());
 
@@ -192,16 +290,26 @@ void AShooterWeapon::Fire()
 	// make noise so the AI perception system can hear us
 	MakeNoise(ShotLoudness, PawnOwner, PawnOwner->GetActorLocation(), ShotNoiseRange, NoiseOwnerTag);
 
-	// are we full auto?
-	if (bFullAuto)
+	// FireProjectile may have emptied the magazine and started the reload, which ends any burst
+	const bool bBurstGoesOn = FireMode == EKochFireMode::Burst && --BurstShotsLeft > 0;
+	const bool bAutoGoesOn = FireMode == EKochFireMode::Auto && bIsFiring;
+	if (!bReloading && (bBurstGoesOn || bAutoGoesOn))
 	{
-		// schedule the next shot
-		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::Fire, RefireRate, false);
-	} else {
+		// looping timer: the timer manager keeps the exact cadence (several rounds inside one long frame), so the
+		// rate is the data's at any frame rate instead of each interval rounding up to the next frame
+		if (!bRefireLooping)
+		{
+			bRefireLooping = true;
+			Timers.SetTimer(RefireTimer, this, &AShooterWeapon::Fire, RefireRate, true);
+		}
+	}
+	else
+	{
+		BurstShotsLeft = 0;
 
-		// for semi-auto weapons, schedule the cooldown notification
-		GetWorld()->GetTimerManager().SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, RefireRate, false);
-
+		// semi-auto (and the end of a burst / auto string): the cooldown notification lets AI holders fire again
+		bRefireLooping = false;
+		Timers.SetTimer(RefireTimer, this, &AShooterWeapon::FireCooldownExpired, RefireRate, false);
 	}
 }
 
@@ -255,8 +363,14 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 		}
 	}
 
-	// shot sound at the world-space muzzle; the owner drives per-shooter concurrency (one voice per gun)
-	if (FireSound)
+	// shot sound at the world-space muzzle; the owner drives per-shooter concurrency (one voice per gun).
+	// Data-driven guns: close + mechanical + a tail chosen by the space around the shooter.
+	UKochGunAudioSubsystem* GunAudio = WeaponData ? GetWorld()->GetSubsystem<UKochGunAudioSubsystem>() : nullptr;
+	if (GunAudio && WeaponData->Sounds.Close)
+	{
+		GunAudio->PlayShot(WeaponData->Sounds, ThirdPersonMesh->GetSocketLocation(MuzzleSocketName), PawnOwner);
+	}
+	else if (FireSound)
 	{
 		UGameplayStatics::PlaySoundAtLocation(this, FireSound, ThirdPersonMesh->GetSocketLocation(MuzzleSocketName), FRotator::ZeroRotator,
 			1.0f, 1.0f, 0.0f, nullptr, nullptr, PawnOwner);
@@ -397,6 +511,9 @@ void AShooterWeapon::StartReload()
 
 	// a burst in progress ends; the trigger has to be pulled again after the reload
 	bIsFiring = false;
+	bShotQueued = false;
+	BurstShotsLeft = 0;
+	bRefireLooping = false;
 	GetWorld()->GetTimerManager().ClearTimer(RefireTimer);
 
 	WeaponOwner->PlayFiringMontage(ReloadMontage);

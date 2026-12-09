@@ -49,10 +49,11 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 	SetComponentTickEnabled(true);
 }
 
-void UKochViewMotionComponent::NotifyFired()
+void UKochViewMotionComponent::NotifyFired(float KickCm)
 {
 	// a jump, not a ramp: the jolt of a shot is instant; the spring only brings it back
-	Impulse.X = FMath::Min(Impulse.X + FireKick, FireKick * 2.0);
+	const float Kick = KickCm >= 0.0f ? KickCm : FireKick;
+	Impulse.X = FMath::Min(Impulse.X + Kick, Kick * 2.0);
 }
 
 void UKochViewMotionComponent::OnLanded(const FHitResult& Hit)

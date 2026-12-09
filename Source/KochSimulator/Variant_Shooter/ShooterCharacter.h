@@ -15,6 +15,8 @@ class UPawnNoiseEmitterComponent;
 class UKochRecoilComponent;
 class UKochStanceComponent;
 class UKochViewMotionComponent;
+class UKochInventoryComponent;
+class UKochGuitarCaseComponent;
 struct FKochRecoilSpec;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FBulletCountUpdatedDelegate, int32, MagazineSize, int32, Bullets);
@@ -22,7 +24,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FDamagedDelegate, float, LifePercent
 
 /**
  *  A player controllable first person shooter character
- *  Manages a weapon inventory through the IShooterWeaponHolder interface
+ *  Weapons talk to it through the IShooterWeaponHolder interface; which gun or item is in hand is UKochInventoryComponent's job
  *  Manages health and death
  */
 UCLASS(abstract)
@@ -46,6 +48,14 @@ class KOCHSIMULATOR_API AShooterCharacter : public AKochSimulatorCharacter, publ
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
 	TObjectPtr<UKochViewMotionComponent> ViewMotionComponent;
 
+	/** Slots 1-4 (rifle, sidearm, melee, tool), draw / holster timing */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UKochInventoryComponent> InventoryComponent;
+
+	/** Guitar case on the back; the rifle is packed in it */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta = (AllowPrivateAccess = "true"))
+	TObjectPtr<UKochGuitarCaseComponent> GuitarCase;
+
 protected:
 
 	/** Fire weapon input action */
@@ -56,7 +66,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* SwitchWeaponAction;
 
-	/** Draws / holsters the weapon; with none owned, grants StarterWeaponClass (Q) */
+	/** Holster key (Q): puts away what is in hand (the rifle back into the guitar case) or draws the last one */
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* DrawWeaponAction;
 
@@ -64,7 +74,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Input")
 	UInputAction* ReloadAction;
 
-	/** Weapon granted by the first DrawWeaponAction press */
+	/** The rifle the hero carries from the start, packed in the guitar case (inventory Primary slot) */
 	UPROPERTY(EditAnywhere, Category ="Weapons")
 	TSubclassOf<AShooterWeapon> StarterWeaponClass;
 
@@ -116,15 +126,6 @@ protected:
 	/** Tag to pass to weapons and projectiles to identify their AI perception noise as player-generated */
 	UPROPERTY(EditAnywhere, Category="Tags")
 	FName PlayerTag = FName("Player");
-
-	/** List of weapons picked up by the character */
-	TArray<AShooterWeapon*> OwnedWeapons;
-
-	/** Weapon currently equipped and ready to shoot with */
-	TObjectPtr<AShooterWeapon> CurrentWeapon;
-
-	/** True while the current weapon is put away (hidden, cannot fire) */
-	bool bWeaponHolstered = false;
 
 	/** Mesh anim classes before any weapon was drawn, restored on holster */
 	TSubclassOf<UAnimInstance> UnarmedFirstPersonAnimClass;
@@ -186,11 +187,11 @@ public:
 	UFUNCTION(BlueprintCallable, Category="Input")
 	void DoStopFiring();
 
-	/** Handles switch weapon input */
+	/** Handles switch weapon input: next filled inventory slot */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	void DoSwitchWeapon();
 
-	/** Draws or holsters the weapon */
+	/** Holsters what is in hand or draws the last held item */
 	UFUNCTION(BlueprintCallable, Category="Input")
 	void DoToggleWeapon();
 
@@ -243,9 +244,6 @@ public:
 
 protected:
 
-	/** Returns true if the character already owns a weapon of the given class */
-	AShooterWeapon* FindWeaponOfType(TSubclassOf<AShooterWeapon> WeaponClass) const;
-
 	/** Called when this character's HP is depleted */
 	void Die();
 
@@ -261,8 +259,11 @@ public:
 	/** Returns true if the character is dead */
 	bool IsDead() const;
 
-	/** True if a weapon is in hand (LMB fires instead of dropping a review mark) */
-	bool HasWeaponDrawn() const { return CurrentWeapon != nullptr && !bWeaponHolstered; }
+	/** True if anything is in hand or being drawn / put away (LMB uses it instead of dropping a review mark) */
+	bool HasWeaponDrawn() const;
+
+	/** Slots and what is in hand */
+	UKochInventoryComponent* GetInventory() const { return InventoryComponent; }
 
 	/** Sets the team ID for this character */
 	void SetTeam(uint8 Team);
