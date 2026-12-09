@@ -6,6 +6,8 @@
 
 bool UKochHeroAppearance::CopyMeshSocket(USkeletalMesh* Mesh, const USkeletalMesh* SourceMesh, FName SocketName)
 {
+#if WITH_EDITOR
+	// editor scripts only: USkeletalMesh::AddSocket does not exist in game builds
 	const USkeletalMeshSocket* Source = SourceMesh ? SourceMesh->FindSocket(SocketName) : nullptr;
 	if (!Mesh || !Source)
 	{
@@ -24,4 +26,7 @@ bool UKochHeroAppearance::CopyMeshSocket(USkeletalMesh* Mesh, const USkeletalMes
 	Socket->RelativeRotation = Source->RelativeRotation;
 	Socket->RelativeScale = Source->RelativeScale;
 	return true;
+#else
+	return false;
+#endif
 }
