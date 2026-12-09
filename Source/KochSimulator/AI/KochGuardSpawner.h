@@ -40,12 +40,39 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Koch|Population", meta = (ClampMin = 0, Units = "cm/s"))
 	float CalmWalkSpeed = 150.0f;
 
+	/** Without a route: walks to random reachable points this far from his spawn spot (cm); 0 = posted. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Population", meta = (ClampMin = 0, Units = "cm"))
+	float PatrolRadius = 0.0f;
+
+	/** The editor height is only a hint: at spawn he is put on the navmesh or the nearest walkable ground below/above it. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Population")
+	bool bProjectToGround = false;
+
+	/** Spawns only once the gate encounter is won (campus guards stay out of the street and gate beats). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Population")
+	bool bAfterGate = false;
+
+	/** Random body scale range (look variety; 1 = as authored). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Population", meta = (ClampMin = 0.8, ClampMax = 1.2))
+	FVector2D BodyScaleRange = FVector2D(1.0, 1.0);
+
 	// Runtime state, owned by UKochPopulationSubsystem.
 	TWeakObjectPtr<AKochEnemyCharacter> Guard;
 	bool bKilled = false;
 	int32 RouteIndex = 0;
 	int32 RouteDirection = 1;
 	double WaitUntil = 0.0;
+	/** Resolved ground spot (feet) of the last spawn; patrol centre. */
+	FVector Home = FVector::ZeroVector;
+	int32 FailedSpawns = 0;
+	/** Last spot where he stood on the ground (fall-through recovery). */
+	FVector LastGoodLocation = FVector::ZeroVector;
+	double FallingSince = -1.0;
+	/** Posted guards face this way (picked open at spawn, not into a wall). */
+	float PostYaw = 0.0f;
+	/** Progress check while walking to his anchor (stuck recovery). */
+	FVector ProgressLocation = FVector::ZeroVector;
+	double ProgressTime = 0.0;
 
 protected:
 	virtual void BeginPlay() override;

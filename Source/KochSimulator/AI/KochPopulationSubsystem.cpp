@@ -6,6 +6,13 @@
 #include "AI/KochEnemyCharacter.h"
 #include "AI/KochAwarenessComponent.h"
 #include "AI/KochSquadSubsystem.h"
+#include "AI/KochGateEncounter.h"
+#include "Weapons/KochInventoryComponent.h"
+#include "ShooterCharacter.h"
+#include "Components/CapsuleComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "HAL/IConsoleManager.h"
+#include "NavigationSystem.h"
 #include "World/KochCheckpointSubsystem.h"
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "ShooterWeapon.h"
@@ -47,6 +54,22 @@ namespace
 	constexpr float KochPopBarkRange = 3000.0f;        // cm; barks farther away are not heard
 	constexpr double KochPopNoNavWarnDelay = 5.0;      // s after start before warning about a missing navmesh
 	const FName KochPopCorpseTag(TEXT("KochCorpse"));
+	constexpr float KochPopGunfireRange = 4000.0f;     // cm; every enemy this close hears the player's shots
+	constexpr double KochPopGunfireInterval = 0.5;     // s between two gunfire broadcasts while he keeps firing
+	constexpr float KochPopDirectSightRange = 1500.0f; // cm; clear sight this close always engages
+	constexpr float KochPopDirectSightRelease = 2500.0f; // cm; beyond this the forced sight is dropped
+	constexpr float KochPopDirectSightCos = 0.34f;     // cos(70 deg): his vision cone for the fallback check
+	constexpr float KochPopFeelRange = 500.0f;         // cm; this close he notices you behind him too
+	constexpr double KochPopFallRecoverTime = 3.0;     // s of falling before he is put back
+	constexpr float KochPopFallDepth = 800.0f;         // cm below his spawn = fell through the world
+	constexpr double KochPopStuckTime = 6.0;           // s without progress towards his anchor = stuck
+	constexpr int32 KochPopMaxFailedSpawns = 20;       // updates without ground before spawning at the raw hint
+	const FVector KochPopNavProjectExtent(300.0, 300.0, 800.0); // cm; the editor height is only a hint
+
+	TAutoConsoleVariable<int32> CVarKochAIDebug(
+		TEXT("koch.AIDebug"), 0,
+		TEXT("1: logs every enemy's awareness state, distance and sight every 2 s (LogKochSimulator)."),
+		ECVF_Default);
 
 	enum class EKochPopBark : uint8 { Suspicious, Spotted, Search, GiveUp, Body, Reload };
 
@@ -183,10 +206,18 @@ void UKochPopulationSubsystem::Update()
 		AKochEnemyCharacter* Guard = Spawner ? Spawner->Guard.Get() : nullptr;
 		if (Guard && Guard->IsAlive())
 		{
+			UpdateGuardSafety(*Spawner, *Guard, Now);
 			UpdatePatrol(*Spawner, *Guard, Now);
 		}
 	}
+	UpdateGunfire(*Player);
+	UpdateDirectSight(*Player);
 	UpdateSiteAlert(Now);
+	if (CVarKochAIDebug.GetValueOnGameThread() != 0 && Now >= NextDebugTime)
+	{
+		NextDebugTime = Now + 2.0;
+		DumpDebug(*Player);
+	}
 
 	if (Now >= NextCorpseScanTime)
 	{
@@ -235,7 +266,7 @@ void UKochPopulationSubsystem::UpdateSpawning(APawn& Player)
 			}
 			++Active;
 		}
-		else if (!Spawner->bKilled && Distance < Spawner->ActivationRadius)
+		else if (!Spawner->bKilled && Distance < Spawner->ActivationRadius && (!Spawner->bAfterGate || IsGateWon()))
 		{
 			Candidates.Add(Spawner);
 		}
@@ -260,15 +291,31 @@ void UKochPopulationSubsystem::UpdateSpawning(APawn& Player)
 void UKochPopulationSubsystem::SpawnGuard(AKochGuardSpawner& Spawner, APawn& Player)
 {
 	UWorld* World = GetWorld();
-	FActorSpawnParameters Params;
-	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn;
-	const FRotator Rotation(0.0, Spawner.GetActorRotation().Yaw, 0.0);
-	AKochEnemyCharacter* Guard = World->SpawnActor<AKochEnemyCharacter>(Spawner.GuardClass, Spawner.GetActorLocation(), Rotation, Params);
+	const AKochEnemyCharacter* Defaults = Spawner.GuardClass->GetDefaultObject<AKochEnemyCharacter>();
+	const float HalfHeight = Defaults->GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	FVector Feet = Spawner.GetActorLocation() - FVector(0.0, 0.0, HalfHeight);
+	if (Spawner.bProjectToGround && !ResolveSpawnPoint(Spawner.GetActorLocation(), HalfHeight, Feet))
+	{
+		if (++Spawner.FailedSpawns < KochPopMaxFailedSpawns)
+		{
+			return; // cells or navmesh not there yet: try again on a later update
+		}
+		UE_LOG(LogKochSimulator, Warning, TEXT("Population: no ground found for %s; spawning at its editor spot."), *Spawner.GetName());
+	}
+	Spawner.FailedSpawns = 0;
+	Spawner.Home = Feet;
+	Spawner.PostYaw = PickOpenYaw(Feet, Spawner.GetActorRotation().Yaw);
+
+	const FTransform SpawnTransform(FRotator(0.0, Spawner.PostYaw, 0.0), Feet + FVector(0.0, 0.0, HalfHeight + 5.0));
+	AKochEnemyCharacter* Guard = World->SpawnActorDeferred<AKochEnemyCharacter>(Spawner.GuardClass, SpawnTransform, nullptr, nullptr,
+		ESpawnActorCollisionHandlingMethod::AdjustIfPossibleButAlwaysSpawn);
 	if (!Guard)
 	{
 		UE_LOG(LogKochSimulator, Warning, TEXT("Population: could not spawn %s at %s"), *GetNameSafe(Spawner.GuardClass), *Spawner.GetName());
 		return;
 	}
+	Guard->SetBodyScaleMultiplier(FMath::FRandRange(Spawner.BodyScaleRange.X, Spawner.BodyScaleRange.Y));
+	Guard->FinishSpawning(SpawnTransform);
 	if (!Guard->GetController())
 	{
 		Guard->SpawnDefaultController();
@@ -287,9 +334,158 @@ void UKochPopulationSubsystem::SpawnGuard(AKochGuardSpawner& Spawner, APawn& Pla
 	Spawner.RouteIndex = 0;
 	Spawner.RouteDirection = 1;
 	Spawner.WaitUntil = 0.0;
+	Spawner.LastGoodLocation = Guard->GetActorLocation();
+	Spawner.FallingSince = -1.0;
+	Spawner.ProgressLocation = Guard->GetActorLocation();
+	Spawner.ProgressTime = World->GetTimeSeconds();
 	if (const AKochPatrolRoute* Route = Spawner.Route; Route && Route->Num() > 0)
 	{
 		Guard->SetAnchorLocation(Route->GetWorldPoint(0));
+	}
+	UE_LOG(LogKochSimulator, Log, TEXT("Population: %s spawned %s at %s"), *Spawner.GetName(), *Guard->GetName(), *Feet.ToCompactString());
+}
+
+bool UKochPopulationSubsystem::ResolveSpawnPoint(const FVector& Hint, float HalfHeight, FVector& OutFeet) const
+{
+	UWorld* World = GetWorld();
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
+	FNavLocation NavPoint;
+	if (Nav && Nav->GetDefaultNavDataInstance() && Nav->ProjectPointToNavigation(Hint, NavPoint, KochPopNavProjectExtent))
+	{
+		OutFeet = NavPoint.Location;
+		return true;
+	}
+
+	// No navmesh here yet: walkable ground with room for the capsule, the hit nearest the hint height (terraces,
+	// canopies and roofs stack several surfaces). Centre first, then two rings.
+	const FCollisionShape Capsule = FCollisionShape::MakeCapsule(34.0f, HalfHeight - 5.0f);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochPopSpawnGround), false);
+	for (int32 Ring = 0; Ring < 3; ++Ring)
+	{
+		const int32 Count = Ring == 0 ? 1 : 8;
+		for (int32 i = 0; i < Count; ++i)
+		{
+			const float Angle = 2.0f * PI * i / Count;
+			const FVector Column = Hint + FVector(FMath::Cos(Angle), FMath::Sin(Angle), 0.0) * (Ring * 350.0f);
+			FVector Start = Column + FVector(0.0, 0.0, 700.0);
+			const FVector End = Column - FVector(0.0, 0.0, 1500.0);
+			float BestError = TNumericLimits<float>::Max();
+			bool bFound = false;
+			for (int32 Layer = 0; Layer < 4; ++Layer)
+			{
+				FHitResult Hit;
+				if (!World->LineTraceSingleByChannel(Hit, Start, End, ECC_Visibility, Params))
+				{
+					break;
+				}
+				const FVector Candidate = Hit.ImpactPoint;
+				if (Hit.ImpactNormal.Z > 0.7f && FMath::Abs(Candidate.Z - Hint.Z) < BestError
+					&& !World->OverlapBlockingTestByChannel(Candidate + FVector(0.0, 0.0, HalfHeight + 5.0), FQuat::Identity, ECC_Pawn, Capsule))
+				{
+					BestError = FMath::Abs(Candidate.Z - Hint.Z);
+					OutFeet = Candidate;
+					bFound = true;
+				}
+				Start = Candidate - FVector(0.0, 0.0, 5.0); // continue below this surface
+			}
+			if (bFound)
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+float UKochPopulationSubsystem::PickOpenYaw(const FVector& Feet, float Preferred) const
+{
+	UWorld* World = GetWorld();
+	const FVector Eye = Feet + FVector(0.0, 0.0, 160.0);
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochPopPostYaw), false);
+	constexpr float Probe = 800.0f; // cm
+	float BestYaw = Preferred;
+	float BestFree = -1.0f;
+	for (int32 i = 0; i < 8; ++i)
+	{
+		const float Yaw = Preferred + 45.0f * i;
+		const FVector End = Eye + FRotator(0.0, Yaw, 0.0).Vector() * Probe;
+		FHitResult Hit;
+		const float Free = World->LineTraceSingleByChannel(Hit, Eye, End, ECC_Visibility, Params) ? Hit.Distance : Probe;
+		if (i == 0 && Free >= 400.0f)
+		{
+			return Preferred; // the authored facing is fine
+		}
+		if (Free > BestFree)
+		{
+			BestFree = Free;
+			BestYaw = Yaw;
+		}
+	}
+	return BestYaw;
+}
+
+void UKochPopulationSubsystem::PickPatrolPoint(AKochGuardSpawner& Spawner, AKochEnemyCharacter& Guard) const
+{
+	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	FNavLocation Point;
+	// Around home first; the guard's own tiles (KochPopGuardNavRadius) are built even when home's are not.
+	if (Nav && (Nav->GetRandomReachablePointInRadius(Spawner.Home, Spawner.PatrolRadius, Point)
+		|| Nav->GetRandomReachablePointInRadius(Guard.GetActorLocation(), FMath::Min(Spawner.PatrolRadius, KochPopGuardNavRadius * 0.8f), Point)))
+	{
+		Guard.SetAnchorLocation(Point.Location);
+	}
+}
+
+void UKochPopulationSubsystem::UpdateGuardSafety(AKochGuardSpawner& Spawner, AKochEnemyCharacter& Guard, double Now)
+{
+	const UCharacterMovementComponent* Move = Guard.GetCharacterMovement();
+	if (!Move)
+	{
+		return;
+	}
+	// Fell through the floor or off the map: put him back where he last stood.
+	if (Move->IsMovingOnGround())
+	{
+		Spawner.LastGoodLocation = Guard.GetActorLocation();
+		Spawner.FallingSince = -1.0;
+	}
+	else if (Move->IsFalling() && Spawner.FallingSince < 0.0)
+	{
+		Spawner.FallingSince = Now;
+	}
+	if ((Spawner.FallingSince >= 0.0 && Now - Spawner.FallingSince > KochPopFallRecoverTime)
+		|| Guard.GetActorLocation().Z < Spawner.Home.Z - KochPopFallDepth)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("Population: %s fell; putting him back at %s"), *Guard.GetName(), *Spawner.LastGoodLocation.ToCompactString());
+		Guard.TeleportTo(Spawner.LastGoodLocation, Guard.GetActorRotation());
+		Guard.GetCharacterMovement()->StopMovementImmediately();
+		Spawner.FallingSince = -1.0;
+	}
+
+	// Stuck while calmly walking to his anchor: give him another one.
+	if (Guard.GetAwareness()->GetState() != EKochAwareness::Unaware
+		|| FVector::Dist2D(Guard.GetActorLocation(), Guard.GetAnchorLocation()) < KochPopArriveRadius
+		|| FVector::Dist2D(Guard.GetActorLocation(), Spawner.ProgressLocation) > 100.0f)
+	{
+		Spawner.ProgressLocation = Guard.GetActorLocation();
+		Spawner.ProgressTime = Now;
+	}
+	else if (Now - Spawner.ProgressTime > KochPopStuckTime)
+	{
+		Spawner.ProgressTime = Now;
+		if (Spawner.PatrolRadius > 0.0f && !Spawner.Route)
+		{
+			PickPatrolPoint(Spawner, Guard);
+		}
+		else if (!Spawner.Route)
+		{
+			Guard.SetAnchorLocation(Guard.GetActorLocation()); // posted: the post is where he stands now
+		}
+		else
+		{
+			Spawner.RouteIndex = Spawner.Route->NextIndex(Spawner.RouteIndex, Spawner.RouteDirection);
+			Guard.SetAnchorLocation(Spawner.Route->GetWorldPoint(Spawner.RouteIndex));
+		}
 	}
 }
 
@@ -314,13 +510,31 @@ void UKochPopulationSubsystem::UpdatePatrol(AKochGuardSpawner& Spawner, AKochEne
 		return;
 	}
 	const AKochPatrolRoute* Route = Spawner.Route;
+	if ((!Route || Route->Num() == 0) && Spawner.PatrolRadius > 0.0f)
+	{
+		// Area patrol: random reachable points around home, a pause at each.
+		if (FVector::Dist2D(Guard.GetActorLocation(), Guard.GetAnchorLocation()) > KochPopArriveRadius)
+		{
+			return;
+		}
+		if (Spawner.WaitUntil <= 0.0)
+		{
+			Spawner.WaitUntil = Now + FMath::FRandRange(2.0, 5.0);
+		}
+		else if (Now >= Spawner.WaitUntil)
+		{
+			Spawner.WaitUntil = 0.0;
+			PickPatrolPoint(Spawner, Guard);
+		}
+		return;
+	}
 	if (!Route || Route->Num() == 0)
 	{
-		// Posted: once back at the post, face the way the post faces (lowest focus priority; fighting tasks override it).
+		// Posted: once back at the post, face the open way picked at spawn (lowest focus priority; fighting tasks override it).
 		AAIController* Controller = Cast<AAIController>(Guard.GetController());
 		if (Controller && FVector::Dist2D(Guard.GetActorLocation(), Guard.GetAnchorLocation()) < KochPopArriveRadius)
 		{
-			Controller->SetFocalPoint(Spawner.GetActorLocation() + Spawner.GetActorForwardVector() * 1000.0, EAIFocusPriority::Default);
+			Controller->SetFocalPoint(Guard.GetActorLocation() + FRotator(0.0, Spawner.PostYaw, 0.0).Vector() * 1000.0, EAIFocusPriority::Default);
 		}
 		return;
 	}
@@ -602,6 +816,83 @@ void UKochPopulationSubsystem::Bark(uint8 Line, const AActor& Speaker)
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{
 		Narrative->ShowSubtitle(NSLOCTEXT("KochPopulation", "BarkSpeaker", "Guard"), KochPopBarkText(static_cast<EKochPopBark>(Line)), 2.5f);
+	}
+}
+
+bool UKochPopulationSubsystem::IsGateWon() const
+{
+	if (!bGateSearched)
+	{
+		bGateSearched = true;
+		TActorIterator<AKochGateEncounter> It(GetWorld());
+		GateEncounter = It ? *It : nullptr;
+	}
+	const AKochGateEncounter* Gate = GateEncounter.Get();
+	return !Gate || Gate->GetEncounterState() == EKochGateState::Won;
+}
+
+void UKochPopulationSubsystem::UpdateGunfire(APawn& Player)
+{
+	const AShooterCharacter* Shooter = Cast<AShooterCharacter>(&Player);
+	const UKochInventoryComponent* Inventory = Shooter ? Shooter->GetInventory() : nullptr;
+	const AShooterWeapon* Weapon = Inventory ? Inventory->GetHeldWeapon() : nullptr;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!Weapon || !Weapon->IsFiring() || Now - LastGunfireTime < KochPopGunfireInterval)
+	{
+		return;
+	}
+	LastGunfireTime = Now;
+	const FVector ShotLocation = Player.GetActorLocation();
+	for (TActorIterator<AKochEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		if (It->IsAlive() && FVector::DistSquared(It->GetActorLocation(), ShotLocation) < FMath::Square(KochPopGunfireRange))
+		{
+			It->GetAwareness()->HearGunfire(&Player, ShotLocation);
+		}
+	}
+}
+
+void UKochPopulationSubsystem::UpdateDirectSight(APawn& Player)
+{
+	UWorld* World = GetWorld();
+	const FVector PlayerEye = Player.GetPawnViewLocation();
+	const bool bPlayerAlive = !Player.ActorHasTag(FName("Dead"));
+	for (TActorIterator<AKochEnemyCharacter> It(World); It; ++It)
+	{
+		AKochEnemyCharacter* Enemy = *It;
+		UKochAwarenessComponent* Awareness = Enemy->IsAlive() ? Enemy->GetAwareness() : nullptr;
+		if (!Awareness || Awareness->IsPassive() || !Player.ActorHasTag(Awareness->TargetTag))
+		{
+			continue; // the gate guard's beat and unarmed staff decide on their own
+		}
+		const FVector Eye = Enemy->GetPawnViewLocation();
+		const FVector ToPlayer = PlayerEye - Eye;
+		const float Distance = ToPlayer.Size();
+		if (Distance > KochPopDirectSightRelease)
+		{
+			continue;
+		}
+		bool bVisible = false;
+		if (bPlayerAlive && Distance < KochPopDirectSightRange
+			&& (Distance < KochPopFeelRange || FVector::DotProduct(ToPlayer / FMath::Max(Distance, 1.0f), Enemy->GetActorForwardVector()) > KochPopDirectSightCos))
+		{
+			FCollisionQueryParams Params(SCENE_QUERY_STAT(KochPopDirectSight), false, Enemy);
+			Params.AddIgnoredActor(&Player);
+			bVisible = !World->LineTraceTestByChannel(Eye, PlayerEye, ECC_Visibility, Params);
+		}
+		Awareness->ReportDirectSight(&Player, bVisible, KochPopUpdateInterval);
+	}
+}
+
+void UKochPopulationSubsystem::DumpDebug(const APawn& Player) const
+{
+	for (TActorIterator<AKochEnemyCharacter> It(GetWorld()); It; ++It)
+	{
+		const UKochAwarenessComponent* Awareness = It->GetAwareness();
+		UE_LOG(LogKochSimulator, Display, TEXT("AIDebug %s (%s): %s, %.0f m, sight %d, passive %d, blinded %d, alive %d, controller %s"),
+			*It->GetName(), *GetNameSafe(It->GetClass()), *UEnum::GetValueAsString(Awareness->GetState()),
+			FVector::Dist(It->GetActorLocation(), Player.GetActorLocation()) / 100.0f, Awareness->HasLineOfSight(), Awareness->IsPassive(),
+			It->IsBlinded(), It->IsAlive(), *GetNameSafe(It->GetController()));
 	}
 }
 
