@@ -403,6 +403,11 @@ def main():
     case.set_editor_property("static_mesh", case_mesh)
     case.set_editor_property("open_sound", case_open)
     case.set_editor_property("close_sound", case_close)
+    # knife (slot 3) and pepper spray (slot 4) from Combat/setup_kills.py, when that script has run
+    items = [L(f"/Game/KochSimulator/Combat/Items/{n}") for n in ("BP_KochKnife", "BP_KochPepperSpray")]
+    items = [i.generated_class() for i in items if i]
+    if items:
+        c.get_editor_property("inventory_component").set_editor_property("starting_loadout", items)
     del c, case
     apply_defaults(player)
 

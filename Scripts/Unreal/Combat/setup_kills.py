@@ -367,9 +367,14 @@ def mist_system(name, material, tuning):
     for renderer in unreal.ObjectIterator(unreal.NiagaraSpriteRendererProperties):
         if renderer.get_path_name().startswith(prefix):
             renderer.set_editor_property("material", material)
-    for renderer in unreal.ObjectIterator(unreal.NiagaraRibbonRendererProperties):
-        if renderer.get_path_name().startswith(prefix):
-            renderer.set_editor_property("is_enabled", False)
+    # the ribbon renderer class is not exposed to Python in 5.8.4: walk the renderer base class and match by name
+    renderer_base = getattr(unreal, "NiagaraRibbonRendererProperties", None) or getattr(unreal, "NiagaraRendererProperties", None)
+    if renderer_base is None:
+        unreal.log_warning(f"setup_kills: no Niagara renderer class in Python; turn the ribbons of {name} off by hand")
+    else:
+        for renderer in unreal.ObjectIterator(renderer_base):
+            if renderer.get_path_name().startswith(prefix) and "Ribbon" in renderer.get_class().get_name():
+                renderer.set_editor_property("is_enabled", False)
 
     service = getattr(unreal, "NiagaraService", None)
     if service is None:
