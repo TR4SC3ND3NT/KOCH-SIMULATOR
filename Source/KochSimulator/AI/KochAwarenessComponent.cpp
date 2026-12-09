@@ -3,6 +3,7 @@
 #include "KochAwarenessComponent.h"
 #include "KochEnemyCharacter.h"
 #include "KochSquadSubsystem.h"
+#include "KochAlertSubsystem.h"
 #include "KochSimulator.h"
 #include "AIController.h"
 #include "Perception/AIPerceptionComponent.h"
@@ -22,6 +23,16 @@ namespace
 	constexpr float ArriveRadius = 200.0f;         // cm; "reached" for hunt / search points
 	constexpr float AlertNoticeScale = 0.35f;      // already-alert enemies notice ~3x faster
 	constexpr float TargetEyeOffset = 60.0f;       // cm above the target's actor location (chest/head)
+	constexpr float KochAwarenessForcedExposure = 100.0f;       // s; "has seen him for ages" when a scripted beat forces a fight
+
+	/** The player's gunfire (any non-footstep noise he makes) is an alarm for the whole site. */
+	void KochAwarenessRaiseGunfireAlarm(const UActorComponent& Listener, const FVector& Location)
+	{
+		if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(&Listener))
+		{
+			Alert->RaiseAlert(EKochAlertLevel::Alarm, Location, Listener.GetOwner());
+		}
+	}
 }
 
 UKochAwarenessComponent::UKochAwarenessComponent()
@@ -145,6 +156,18 @@ void UKochAwarenessComponent::HandlePerceptionUpdated(AActor* Actor, FAIStimulus
 	{
 		Target = Actor;
 		const bool bFootstep = Stimulus.Tag == FootstepTag;
+		if (!bFootstep)
+		{
+			KochAwarenessRaiseGunfireAlarm(*this, Stimulus.StimulusLocation);
+		}
+		if (bPassive)
+		{
+			if (!bFootstep)
+			{
+				OnProvoked.Broadcast(this, Stimulus.StimulusLocation);
+			}
+			return;
+		}
 		switch (State)
 		{
 		case EKochAwareness::Unaware:
@@ -177,7 +200,7 @@ void UKochAwarenessComponent::HandlePerceptionUpdated(AActor* Actor, FAIStimulus
 
 void UKochAwarenessComponent::ReceiveCallout(AActor* InTarget, const FVector& Location, const FVector& Velocity, double TimeSeen)
 {
-	if (!InTarget || !InTarget->ActorHasTag(TargetTag) || bInSight || TimeSeen <= LastSeenTime) // staff ignore squad radio
+	if (bPassive || !InTarget || !InTarget->ActorHasTag(TargetTag) || bInSight || TimeSeen <= LastSeenTime) // staff ignore squad radio
 	{
 		return;
 	}
@@ -194,12 +217,80 @@ void UKochAwarenessComponent::ReceiveCallout(AActor* InTarget, const FVector& Lo
 ////////////////////////////////////////////////////////////////////
 // State machine
 
+void UKochAwarenessComponent::SetPassive(bool bNewPassive)
+{
+	bPassive = bNewPassive;
+	if (bPassive)
+	{
+		Exposure = 0.0f;
+		RushUntil = 0.0;
+		SetState(EKochAwareness::Unaware);
+	}
+}
+
+void UKochAwarenessComponent::ForceEngage(AActor* InTarget)
+{
+	bPassive = false;
+	if (!InTarget)
+	{
+		return;
+	}
+	Target = InTarget;
+	LastKnownLocation = InTarget->GetActorLocation();
+	LastKnownVelocity = InTarget->GetVelocity();
+	LastSeenTime = GetWorld()->GetTimeSeconds();
+	if (bInSight)
+	{
+		Exposure = KochAwarenessForcedExposure;
+		SetState(EKochAwareness::Engage);
+	}
+	else
+	{
+		SetState(EKochAwareness::Hunt);
+	}
+}
+
+void UKochAwarenessComponent::ReceiveSearchOrder(const FVector& Location)
+{
+	if (bPassive || bBlinded || State == EKochAwareness::Engage || State == EKochAwareness::Hunt)
+	{
+		return;
+	}
+	// Where to look, not where the player is: LastSeenTime stays as it was.
+	LastKnownLocation = Location;
+	LastKnownVelocity = FVector::ZeroVector;
+	if (State == EKochAwareness::Search)
+	{
+		StateEnterTime = GetWorld()->GetTimeSeconds();
+		BuildSearchPoints();
+		UpdateGoal(StateEnterTime);
+		++GoalSerial;
+		return;
+	}
+	SetState(EKochAwareness::Search);
+}
+
+void UKochAwarenessComponent::RequestRush(float Seconds)
+{
+	if (State == EKochAwareness::Engage && !bPassive)
+	{
+		RushUntil = GetWorld()->GetTimeSeconds() + Seconds;
+		NextEngageEvalTime = 0.0;
+	}
+}
+
+bool UKochAwarenessComponent::IsRushing() const
+{
+	return State == EKochAwareness::Engage && GetWorld()->GetTimeSeconds() < RushUntil;
+}
+
 void UKochAwarenessComponent::SetState(EKochAwareness NewState)
 {
 	if (State == NewState)
 	{
 		return;
 	}
+	const EKochAwareness OldState = State;
 	State = NewState;
 	UE_LOG(LogKochSimulator, Verbose, TEXT("%s awareness: %s"), *GetNameSafe(GetOwner()), *UEnum::GetValueAsString(NewState));
 	StateEnterTime = GetWorld()->GetTimeSeconds();
@@ -210,6 +301,19 @@ void UKochAwarenessComponent::SetState(EKochAwareness NewState)
 	}
 	UpdateGoal(StateEnterTime);
 	++GoalSerial; // every state change re-paths
+
+	if (UKochAlertSubsystem* Alert = UKochAlertSubsystem::Get(this))
+	{
+		if (NewState == EKochAwareness::Engage)
+		{
+			Alert->RaiseAlert(EKochAlertLevel::Alarm, LastKnownLocation, GetOwner());
+		}
+		else if (NewState == EKochAwareness::Suspicious)
+		{
+			Alert->RaiseAlert(EKochAlertLevel::Suspicious, NoiseLocation, GetOwner());
+		}
+	}
+	OnStateChanged.Broadcast(this, OldState, NewState);
 }
 
 void UKochAwarenessComponent::Think()
@@ -222,6 +326,24 @@ void UKochAwarenessComponent::Think()
 	const double Now = GetWorld()->GetTimeSeconds();
 	const FKochEnemyTuning& Tuning = Enemy->GetActiveTuning();
 	AActor* TargetActor = Target.Get();
+
+	const bool bWasBlinded = bBlinded;
+	bBlinded = Enemy->IsBlinded();
+	if (bBlinded)
+	{
+		// Pepper spray: he stands where he is, sees nothing and does not shoot (the shoot tasks check it too).
+		Exposure = 0.0f;
+		SetGoal(Enemy->GetActorLocation());
+		return;
+	}
+	if (bWasBlinded && !bPassive && TargetActor && (State == EKochAwareness::Unaware || State == EKochAwareness::Suspicious))
+	{
+		// He knows who sprayed him.
+		LastKnownLocation = TargetActor->GetActorLocation();
+		LastKnownVelocity = FVector::ZeroVector;
+		LastSeenTime = Now;
+		SetState(EKochAwareness::Hunt);
+	}
 
 	// While visible we may read the true position: he is in plain sight.
 	if (bInSight && TargetActor)
@@ -239,8 +361,15 @@ void UKochAwarenessComponent::Think()
 		Exposure = FMath::Max(0.0f, Exposure - ThinkInterval * 0.5f);
 	}
 
+	if (bPassive)
+	{
+		Exposure = 0.0f; // scripted: whoever drives him decides when he fights
+		UpdateGoal(Now);
+		return;
+	}
+
 	const bool bAlert = State == EKochAwareness::Hunt || State == EKochAwareness::Search || State == EKochAwareness::Suspicious;
-	const float NoticeNeeded = Tuning.NoticeTime * (bAlert ? AlertNoticeScale : 1.0f);
+	const float NoticeNeeded = Tuning.NoticeTime * (bAlert ? AlertNoticeScale : (State == EKochAwareness::Unaware ? CalmNoticeScale : 1.0f));
 	const float StateAge = static_cast<float>(Now - StateEnterTime);
 	const float KnowledgeAge = static_cast<float>(Now - LastSeenTime);
 
@@ -253,6 +382,14 @@ void UKochAwarenessComponent::Think()
 		if (bInSight && Exposure >= NoticeNeeded)
 		{
 			SetState(EKochAwareness::Engage);
+			break;
+		}
+		if (State == EKochAwareness::Unaware && bGlimpseMakesSuspicious && bInSight && Exposure >= NoticeNeeded * GlimpseFraction)
+		{
+			// Half-noticed: walk over to look. Exposure restarts, so engaging still takes a moment of clear sight.
+			NoiseLocation = LastKnownLocation;
+			Exposure = 0.0f;
+			SetState(EKochAwareness::Suspicious);
 			break;
 		}
 		if (State == EKochAwareness::Suspicious && StateAge > SuspiciousTime)
@@ -336,6 +473,16 @@ void UKochAwarenessComponent::UpdateGoal(double Now)
 	}
 
 	case EKochAwareness::Engage:
+		if (Now < RushUntil)
+		{
+			// He is reloading: close in to RushStopDistance along the line between us.
+			if (const AActor* TargetActor = Target.Get())
+			{
+				const FVector TargetLocation = TargetActor->GetActorLocation();
+				SetGoal(TargetLocation + (Enemy->GetActorLocation() - TargetLocation).GetSafeNormal2D() * RushStopDistance);
+			}
+			break;
+		}
 		if (Now >= NextEngageEvalTime)
 		{
 			NextEngageEvalTime = Now + EngagePositionInterval;

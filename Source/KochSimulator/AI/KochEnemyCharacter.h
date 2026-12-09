@@ -11,6 +11,10 @@
 class UKochAwarenessComponent;
 class UAnimMontage;
 class USoundBase;
+class AKochEnemyCharacter;
+
+/** Every damaging hit and the killing one (Damage, instigator, causer); the gate encounter tells a gun from a knife by the causer. */
+DECLARE_MULTICAST_DELEGATE_FourParams(FKochEnemyDamaged, AKochEnemyCharacter* /*Enemy*/, float /*Damage*/, AController* /*Instigator*/, AActor* /*Causer*/);
 
 UCLASS(abstract)
 class KOCHSIMULATOR_API AKochEnemyCharacter : public AShooterNPC
@@ -32,6 +36,24 @@ public:
 
 	/** Temporary speed multiplier (StateTree: walk while suspicious/searching = quiet). 1 = run. */
 	void SetMoveSpeedScale(float Scale);
+
+	/** Speed cap while Unaware (patrols and posted guards walk); 0 = no cap. Units: cm/s. */
+	void SetCalmWalkSpeed(float Speed);
+
+	/** Actor tag that marks a blinded character (pepper spray). Blinded enemies see nothing and do not shoot. */
+	static const FName BlindedTag;
+
+	/** True while the actor tag "Koch.State.Blinded" or the gameplay tag Koch.State.Blinded (IGameplayTagAssetInterface) is present. */
+	bool IsBlinded() const;
+
+	/** Adds BlindedTag and removes it after Seconds (<= 0: until ClearBlinded). For tools without their own state. */
+	void SetBlinded(float Seconds);
+	void ClearBlinded();
+
+	/** Cheaper animation for crowds: update-rate optimisation and montage-only ticking when off screen. */
+	void ApplyCrowdOptimizations();
+
+	FKochEnemyDamaged OnEnemyDamaged;
 
 	/**
 	 * Turns this enemy into unarmed KOCH staff: the weapon is removed, he walks at WalkSpeed with the unarmed
@@ -159,9 +181,17 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound", meta = (ClampMin = 20, Units = "cm"))
 	float FootstepStride = 150.0f;
 
-	/** Steps are audible only above this fraction of RunSpeed (CS: shift-walk is silent). */
+	/** Steps are full volume only above this fraction of RunSpeed (CS: shift-walk is silent to the AI). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound", meta = (ClampMin = 0, ClampMax = 1))
 	float FootstepSpeedRatio = 0.6f;
+
+	/** Volume of walking steps (patrols): the player hears them coming before he sees them. 0 = silent walk. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound", meta = (ClampMin = 0, ClampMax = 1))
+	float WalkFootstepVolume = 0.55f;
+
+	/** Below this speed no steps at all (shuffling on the spot). */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Sound", meta = (ClampMin = 0, Units = "cm/s"))
+	float MinFootstepSpeed = 70.0f;
 
 	/** Senses, memory and awareness state (Unaware/Suspicious/Hunt/Engage/Search). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Koch|Awareness")
@@ -169,6 +199,10 @@ protected:
 
 private:
 	void UpdateStaffAnimation();
+	void HandleAwarenessStateChanged(UKochAwarenessComponent* Source, EKochAwareness OldState, EKochAwareness NewState);
+
+	FTimerHandle BlindTimer;
+	float CalmWalkSpeed = 0.0f;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UBlendSpace> StaffLocomotion;

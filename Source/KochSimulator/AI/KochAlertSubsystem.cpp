@@ -3,6 +3,7 @@
 #include "AI/KochAlertSubsystem.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "Narrative/KochNarrativeSubsystem.h"
 
 namespace
 {
@@ -17,6 +18,9 @@ namespace
 		default:                          return 0;
 		}
 	}
+
+	constexpr double KochAlertAlarmEventCooldown = 20.0; // s between two "Alarm.Raised" PA lines
+	const FName KochAlertAlarmRaisedEvent(TEXT("Alarm.Raised"));
 }
 
 UKochAlertSubsystem* UKochAlertSubsystem::Get(const UObject* WorldContextObject)
@@ -33,6 +37,7 @@ bool UKochAlertSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType)
 void UKochAlertSubsystem::RaiseAlert(EKochAlertLevel NewLevel, FVector Location, AActor* Source)
 {
 	LastLocation = Location;
+	LastActivityTime = GetWorld()->GetTimeSeconds();
 	if (AlertRank(NewLevel) > AlertRank(Level))
 	{
 		SetAlertLevel(NewLevel);
@@ -44,7 +49,25 @@ void UKochAlertSubsystem::SetAlertLevel(EKochAlertLevel NewLevel)
 	if (NewLevel != Level)
 	{
 		const EKochAlertLevel OldLevel = Level;
+		const double Now = GetWorld()->GetTimeSeconds();
 		Level = NewLevel;
+		LevelStartTime = Now;
+		LastActivityTime = Now;
 		OnAlertChanged.Broadcast(Level, OldLevel);
+
+		if (Level == EKochAlertLevel::Alarm && Now - LastAlarmEventTime >= KochAlertAlarmEventCooldown)
+		{
+			LastAlarmEventTime = Now;
+			if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+			{
+				Narrative->NotifyStoryEvent(KochAlertAlarmRaisedEvent);
+			}
+		}
 	}
+}
+
+void UKochAlertSubsystem::ReportContact(const FVector& Location)
+{
+	LastLocation = Location;
+	LastActivityTime = GetWorld()->GetTimeSeconds();
 }

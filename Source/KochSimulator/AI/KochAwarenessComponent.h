@@ -13,6 +13,11 @@
 class AAIController;
 class AKochEnemyCharacter;
 class UAIPerceptionComponent;
+class UKochAwarenessComponent;
+
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FKochAwarenessStateChanged, UKochAwarenessComponent* /*Source*/, EKochAwareness /*OldState*/, EKochAwareness /*NewState*/);
+/** A passive enemy was provoked (heard the player's gunfire); the owner of the scripted beat decides what happens. */
+DECLARE_MULTICAST_DELEGATE_TwoParams(FKochAwarenessProvoked, UKochAwarenessComponent* /*Source*/, const FVector& /*NoiseLocation*/);
 
 UCLASS(ClassGroup = (Koch), meta = (BlueprintSpawnableComponent))
 class KOCHSIMULATOR_API UKochAwarenessComponent : public UActorComponent
@@ -29,8 +34,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "Koch|Awareness")
 	AActor* GetTarget() const { return Target.Get(); }
 
+	/** False while blinded, whatever the perception says. */
 	UFUNCTION(BlueprintPure, Category = "Koch|Awareness")
-	bool HasLineOfSight() const { return bInSight; }
+	bool HasLineOfSight() const { return bInSight && !bBlinded; }
 
 	FVector GetLastKnownLocation() const { return LastKnownLocation; }
 
@@ -50,6 +56,26 @@ public:
 
 	/** Squad radio: another enemy saw the player. */
 	void ReceiveCallout(AActor* InTarget, const FVector& Location, const FVector& Velocity, double TimeSeen);
+
+	/**
+	 * Passive = scripted (gate guard questioning, incapacitated): still tracks sight, but never changes state on its own
+	 * and ignores squad radio; the player's gunfire broadcasts OnProvoked instead. Turning it on drops to Unaware.
+	 */
+	void SetPassive(bool bNewPassive);
+	bool IsPassive() const { return bPassive; }
+
+	/** Ends passive mode and fights InTarget now: Engage if in sight, else Hunt at its true position. */
+	void ForceEngage(AActor* InTarget);
+
+	/** Site search or a found body: walk over and sweep around Location (no knowledge of the player). Ignored while fighting. */
+	void ReceiveSearchOrder(const FVector& Location);
+
+	/** While engaged, close in on the target for Seconds (he is reloading). */
+	void RequestRush(float Seconds);
+	bool IsRushing() const;
+
+	FKochAwarenessStateChanged OnStateChanged;
+	FKochAwarenessProvoked OnProvoked;
 
 	/** Only actors with this tag are hunted. */
 	UPROPERTY(EditAnywhere, Category = "Koch|Awareness")
@@ -71,6 +97,22 @@ public:
 	/** Re-evaluate the fighting position this often while engaged. */
 	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0.2, Units = "s"))
 	float EngagePositionInterval = 1.0f;
+
+	/** Multiplies the notice time while Unaware (calm patrols are slower to notice). 1 = tuning as is. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0.1))
+	float CalmNoticeScale = 1.0f;
+
+	/** An unaware enemy that half-notices the player turns Suspicious and walks over to look before engaging. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness")
+	bool bGlimpseMakesSuspicious = false;
+
+	/** Share of the notice time after which a glimpse makes him Suspicious. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0.05, ClampMax = 1, EditCondition = "bGlimpseMakesSuspicious"))
+	float GlimpseFraction = 0.45f;
+
+	/** How close a rush goes to the target (cm). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Awareness", meta = (ClampMin = 0, Units = "cm"))
+	float RushStopDistance = 250.0f;
 
 protected:
 	virtual void BeginPlay() override;
@@ -109,6 +151,11 @@ private:
 	FVector MoveGoal = FVector::ZeroVector;
 	uint32 GoalSerial = 0;
 	double NextEngageEvalTime = 0.0;
+	double RushUntil = 0.0;
+
+	bool bPassive = false;
+	/** Cached each Think from the owner's blinded tag. */
+	bool bBlinded = false;
 
 	FTimerHandle ThinkTimer;
 };

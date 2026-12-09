@@ -7,6 +7,7 @@
 
 #include "CoreMinimal.h"
 #include "Subsystems/WorldSubsystem.h"
+#include "KochNavigation.h"
 #include "KochEnemySpawnSubsystem.generated.h"
 
 class AKochEnemyCharacter;
@@ -150,6 +151,5 @@ private:
 	bool bUseSpawnArea = false;
 	FTimerHandle UpdateTimer;
 	bool bSpawnEnabled = false;
-	bool bNavAreaRegistered = false;
-	bool bNavBuildRequested = false;
+	KochNavigation::FRuntimeNavState NavState;
 };
