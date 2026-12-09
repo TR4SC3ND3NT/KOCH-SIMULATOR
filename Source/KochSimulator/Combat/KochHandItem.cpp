@@ -14,7 +14,6 @@
 #include "Kismet/GameplayStatics.h"
 #include "KochSimulator.h"
 #include "KochSimulatorCharacter.h"
-#include "ShooterCharacter.h"
 
 namespace
 {
@@ -27,7 +26,7 @@ namespace
 
 	FAutoConsoleCommandWithWorldAndArgs GKochEquipCommand(
 		TEXT("koch.Equip"),
-		TEXT("Test harness until the inventory lands: koch.Equip Knife | Spray | None. Holsters the gun; LMB uses the item."),
+		TEXT("Debug only (the inventory equips knife and spray with 3 / 4): koch.Equip Knife | Spray | None. Holster the gun first; LMB uses the item. Never touches the inventory."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AKochHandItem::HarnessEquip));
 }
 
@@ -205,12 +204,6 @@ void AKochHandItem::HarnessEquip(const TArray<FString>& Args, UWorld* World)
 	{
 		UE_LOG(LogKochSimulator, Warning, TEXT("koch.Equip: %s missing (run setup_kills.py); using the bare native item"), BlueprintPath);
 		ItemClass = NativeClass;
-	}
-
-	// the gun goes away first, or LMB would fire it too
-	if (AShooterCharacter* Shooter = Cast<AShooterCharacter>(Character); Shooter && Shooter->HasWeaponDrawn())
-	{
-		Shooter->DoToggleWeapon();
 	}
 
 	FActorSpawnParameters Params;

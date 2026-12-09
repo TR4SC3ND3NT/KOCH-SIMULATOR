@@ -42,9 +42,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Spray", meta=(ClampMin=1, ClampMax=45, Units="deg"))
 	float ConeHalfAngle = 12.0f;
 
-	/** Seconds an enemy stays blind after the last dose. */
+	/** Seconds an enemy stays blind after the last dose: long enough to spray, switch to the knife and take him down (~5 s in playtests). */
 	UPROPERTY(EditAnywhere, Category="Spray", meta=(ClampMin=0.5, Units="s"))
-	float BlindTime = 4.5f;
+	float BlindTime = 7.0f;
 
 	/** Seconds of continuous spray in a full can. */
 	UPROPERTY(EditAnywhere, Category="Spray", meta=(ClampMin=0.5, Units="s"))

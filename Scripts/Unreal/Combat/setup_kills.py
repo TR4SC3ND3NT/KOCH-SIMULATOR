@@ -3,7 +3,8 @@
 # data and thin Blueprint children only. Run AFTER Scripts/Unreal/setup_combat.py (it reuses DA_KochImpactEffects, ATT_Impact).
 # Creates under /Game/KochSimulator/Combat:
 #   DA_KochHitReactions            flinch montages (Lyra AM_MM_HitReact_*), death clips (Lyra MM_Death_*), blood mist, coughs, body fall
-#   FX/M_KochMist, FX/NS_KochBloodMist, FX/NS_KochPepperMist   from the engine DirectionalBurst template (tuned when VibeUE is on)
+#   FX/M_KochSprayMist + MI_KochMist_Blood/_Pepper, FX/NS_KochBloodMist, FX/NS_KochPepperMist (engine DirectionalBurst
+#   template; module inputs written by UKochFXEditorLibrary, so the C++ must be built first)
 #   FX/M_PP_KochHurt               player-hurt post-process (screen-edge blood, low-health desaturation)
 #   Audio/A_Heartbeat, A_Tinnitus, A_Cough_01..04, A_SprayHiss, A_SprayEmpty, A_KnifeSwish_01..03 (+ cues), ATT_Voice, ATT_Melee
 #   Items/SM_KochKnife, Items/SM_KochPepperSpray, Items/M_KochItem + MIs, Items/BP_KochKnife, Items/BP_KochPepperSpray
@@ -12,8 +13,10 @@
 # Idempotent: existing assets are kept and re-tuned. Touches no existing (LFS-locked) asset.
 # Gotchas (5.8.4): no module-level aliases of unreal classes or bound methods (Python GC crash); compile a Blueprint after
 # changing its defaults; load_asset returns None while PIE runs, so run this outside PIE.
-# Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/Combat/setup_kills.py"
+# Run (Output Log, Cmd = Python): py "<repo>/Scripts/Unreal/Combat/setup_kills.py"      (everything)
+#                                 py "<repo>/Scripts/Unreal/Combat/setup_kills.py" fx   (only the two mists)
 import os
+import sys
 
 import unreal
 
@@ -178,32 +181,55 @@ def custom(material, x, y, code, inputs, output_type):
     return node
 
 
-MIST_MASK_HLSL = """float2 d = UV * 2.0 - 1.0;
+MIST_OPACITY_HLSL = """float2 d = UV * 2.0 - 1.0;
 float r = saturate(1.0 - dot(d, d));
-return r * r;"""
+float nearFade = saturate((Depth - Start) / max(Length, 1.0));
+return r * r * Alpha * Scale * nearFade;"""
 
 
 def mist_material():
-    """Soft round translucent sprite, lit cheaply (volumetric non-directional), colour and alpha from the particle."""
-    path = f"{FX}/M_KochMist"
+    """Soft round translucent sprite, cheaply lit (volumetric non-directional). Colour comes from the material (Tint), not from
+    the particle, so a template's colour curves cannot turn it pale; the particle's alpha only fades it. Sprites closer to the
+    camera than NearFadeStart + NearFadeLength (cm) fade out, so a spray in the player's face never covers the view."""
+    path = f"{FX}/M_KochSprayMist"
     if exists(path):
         return L(path)
-    m = create_asset("M_KochMist", FX, unreal.Material, unreal.MaterialFactoryNew())
+    m = create_asset("M_KochSprayMist", FX, unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
     m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_VOLUMETRIC_NON_DIRECTIONAL)
     m.set_editor_property("used_with_niagara_sprites", True)
-    color = expr(m, unreal.MaterialExpressionParticleColor, -700, 0)
-    uv = expr(m, unreal.MaterialExpressionTextureCoordinate, -900, 250)
-    mask = custom(m, -650, 250, MIST_MASK_HLSL, ["UV"], unreal.CustomMaterialOutputType.CMOT_FLOAT1)
-    link(uv, "", mask, "UV")
-    opacity = expr(m, unreal.MaterialExpressionMultiply, -350, 150)
-    link(color, "A", opacity, "A")
-    link(mask, "", opacity, "B")
-    unreal.MaterialEditingLibrary.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
+    color = expr(m, unreal.MaterialExpressionParticleColor, -900, 0)
+    uv = expr(m, unreal.MaterialExpressionTextureCoordinate, -900, 200)
+    depth = expr(m, unreal.MaterialExpressionPixelDepth, -900, 300)
+    tint = expr(m, unreal.MaterialExpressionVectorParameter, -500, -200, parameter_name="Tint", default_value=unreal.LinearColor(1.0, 1.0, 1.0, 1.0))
+    scale = expr(m, unreal.MaterialExpressionScalarParameter, -900, 400, parameter_name="OpacityScale", default_value=0.5)
+    start = expr(m, unreal.MaterialExpressionScalarParameter, -900, 500, parameter_name="NearFadeStart", default_value=20.0)
+    length = expr(m, unreal.MaterialExpressionScalarParameter, -900, 600, parameter_name="NearFadeLength", default_value=60.0)
+    opacity = custom(m, -500, 250, MIST_OPACITY_HLSL, ["UV", "Alpha", "Depth", "Scale", "Start", "Length"], unreal.CustomMaterialOutputType.CMOT_FLOAT1)
+    link(uv, "", opacity, "UV")
+    link(color, "A", opacity, "Alpha")
+    link(depth, "", opacity, "Depth")
+    link(scale, "", opacity, "Scale")
+    link(start, "", opacity, "Start")
+    link(length, "", opacity, "Length")
+    unreal.MaterialEditingLibrary.connect_material_property(tint, "", unreal.MaterialProperty.MP_BASE_COLOR)
     unreal.MaterialEditingLibrary.connect_material_property(opacity, "", unreal.MaterialProperty.MP_OPACITY)
     unreal.MaterialEditingLibrary.recompile_material(m)
     save(m)
     return m
+
+
+def mist_instance(name, parent, tint, opacity, near_start, near_length):
+    path = f"{FX}/{name}"
+    mi = L(path) if exists(path) else create_asset(name, FX, unreal.MaterialInstanceConstant, unreal.MaterialInstanceConstantFactoryNew())
+    unreal.MaterialEditingLibrary.set_material_instance_parent(mi, parent)
+    unreal.MaterialEditingLibrary.set_material_instance_vector_parameter_value(mi, "Tint", unreal.LinearColor(tint[0], tint[1], tint[2], 1.0))
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(mi, "OpacityScale", opacity)
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(mi, "NearFadeStart", near_start)
+    unreal.MaterialEditingLibrary.set_material_instance_scalar_parameter_value(mi, "NearFadeLength", near_length)
+    unreal.MaterialEditingLibrary.update_material_instance(mi)
+    save(mi)
+    return mi
 
 
 HURT_HLSL = """float2 d = UV - 0.5;
@@ -350,78 +376,79 @@ def axis_fix(mesh, target):
 
 # ---------------------------------------------------------------- Niagara
 
-def ri_value(values):
-    return "(" + ", ".join(f"{v:g}" for v in values) + ")" if isinstance(values, (tuple, list)) else f"{values:g}"
+def emitter_values(system):
+    """{parameter name: [floats]} of the template emitter, from UKochFXEditorLibrary (C++, editor only)."""
+    out = {}
+    for line in unreal.KochFXEditorLibrary.list_emitter_parameters(system, TEMPLATE_EMITTER):
+        head, _, value = line.partition(" = ")
+        name = head.split(" ", 1)[1].rsplit(" (", 1)[0]
+        try:
+            out[name] = [float(v) for v in value.split(",")] if value.strip() else []
+        except ValueError:
+            out[name] = []
+    return out
 
 
 def mist_system(name, material, tuning):
-    """Duplicates the engine DirectionalBurst template, puts our translucent material on its sprites, turns its ribbons off and
-    (with VibeUE) sets colour, count, size, life, cone and gravity. Prints the emitter's parameters for hand tuning."""
+    """Duplicates the engine DirectionalBurst template (if missing), puts our mist material on its sprites, turns its ribbons
+    off and writes typed module inputs (sizes are Vector2D, which VibeUE's string setter cannot parse). Logs every input."""
     path = f"{FX}/{name}"
     if not exists(path):
         if not unreal.EditorAssetLibrary.duplicate_asset(NIAGARA_TEMPLATE, path):
             raise RuntimeError(f"could not duplicate {NIAGARA_TEMPLATE}")
     system = L(path)
+    lib = unreal.KochFXEditorLibrary
 
-    prefix = path + "."
-    for renderer in unreal.ObjectIterator(unreal.NiagaraSpriteRendererProperties):
-        if renderer.get_path_name().startswith(prefix):
-            renderer.set_editor_property("material", material)
-    # the ribbon renderer class is not exposed to Python in 5.8.4: walk the renderer base class and match by name
-    renderer_base = getattr(unreal, "NiagaraRibbonRendererProperties", None) or getattr(unreal, "NiagaraRendererProperties", None)
-    if renderer_base is None:
-        unreal.log_warning(f"setup_kills: no Niagara renderer class in Python; turn the ribbons of {name} off by hand")
-    else:
-        for renderer in unreal.ObjectIterator(renderer_base):
-            if renderer.get_path_name().startswith(prefix) and "Ribbon" in renderer.get_class().get_name():
-                renderer.set_editor_property("is_enabled", False)
+    changed = lib.setup_sprite_renderers(system, material)
+    unreal.log(f"setup_kills: {name}: {changed} renderers set (sprites -> {material.get_name()}, ribbons off)")
 
-    service = getattr(unreal, "NiagaraService", None)
-    if service is None:
-        unreal.log_warning(f"setup_kills: VibeUE NiagaraService missing; {name} keeps the template colours and sizes (tune by hand)")
-    else:
-        params = {p.parameter_name: p for p in service.list_rapid_iteration_params(path, TEMPLATE_EMITTER)}
-        wanted = dict(tuning)
-        # the template's speed is a RandomRangeFloat dynamic input; only touch it if it looks like a speed (cm/s)
-        speed = wanted.pop("speed")
-        for key in ("RandomRangeFloat.Minimum", "RandomRangeFloat.Maximum"):
-            full = f"Constants.{TEMPLATE_EMITTER}.{key}"
-            if full in params and abs(float(params[full].value or 0)) >= 50.0:
-                wanted[key] = speed[0] if key.endswith("Minimum") else speed[1]
-        for key, value in wanted.items():
-            full = f"Constants.{TEMPLATE_EMITTER}.{key}"
-            if full not in params:
-                unreal.log_warning(f"setup_kills: {name}: no parameter {full}")
-                continue
-            if not service.set_rapid_iteration_param(path, TEMPLATE_EMITTER, full, ri_value(value)):
-                unreal.log_warning(f"setup_kills: {name}: could not set {full} = {ri_value(value)}")
-        for p in service.list_rapid_iteration_params(path, TEMPLATE_EMITTER):
-            unreal.log(f"setup_kills: {name} [{p.script_type}] {p.parameter_name} = {p.value}")
+    values = emitter_values(system)
+    wanted = dict(tuning)
+    # the template's speed is a RandomRangeFloat dynamic input; only touch it if it holds a speed (cm/s), not an angle
+    speed = wanted.pop("speed")
+    for key, pick in (("RandomRangeFloat.Minimum", speed[0]), ("RandomRangeFloat.Maximum", speed[1])):
+        current = values.get(f"Constants.{TEMPLATE_EMITTER}.{key}", [])
+        if len(current) == 1 and abs(current[0]) >= 50.0:
+            wanted[key] = pick
+    for key, value in wanted.items():
+        full = f"Constants.{TEMPLATE_EMITTER}.{key}"
+        components = list(value) if isinstance(value, (tuple, list)) else [float(value)]
+        # a scalar given for a Vector2D input (sprite size, scale factor) goes to both axes
+        if full in values and len(values[full]) == 2 and len(components) == 1:
+            components = components * 2
+        if not lib.set_emitter_parameter(system, TEMPLATE_EMITTER, full, [float(c) for c in components]):
+            unreal.log_warning(f"setup_kills: {name}: could not set {full} = {components}")
+    for line in lib.list_emitter_parameters(system, TEMPLATE_EMITTER):
+        unreal.log(f"setup_kills: {name} {line}")
     save(system)
     return system
 
 
 def make_fx():
-    mist = mist_material()
-    blood = mist_system("NS_KochBloodMist", mist, {
-        "InitializeParticle.Color": (0.11, 0.0, 0.0, 0.9),
-        "InitializeParticle.Lifetime Min": 0.25, "InitializeParticle.Lifetime Max": 0.45,
-        "InitializeParticle.Sprite Size Min": 3.0, "InitializeParticle.Sprite Size Max": 12.0,
-        "SpawnBurst_Instantaneous.Spawn Count": 30,
-        "AddVelocityInCone.Cone Angle": 22.0, "AddVelocityInCone.Cone Axis": (1.0, 0.0, 0.0),
-        "GravityForce.Gravity": (0.0, 0.0, -600.0),
+    master = mist_material()
+    # blood: a short burst of fine dark droplets leaving the wound
+    blood = mist_system("NS_KochBloodMist", mist_instance("MI_KochMist_Blood", master, (0.11, 0.004, 0.003), 0.9, 10.0, 30.0), {
+        "InitializeParticle.Color": (1.0, 1.0, 1.0, 1.0),
+        "InitializeParticle.Lifetime Min": 0.2, "InitializeParticle.Lifetime Max": 0.4,
+        "InitializeParticle.Sprite Size Min": 1.0, "InitializeParticle.Sprite Size Max": 3.5,
+        "ScaleSpriteSizeBySpeed.Min Scale Factor": 1.0, "ScaleSpriteSizeBySpeed.Max Scale Factor": 1.0,
+        "SpawnBurst_Instantaneous.Spawn Count": 40,
+        "AddVelocityInCone.Cone Angle": 20.0, "AddVelocityInCone.Cone Axis": (1.0, 0.0, 0.0),
+        "GravityForce.Gravity": (0.0, 0.0, -700.0),
         "GenerateLocationEvent.Event Probability": 0.0,
-        "speed": (120.0, 380.0),
+        "speed": (150.0, 450.0),
     })
-    pepper = mist_system("NS_KochPepperMist", mist, {
-        "InitializeParticle.Color": (0.95, 0.55, 0.32, 0.22),
-        "InitializeParticle.Lifetime Min": 0.35, "InitializeParticle.Lifetime Max": 0.55,
-        "InitializeParticle.Sprite Size Min": 10.0, "InitializeParticle.Sprite Size Max": 35.0,
-        "SpawnBurst_Instantaneous.Spawn Count": 10,
-        "AddVelocityInCone.Cone Angle": 7.0, "AddVelocityInCone.Cone Axis": (1.0, 0.0, 0.0),
-        "GravityForce.Gravity": (0.0, 0.0, -120.0),
+    # pepper spray: a thin orange-red stream of fine droplets, gone in a third of a second, faded near the eye
+    pepper = mist_system("NS_KochPepperMist", mist_instance("MI_KochMist_Pepper", master, (0.75, 0.16, 0.04), 0.3, 45.0, 90.0), {
+        "InitializeParticle.Color": (1.0, 1.0, 1.0, 1.0),
+        "InitializeParticle.Lifetime Min": 0.25, "InitializeParticle.Lifetime Max": 0.4,
+        "InitializeParticle.Sprite Size Min": 2.0, "InitializeParticle.Sprite Size Max": 6.0,
+        "ScaleSpriteSizeBySpeed.Min Scale Factor": 1.0, "ScaleSpriteSizeBySpeed.Max Scale Factor": 1.0,
+        "SpawnBurst_Instantaneous.Spawn Count": 18,
+        "AddVelocityInCone.Cone Angle": 5.0, "AddVelocityInCone.Cone Axis": (1.0, 0.0, 0.0),
+        "GravityForce.Gravity": (0.0, 0.0, -150.0),
         "GenerateLocationEvent.Event Probability": 0.0,
-        "speed": (600.0, 760.0),
+        "speed": (700.0, 900.0),
     })
     return blood, pepper
 
@@ -508,6 +535,10 @@ def make_items(audio, pepper_mist):
 
 
 def main():
+    if "fx" in sys.argv[1:]:
+        make_fx()
+        unreal.log("setup_kills: fx done (NS_KochBloodMist, NS_KochPepperMist)")
+        return
     if not exists(f"{ROOT}/DA_KochImpactEffects"):
         raise RuntimeError("setup_kills: run Scripts/Unreal/setup_combat.py first (DA_KochImpactEffects)")
     audio = make_audio()
