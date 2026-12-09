@@ -372,7 +372,7 @@ void AKochKnife::UpdateTakedown(float DeltaSeconds)
 		FVector Eye;
 		FRotator View;
 		GetHolderView(Eye, View);
-		const FVector Target = VictimTargetLocation + FVector(0.0, 0.0, 35.0);
+		const FVector Target = VictimTargetLocation + FVector(0.0, 0.0, TakedownLookHeight);
 		const FRotator Desired = (Target - Eye).Rotation();
 		Controller->SetControlRotation(FMath::RInterpTo(Controller->GetControlRotation(), Desired, DeltaSeconds, 10.0f));
 	}

@@ -1,6 +1,6 @@
 // Base of the player's non-gun hand items (AKochKnife, AKochPepperSpray): a first-person view model on the holder's camera
-// with procedural draw/use motion, and the IKochEquippable hooks the inventory calls. Until the inventory lands,
-// the console command "koch.Equip Knife|Spray|None" equips one on the player and binds LMB (test harness).
+// with procedural draw/use motion, and the IKochEquippable hooks the inventory calls. Debug path outside the inventory:
+// "koch.Equip Knife|Spray|None" spawns its own item and binds LMB; it never touches the inventory or the gun.
 
 #pragma once
 
@@ -42,7 +42,7 @@ public:
 	ACharacter* GetHolder() const { return Holder.Get(); }
 	bool IsEquipped() const { return Holder.IsValid(); }
 
-	/** "koch.Equip Knife|Spray|None": equips a test item on the first local player (holsters the gun) and binds LMB to it. */
+	/** "koch.Equip Knife|Spray|None" (debug): spawns and equips a separate item on the first local player and binds LMB to it. */
 	static void HarnessEquip(const TArray<FString>& Args, UWorld* World);
 
 protected:

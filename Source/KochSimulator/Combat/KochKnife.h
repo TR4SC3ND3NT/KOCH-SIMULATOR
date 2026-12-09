@@ -82,9 +82,13 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=0.3, Units="s"))
 	float TakedownDuration = 1.15f;
 
-	/** Victim is pulled to this distance in front of the player (cm), over TakedownAlignTime (s). */
+	/** Victim is pulled to this distance in front of the player (cm, capsule to capsule), over TakedownAlignTime (s). Closer puts the camera in his hair. */
 	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=20, Units="cm"))
-	float TakedownDistance = 62.0f;
+	float TakedownDistance = 95.0f;
+
+	/** Height above the victim's capsule centre the view settles on during the takedown (cm): the upper back, so the view tilts down. */
+	UPROPERTY(EditAnywhere, Category="Takedown", meta=(Units="cm"))
+	float TakedownLookHeight = 18.0f;
 
 	UPROPERTY(EditAnywhere, Category="Takedown", meta=(ClampMin=0.01, Units="s"))
 	float TakedownAlignTime = 0.15f;
