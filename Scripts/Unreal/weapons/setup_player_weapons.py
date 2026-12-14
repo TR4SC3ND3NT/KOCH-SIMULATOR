@@ -865,7 +865,7 @@ def feel_pass(rifle):
     # Offsets in the template rifle's Muzzle socket frame (X along the bore). The AK model sits on that skeleton, so they
     # were measured from the model's vertices (2026-12-14): rear sight notch 31.2 cm back and 5.2 cm below the socket,
     # muzzle tip 3.5 cm ahead and 9.6 cm below it (the template socket floats above the AK's barrel).
-    c.set_editor_property("sight_offset", unreal.Vector(-31.2, 0.0, -5.2))
+    c.set_editor_property("sight_offset", unreal.Vector(-31.2, 0.0, -3.0))
     c.set_editor_property("muzzle_socket_offset", unreal.Vector(3.5, 0.0, -9.6))
     del c
     apply_defaults(rifle)
@@ -877,7 +877,7 @@ def feel_pass(rifle):
     # left hand on the handguard (gun mesh space: +Y to the muzzle, -X the gun's right, Z up), measured from the model:
     # where the left knuckles sit, under the right edge of the handguard; the hand's angle comes from the clip
     grip = ak.get_editor_property("grip")
-    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 30.0, -2.2)))
+    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(0.0, 28.0, -2.7)))
     # right middle knuckle at the front of the pistol grip, on its right side (the template rifle's hold is elsewhere)
     grip.set_editor_property("right_knuckle", unreal.Vector(-2.0, -6.0, -7.0))
     # finger wrap cylinders measured from the model's vertices: handguard (r 2.1) along the bore, pistol grip (r 1.5)

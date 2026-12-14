@@ -7,7 +7,7 @@ import unreal
 def main():
     ak = unreal.load_asset("/Game/KochSimulator/Weapons/Data/DA_Weapon_AK")
     grip = ak.get_editor_property("grip")
-    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 30.0, -2.2)))
+    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(0.0, 28.0, -2.7)))
     grip.set_editor_property("right_knuckle", unreal.Vector(-2.0, -6.0, -7.0))
     # finger wrap cylinders measured from the model's vertices: handguard (r 2.1) along the bore, pistol grip (r 1.5)
     # raked back about 16 degrees
@@ -19,6 +19,13 @@ def main():
     # the trigger blade, just ahead of the grip (the right index finger rests on it)
     grip.set_editor_property("trigger_point", unreal.Vector(0.0, -4.3, -5.5))
     ak.set_editor_property("grip", grip)
+    # rear sight notch on the AK model (the visible notch sits 2.2 cm above the first vertex estimate)
+    rifle = unreal.load_asset("/Game/KochSimulator/Weapons/BP_Rifle_AK_Player")
+    cdo = unreal.get_default_object(unreal.load_object(None, rifle.generated_class().get_path_name()))
+    cdo.set_editor_property("sight_offset", unreal.Vector(-31.2, 0.0, -3.0))
+    del cdo
+    unreal.BlueprintEditorLibrary.compile_blueprint(rifle)
+    unreal.log("apply_ak_grip: rifle saved " + str(unreal.EditorAssetLibrary.save_loaded_asset(rifle, False)))
     ok = unreal.EditorAssetLibrary.save_loaded_asset(ak, False)
     unreal.log("apply_ak_grip: saved " + str(ok))
 

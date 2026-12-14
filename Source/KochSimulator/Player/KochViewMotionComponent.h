@@ -142,7 +142,7 @@ protected:
 	FVector SprintSight = FVector(30.0, 5.0, -10.0);
 
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FRotator SprintRotation = FRotator(-10.0, 28.0, -20.0);
+	FRotator SprintRotation = FRotator(-12.0, -24.0, -15.0);
 
 	/** While the magazine is changed: brought in, tilted up and rolled so the magazine well faces the left hand. */
 	UPROPERTY(EditAnywhere, Category="Hold")

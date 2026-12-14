@@ -14,6 +14,7 @@ namespace
 	constexpr float BakeFingerOpen = -30.0f;   // degrees a finger's knuckle starts open before closing on the gun
 	constexpr float BakeFingerClose = 105.0f;  // degrees a finger joint may flex at most
 	constexpr float BakeThumbClose = 35.0f;    // degrees a thumb joint may flex at most
+	constexpr double BakeThumbLean = 0.65;     // how far the thumb leans from the bore toward the gun beside it
 	constexpr double BakeNearRadius = 10.0;    // cm around the thumb's base that count as "the gun beside it"
 	constexpr float BakeFingerStep = 2.0f;     // degrees per search step
 	constexpr float BakeTipShare = 0.85f;      // no tip bone: the last segment is taken as this share of the middle one
@@ -290,7 +291,7 @@ bool KochGrip::BakeHand(const USkeletalMeshComponent& Body, const FTransform& Gu
 	}
 	const FVector Bore = GunForward.GetSafeNormal();
 	const FVector Toward = NearCount > 0 ? FVector::VectorPlaneProject(Near / NearCount - ThumbBase, Bore).GetSafeNormal() : Palm;
-	const FVector ThumbWant = (Bore + Toward * 0.3).GetSafeNormal();
+	const FVector ThumbWant = (Bore + Toward * BakeThumbLean).GetSafeNormal();
 	const FVector ThumbNow = (Tips[0] - ThumbBase).GetSafeNormal();
 	if (!ThumbWant.IsNearlyZero() && !ThumbNow.IsNearlyZero() && !Toward.IsNearlyZero())
 	{

@@ -136,7 +136,7 @@ public:
 	 *  (wrist -> knuckles: across under the handguard to its right side) and where the palm faces (up into it). The palm
 	 *  is made perpendicular to the fingers, so keep the two roughly perpendicular. */
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
-	FVector LeftFingerDirection = FVector(0.2, 0.9, 0.3);
+	FVector LeftFingerDirection = FVector(0.25, 0.96, 0.05);
 
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
 	FVector LeftPalmDirection = FVector(0.0, -0.3, 0.95);
@@ -169,7 +169,7 @@ public:
 		FVector4(0.38f, -20.0f,  -8.0f, -24.0f),
 		FVector4(0.58f, -20.0f,  -8.0f, -24.0f),
 		FVector4(0.74f, -13.0f,   0.0f, -12.0f),
-		FVector4(0.82f, -13.0f,   0.0f,  -8.0f),
+		FVector4(0.82f,  -8.0f,  -7.0f,  -7.0f),
 		FVector4(0.96f,   0.0f,   0.0f,   0.0f) };
 
 	/** Share of the hand's twist (against the clip's hand-to-forearm twist) the forearm takes, so the wrist does not tear. */

@@ -1,0 +1,35 @@
+You are the animation director for a realistic first-person shooter (Unreal Engine 5, full-body "true first person":
+the player sees his own MetaHuman arms in a dark suit). He holds an AK-47. Judge the hold against how a trained shooter
+really holds an AK (support hand on the lower handguard, firing hand on the pistol grip with the index finger on or
+beside the trigger, thumb wrapped, elbows natural, nothing clipping) and tell me EXACTLY which parameters to change.
+
+Images in this folder (crops of 1920x1080 frames):
+- hip_hands.png: rifle held at the hip (gun pointing at the screen centre)
+- aim_hands.png: aiming down the iron sights
+- sprint_hands.png: sprinting carry
+- reload_hands.png: late in the magazine change (left hand coming back up from below)
+
+How the hold is built (you can only change these numbers; give new values, not prose):
+A. Where the gun sits, view space (cm; X ahead of the eye, Y right, Z up; the point is the rear sight; angles in degrees as
+   Pitch, Yaw, Roll):
+   HipSight = (30, 9, -9); AimSight = (36, 0, 0); SprintSight = (30, 5, -10), SprintRotation = (-10, 28, -20);
+   ReloadSight = (30, 3, -5), ReloadRotation = (18, 10, 40).
+B. Where the hands grip, gun space (cm; +Y toward the muzzle, -X is the gun's RIGHT side, +X its LEFT side, Z up; the rear
+   sight is at (0, 19.7, 4.7), the bore line runs along Y at Z about 0, the handguard spans Y 21..32 and Z -2..1.7, the
+   pistol grip centre is (0, -6.9, -9.3), the trigger (0, -4.3, -5.5), the magazine hangs below Y 10..18):
+   LeftKnuckle (middle-finger knuckle of the support hand) = (-1.5, 30, -2.2);
+   RightKnuckle (middle-finger knuckle of the firing hand) = (-2.0, -6.0, -7.0).
+C. Hand orientation in the gun's axes (X along the bore toward the muzzle, Y the gun's right, Z up), unit-ish vectors:
+   LeftFingerDirection (wrist -> knuckles) = (0.2, 0.9, 0.3); LeftPalmDirection (out of the palm) = (0, -0.3, 0.95);
+   RightFingerDirection = (0.8, -0.1, 0.55); RightPalmDirection = (0.1, -0.95, 0).
+   The fingers themselves are curled automatically until they touch the gun; the thumb is laid along the bore and closed
+   toward the gun only if it touches; ThumbLean (how much the thumb leans toward the gun) = 0.3; ThumbMaxFlex = 35 deg.
+D. Magazine change, left knuckle offset from LeftKnuckle in the gun's axes (X along the bore, Y right, Z up) at reload
+   progress t: (0: 0,0,0) (0.12: -13,0,-9) (0.22: -13,0,-11) (0.38: -20,-8,-24) (0.58: -20,-8,-24) (0.74: -13,0,-12)
+   (0.82: -13,0,-8) (0.96: 0,0,0). The magazine itself does not move (part of the gun model).
+
+Answer as JSON only:
+{"faults": [{"image": "...", "what": "...", "where_px": [x, y], "cause": "which parameter", "fix": "new value"}],
+ "changes": {"HipSight": [x,y,z], "LeftKnuckle": [x,y,z], ... only parameters you change ...},
+ "expected_effect": "one line", "scores_now": {"hip": n, "aim": n, "sprint": n, "reload": n}}
+Change at most 6 parameters per round, the ones that matter most. Be concrete and conservative (small steps).
