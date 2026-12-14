@@ -2,6 +2,7 @@
 
 
 #include "ShooterCharacter.h"
+#include "Player/KochTrueFirstPersonComponent.h"
 #include "KochEnemyCharacter.h"
 #include "KochKillFeedSubsystem.h"
 #include "ShooterWeapon.h"
@@ -364,6 +365,10 @@ void AShooterCharacter::AddWeaponKick(const FKochRecoilSpec& RecoilSpec)
 	RecoilComponent->AddKick(RecoilSpec, Data ? Data->CameraPunch : 1.0f);
 	StanceComponent->NotifyFired();
 	ViewMotionComponent->NotifyFired(Data ? Data->ViewKick : -1.0f);
+	if (UKochTrueFirstPersonComponent* TrueFirstPerson = FindComponentByClass<UKochTrueFirstPersonComponent>())
+	{
+		TrueFirstPerson->NotifyFired(); // authored fire clip on the arms and the gun
+	}
 }
 
 float AShooterCharacter::GetWeaponSpreadScale() const

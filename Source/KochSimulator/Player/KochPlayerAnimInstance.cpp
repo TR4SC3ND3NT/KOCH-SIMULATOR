@@ -202,6 +202,11 @@ bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnim
 	}
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	ApplyArmIK(Output);
+	if (ArmIK.bAuthored)
+	{
+		ApplyAuthoredFingers(Output);
+		return true;
+	}
 	// no procedural finger curl: the fingers keep the clip's authored shape and the grip bake starts from it
 	if (bCylinderFingerWrap && ((ArmIK.LeftWrapRadius > 0.0f && ArmIK.LeftBake.IsEmpty()) || (ArmIK.RightWrapRadius > 0.0f && ArmIK.RightBake.IsEmpty())))
 	{
@@ -212,6 +217,39 @@ bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnim
 		ApplyBakedFingers(Output);
 	}
 	return true;
+}
+
+void FKochPlayerAnimInstanceProxy::ApplyAuthoredFingers(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	const FCompactPoseBoneIndex HandR = ArmIKBone(Bones, ArmIKHandR);
+	const FCompactPoseBoneIndex HandL = ArmIKBone(Bones, ArmIKHandL);
+	if (HandR == INDEX_NONE || HandL == INDEX_NONE)
+	{
+		return;
+	}
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	const FTransform HandRCS = Pose.GetComponentSpaceTransform(HandR);
+	const FTransform HandLCS = Pose.GetComponentSpaceTransform(HandL);
+	TArray<FBoneTransform, TInlineAllocator<32>> Fingers;
+	for (int32 I = 0; I < ArmIK.AuthoredFingerBones.Num() && I < ArmIK.AuthoredFingers.Num(); ++I)
+	{
+		const FName Name = ArmIK.AuthoredFingerBones[I];
+		const FCompactPoseBoneIndex Bone = ArmIKBone(Bones, Name);
+		if (Bone != INDEX_NONE)
+		{
+			const bool bLeft = Name.ToString().EndsWith(TEXT("_l"));
+			Fingers.Emplace(Bone, ArmIK.AuthoredFingers[I] * (bLeft ? HandLCS : HandRCS));
+		}
+	}
+	if (Fingers.IsEmpty())
+	{
+		return;
+	}
+	Fingers.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Fingers, ArmIK.Alpha);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 }
 
 void FKochPlayerAnimInstanceProxy::ApplyBakedFingers(FPoseContext& Output) const
@@ -328,12 +366,12 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 	// the clip's gun (where the clip holds it) and the left hand relative to it, before anything moves
 	const FTransform ClipGun = ArmIK.GunRelHand * Pose.GetComponentSpaceTransform(HandR);
 	const FTransform ClipLeft = Pose.GetComponentSpaceTransform(HandL);
-	FTransform RightTarget = ArmIK.GunRelHand.Inverse() * ArmIK.GunCS;
+	FTransform RightTarget = ArmIK.bAuthored ? ArmIK.AuthoredHandR : ArmIK.GunRelHand.Inverse() * ArmIK.GunCS;
 	RightTarget.AddToTranslation(ArmIK.GunCS.TransformVectorNoScale(ArmIK.RightPalmOffset));
 	const FCompactPoseBoneIndex KnuckleR = ArmIKBone(Bones, ArmIKKnuckleR);
 	const FCompactPoseBoneIndex IndexR = ArmIKBone(Bones, ArmIKIndexR);
 	const FCompactPoseBoneIndex PinkyR = ArmIKBone(Bones, ArmIKPinkyR);
-	if (ArmIK.bRightGrip && KnuckleR != INDEX_NONE && IndexR != INDEX_NONE && PinkyR != INDEX_NONE)
+	if (!ArmIK.bAuthored && ArmIK.bRightGrip && KnuckleR != INDEX_NONE && IndexR != INDEX_NONE && PinkyR != INDEX_NONE)
 	{
 		// firing hand wrapped round the pistol grip (the clip's hold belongs to another rifle)
 		FVector KnuckleInHand;
@@ -351,7 +389,11 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 	const FCompactPoseBoneIndex KnuckleL = ArmIKBone(Bones, ArmIKKnuckleL);
 	const FCompactPoseBoneIndex IndexL = ArmIKBone(Bones, ArmIKIndexL);
 	const FCompactPoseBoneIndex PinkyL = ArmIKBone(Bones, ArmIKPinkyL);
-	if (ArmIK.LeftGripAlpha > 0.0f && KnuckleL != INDEX_NONE && IndexL != INDEX_NONE && PinkyL != INDEX_NONE)
+	if (ArmIK.bAuthored)
+	{
+		LeftTarget = ArmIK.AuthoredHandL;
+	}
+	else if (ArmIK.LeftGripAlpha > 0.0f && KnuckleL != INDEX_NONE && IndexL != INDEX_NONE && PinkyL != INDEX_NONE)
 	{
 		FVector KnuckleInHand;
 		const FQuat Procedural = ArmIKHandRotation(Pose, ClipLeft, KnuckleL, IndexL, PinkyL, ArmIK.LeftFingers, ArmIK.LeftPalm, true, KnuckleInHand);
@@ -365,8 +407,9 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 
 	// elbows: the right one where the clip had it relative to the clip's gun (the clip holds this grip), the left one
 	// down and out from between shoulder and hand (the clip's left arm belongs to another grip)
-	const FVector RightElbow = ArmIK.GunCS.TransformPosition(ClipGun.InverseTransformPosition(Pose.GetComponentSpaceTransform(LowerR).GetLocation()))
-		+ ArmIK.RightPole * ArmIKPoleDistance;
+	const FVector RightElbow = ArmIK.bAuthored
+		? (Pose.GetComponentSpaceTransform(UpperR).GetLocation() + RightTarget.GetLocation()) * 0.5 + ArmIK.RightPole * ArmIKLeftPoleDistance
+		: ArmIK.GunCS.TransformPosition(ClipGun.InverseTransformPosition(Pose.GetComponentSpaceTransform(LowerR).GetLocation())) + ArmIK.RightPole * ArmIKPoleDistance;
 	const FVector LeftElbow = (Pose.GetComponentSpaceTransform(UpperL).GetLocation() + LeftTarget.GetLocation()) * 0.5
 		+ ArmIK.LeftPole * ArmIKLeftPoleDistance;
 
@@ -466,6 +509,23 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 	ArmIK.RightGrip += RightPalmOffset;
 	ArmIK.RightPalmOffset = ArmIK.bRightGrip ? FVector::ZeroVector : RightPalmOffset;
 	ArmIK.LeftBakeAlpha = bMagazineChange ? 0.0f : LeftGripAlpha;
+
+	// authored first-person clips: hands and fingers straight from the reference arms
+	ArmIK.bAuthored = Hold.bAuthored && Hold.AuthoredFingerBones && Hold.AuthoredFingers;
+	if (ArmIK.bAuthored)
+	{
+		ArmIK.AuthoredHandR = Hold.AuthoredHandR.GetRelativeTransform(MeshTransform);
+		ArmIK.AuthoredHandL = Hold.AuthoredHandL.GetRelativeTransform(MeshTransform);
+		if (ArmIK.AuthoredFingerBones.Num() != Hold.AuthoredFingerBones->Num())
+		{
+			ArmIK.AuthoredFingerBones = *Hold.AuthoredFingerBones;
+		}
+		ArmIK.AuthoredFingers.SetNum(Hold.AuthoredFingers->Num(), EAllowShrinking::No);
+		for (int32 I = 0; I < ArmIK.AuthoredFingers.Num(); ++I)
+		{
+			ArmIK.AuthoredFingers[I] = (*Hold.AuthoredFingers)[I];
+		}
+	}
 	ArmIK.RightFingers = GunAxes(RightFingerDirection);
 	ArmIK.RightPalm = GunAxes(RightPalmDirection);
 	ArmIK.LeftWrapRadius = Hold.HandguardRadius;

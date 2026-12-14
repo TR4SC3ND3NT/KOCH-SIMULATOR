@@ -62,6 +62,12 @@ struct FKochArmIK
 	FVector RightPalmOffset = FVector::ZeroVector;
 	/** Hands keep the clip's (animator-authored) angle on the gun; only their position moves onto this gun's grips. */
 	bool bClipHandAngles = true;
+	/** Authored first-person clips drive the hands (component space) and fingers (relative to each hand). */
+	bool bAuthored = false;
+	FTransform AuthoredHandR = FTransform::Identity;
+	FTransform AuthoredHandL = FTransform::Identity;
+	TArray<FName> AuthoredFingerBones;
+	TArray<FTransform> AuthoredFingers;
 };
 
 USTRUCT()
@@ -86,6 +92,9 @@ private:
 
 	/** Replays the fingers fitted to the gun's geometry (FKochArmIK::LeftBake / RightBake) relative to the placed hands. */
 	void ApplyBakedFingers(FPoseContext& Output) const;
+
+	/** Copies the authored fingers (relative to their hand) onto the placed hands. */
+	void ApplyAuthoredFingers(FPoseContext& Output) const;
 };
 class UAnimSequenceBase;
 

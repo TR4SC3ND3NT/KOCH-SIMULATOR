@@ -76,6 +76,15 @@ void UKochViewMotionComponent::SetHoldPivot(USceneComponent* Pivot)
 	}
 }
 
+void UKochViewMotionComponent::SetExternalHoldPose(const FTransform* Pose)
+{
+	bExternalPose = Pose != nullptr;
+	if (Pose)
+	{
+		ExternalPose = *Pose;
+	}
+}
+
 void UKochViewMotionComponent::SetHandlingOffset(const FVector& OffsetCm, float Frequency)
 {
 	// clamped: the camera moves the same distance the other way, and beyond a few cm the world would be seen to shift
@@ -235,6 +244,12 @@ void UKochViewMotionComponent::UpdateHoldPivot(float DeltaTime, float AimAlpha, 
 		-Sway.X * SwayDegreesPerCm * Loose,
 		0.0);
 	HoldPose = FTransform(Rotation * Turn.Quaternion(), Sight + MotionOffset);
+	if (bExternalPose)
+	{
+		// authored clips carry the hold, walk, recoil and reload motion; only the look sway is ours
+		const FRotator LookSway(-Sway.Y * SwayDegreesPerCm * Loose, -Sway.X * SwayDegreesPerCm * Loose, 0.0);
+		HoldPose = FTransform(ExternalPose.GetRotation() * LookSway.Quaternion(), ExternalPose.GetLocation());
+	}
 	HoldPivot->SetRelativeTransform(HoldPose);
 	Camera->SetRelativeLocation(RestLocation);
 

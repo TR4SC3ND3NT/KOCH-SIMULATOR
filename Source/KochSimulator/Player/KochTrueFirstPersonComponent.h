@@ -50,12 +50,21 @@ struct FKochGunHold
 	float PistolGripRadius = 0.0f;
 	/** Trigger point, gun space (zero: none). */
 	FVector TriggerPoint = FVector::ZeroVector;
+	/** Authored first-person animation (koch.AuthoredArms): hand transforms (world, this frame's view) and each finger
+	 *  joint relative to its hand, copied from the hidden reference arms. Empty / false: procedural hold. */
+	bool bAuthored = false;
+	FTransform AuthoredHandR = FTransform::Identity;
+	FTransform AuthoredHandL = FTransform::Identity;
+	const TArray<FName>* AuthoredFingerBones = nullptr;
+	const TArray<FTransform>* AuthoredFingers = nullptr;
 	/** Hands fitted to this gun's geometry (KochGrip::BakeHand), null until baked; BakeVersion changes with every bake. */
 	const KochGrip::FBakedHand* LeftBake = nullptr;
 	const KochGrip::FBakedHand* RightBake = nullptr;
 	int32 BakeVersion = 0;
 };
 class USceneComponent;
+class USkeletalMesh;
+class UMaterialInterface;
 class USkeletalMeshComponent;
 class UStaticMeshComponent;
 
@@ -76,6 +85,53 @@ public:
 
 	/** The camera's parent; its world location is the stabilised eye point. */
 	USceneComponent* GetCameraRig() const { return CameraRig; }
+
+	/** A shot was fired: the authored arms (and gun) play their fire clip. */
+	void NotifyFired();
+
+	/** Hidden reference arms: first-person clips authored by an animator, attached under the camera like their demo.
+	 *  Their hands, fingers and rifle drive the body's arm IK and the gun pivot (koch.AuthoredArms 1). Pack: Fab "First
+	 *  Person Rifle Animation" by xidePunk Studio (free Personal licence), installed under /Game/FirstPersonRifleAnimations. */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<USkeletalMesh> AuthoredArmsMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftClassPtr<UAnimInstance> AuthoredArmsAnim;
+
+	/** The pack's arms mesh is forearms only: the hands are its glove mesh, following the arms' pose (as in its demo). */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<USkeletalMesh> AuthoredGlovesMesh;
+
+	/** Material for the forearms so they read as the hero's sleeves (null: the pack's bare skin). */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UMaterialInterface> SleeveMaterial;
+
+	/** The pack's rigged AK (moving magazine and bolt) shown in place of the gun's static model, and its anim graph. */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<USkeletalMesh> AuthoredGunMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftClassPtr<UAnimInstance> AuthoredGunAnim;
+
+	/** Arm montages: draw, holster, fire (hip / aimed), reload (with rounds left / empty); gun montages: fire, reload, empty. */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsDraw;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsHolster;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsFire;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsFireAimed;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsReload;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> ArmsReloadEmpty;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> GunFire;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> GunReload;
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimMontage> GunReloadEmpty;
 
 	/** Held gun's pivot under the camera (origin = the gun's sight, X = its bore). */
 	USceneComponent* GetWeaponPivot() const { return WeaponPivot; }
@@ -119,6 +175,15 @@ private:
 	/** Once the held gun is ready (drawn, not reloading) and the arms have settled on it: fits both hands to its triangles. */
 	void BakeGrip();
 
+	/** Creates the hidden reference arms and the visible authored gun (BeginPlay; false: pack missing or cvar off). */
+	bool SetupAuthoredArms();
+
+	/** Per frame with a gun on the pivot: authored state (aim, montages), the pivot pose and the hand / finger copy. */
+	void UpdateAuthoredArms();
+
+	/** Plays an arm or gun montage, stretched to Seconds when positive (reloads end with the gameplay reload). */
+	static void PlayAuthored(USkeletalMeshComponent* Mesh, const TSoftObjectPtr<UAnimMontage>& Montage, float Seconds = 0.0f);
+
 	UPROPERTY(Transient)
 	TObjectPtr<UKochHeroAppearance> LoadedAppearance;
 
@@ -156,6 +221,33 @@ private:
 	int32 BakeVersion = 0;
 	bool bGripBaked = false;
 	double GunAdoptedTime = 0.0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> AuthoredArms;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> AuthoredGun;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> AuthoredGloves;
+
+	/** Outfit pieces following the body (their sleeves hide with the body's arms while the authored arms show). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USkeletalMeshComponent>> OutfitParts;
+
+	/** With a gun up, the pack's first-person arms (made for this close view) are shown and the body's arms hidden. */
+	void ShowAuthoredArms(bool bShow);
+
+	/** The authored rifle's frame in the pivot's terms (origin = rear sight, X = sight line), from the pack's aim pose. */
+	FTransform AuthoredGunInPivot = FTransform::Identity;
+	bool bAuthoredActive = false;
+	bool bAuthoredOnGun = false;
+	bool bWasReloading = false;
+	uint8 LastHandsState = 0; // EKochHandsState of the last tick
+	TArray<FName> AuthoredFingerBones;
+	TArray<FTransform> AuthoredFingers;
+	FTransform AuthoredHandRInView = FTransform::Identity;
+	FTransform AuthoredHandLInView = FTransform::Identity;
 
 	TWeakObjectPtr<UAnimInstance> BoundRigAnim;
 	TWeakObjectPtr<ACharacter> Character;

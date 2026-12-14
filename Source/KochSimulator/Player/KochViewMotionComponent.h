@@ -51,6 +51,9 @@ public:
 	/** Pivot pose for this frame relative to the camera (valid in pivot mode), for the arm IK's prediction. */
 	FTransform GetHoldPose() const { return HoldPose; }
 
+	/** Authored animation drives the pivot (camera space; null: back to the procedural hold). Only the look sway is added. */
+	void SetExternalHoldPose(const FTransform* Pose);
+
 	/** Ticks while a weapon is out or an offset is still settling; after the first-person rig so its sockets are current. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -227,6 +230,10 @@ private:
 	TObjectPtr<USceneComponent> HoldPivot;
 
 	FTransform HoldPose = FTransform::Identity;
+
+	/** Authored pivot pose for this frame (see SetExternalHoldPose). */
+	FTransform ExternalPose = FTransform::Identity;
+	bool bExternalPose = false;
 
 	/** 0..1: draw raise and reload pose blends. */
 	float DrawAlpha = 1.0f;
