@@ -32,12 +32,22 @@
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
 #include "LevelSequencePlayer.h"
+#include "HAL/IConsoleManager.h"
+#include "Camera/PlayerCameraManager.h"
 
 #define LOCTEXT_NAMESPACE "ShooterPlayerController"
 
 namespace
 {
 	const FName ControllerPlayerDiedEvent(TEXT("Player.Died"));
+
+	// The opening scene and its text card still hold placeholder shots and TODO_LORE text; they stay off until reviewed.
+	TAutoConsoleVariable<int32> CVarKochOpeningScene(
+		TEXT("koch.OpeningScene"), 0,
+		TEXT("1 = play the opening scene (or the intro card without it) before the prologue; 0 = fade in on the street."),
+		ECVF_Default);
+
+	constexpr float StreetFadeInSeconds = 1.5f;
 }
 
 AShooterPlayerController::AShooterPlayerController()
@@ -90,10 +100,21 @@ void AShooterPlayerController::BeginPlay()
 		Flow->OnCardRequested.AddUObject(this, &AShooterPlayerController::ShowStoryCard);
 		if (Flow->ConsumeIntro())
 		{
-			// the opening scene tells the setup; the text card is the fallback when the sequence is missing
-			if (!PlayOpening())
+			if (CVarKochOpeningScene.GetValueOnGameThread() != 0)
 			{
-				ShowStoryCard(EKochStoryCard::Intro);
+				// the opening scene tells the setup; the text card is the fallback when the sequence is missing
+				if (!PlayOpening())
+				{
+					ShowStoryCard(EKochStoryCard::Intro);
+				}
+			}
+			else
+			{
+				if (PlayerCameraManager)
+				{
+					PlayerCameraManager->StartCameraFade(1.0f, 0.0f, StreetFadeInSeconds, FLinearColor::Black, false, false);
+				}
+				Flow->IntroFinished();
 			}
 		}
 		else

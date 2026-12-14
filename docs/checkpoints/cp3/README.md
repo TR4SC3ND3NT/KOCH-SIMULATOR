@@ -12,7 +12,7 @@
 
 ## In the build
 1. **Main menu:** Play, Settings, Quit. The settings cover display, quality, upscaler, FOV, mouse sensitivity and invert, subtitles and volumes. They also open from the pause menu (Esc or P).
-2. **Opening scene** (skippable), then the street at the bus stop. The hero is seen in true first person: his own body and hands, with the AK-47 packed in the guitar case on his back.
+2. **Fade-in on the street** at the bus stop. The opening scene is off until a reviewed version exists (`koch.OpeningScene 1` shows the draft). The hero is seen in true first person: his own body and hands, with the AK-47 packed in the guitar case on his back.
 3. **Gate encounter**, the tension moment:
    - The turnstile refuses the hero (red light and buzz). The guard walks out, stops in front of him and questions him while the site stays calm. His lines are `TODO_LORE` placeholders until the lore author writes them.
    - **Win:**

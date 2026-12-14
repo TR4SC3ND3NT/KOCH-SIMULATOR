@@ -106,9 +106,10 @@ void UKochQuickMeleeComponent::SetupForPlayer()
 	MeleeInput->BindAction(MeleeAction, ETriggerEvent::Started, this, &UKochQuickMeleeComponent::QuickMelee);
 	Player->PushInputComponent(MeleeInput);
 
-	BlockerInput = NewObject<UInputComponent>(Pawn, TEXT("KochQuickMeleeBlocker"));
+	// Owned by the controller and never registered: APlayerController::BuildInputStack adds every input component
+	// found on the pawn, so a blocking one there would swallow all player input, not only during takedowns.
+	BlockerInput = NewObject<UInputComponent>(Player, TEXT("KochQuickMeleeBlocker"));
 	BlockerInput->bBlockInput = true;
-	BlockerInput->RegisterComponent();
 
 	// the quick knife: spawned once, kept out of sight until the key is pressed
 	UClass* Class = KnifeClass.Get();
