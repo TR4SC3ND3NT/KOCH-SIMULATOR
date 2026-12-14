@@ -114,6 +114,9 @@ public:
 	/** True while the rifle is packed in the guitar case. */
 	bool IsPrimaryInCase() const { return bPrimaryInCase; }
 
+	/** True while the rifle being holstered goes back into the guitar case (until the gun is put away; the zip follows). */
+	bool IsPacking() const { return bPacking; }
+
 	AShooterWeapon* GetWeaponInSlot(EKochItemSlot Slot) const;
 
 	/** The carried gun of exactly this class (or a child of it), if any. */

@@ -153,6 +153,13 @@ public:
 	/** The grenade shown in the throwing hand (null: authored arms off). */
 	UStaticMeshComponent* GetThrowGrenade() const { return ThrowGrenade; }
 
+	/** Progress of the rifle's guitar case sequence (0 packed .. 1 in hand; packing runs backwards); negative: none. */
+	float GetCaseProgress() const { return CaseProgress; }
+
+	/** The pack's arms and rifle (null: authored arms off; koch.PoseTest diagnostics). */
+	USkeletalMeshComponent* GetAuthoredArms() const { return AuthoredArms; }
+	USkeletalMeshComponent* GetAuthoredGun() const { return AuthoredGun; }
+
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 protected:
@@ -196,9 +203,16 @@ private:
 	/** Per frame: the knife / spray arms follow the held one-handed item, shown while it is out. */
 	void UpdateItemArms();
 
-	/** Per frame while the inventory's throw runs: the left hand of the item arms takes a grenade, winds up beside the head
-	 *  and swings it forward to the inventory's release point (with a gun up, only that left arm is drawn). */
+	/** Per frame while the inventory's throw runs: the grenade's path (the left hand of the item arms takes it, winds up
+	 *  beside the head and swings it forward to the inventory's release point; with a gun up only that left arm shows). */
 	void UpdateThrowArms();
+
+	/** Per frame while the rifle comes out of / goes into the guitar case (the inventory's draw from / holster into it):
+	 *  the case swung round into view, its zip, the rifle's path between the case and the hold. */
+	void UpdateCaseArms();
+
+	/** Per frame: each hand's goal for the item arms (case sequence, else the item and the throw) and which arms show. */
+	void ApplyArms();
 
 	/** Plays an arm or gun montage, stretched to Seconds when positive (reloads end with the gameplay reload). */
 	static void PlayAuthored(USkeletalMeshComponent* Mesh, const TSoftObjectPtr<UAnimMontage>& Montage, float Seconds = 0.0f);
@@ -269,6 +283,19 @@ private:
 	TObjectPtr<UStaticMeshComponent> ThrowGrenade;
 	bool bThrowShown = false;
 	bool bThrowFromGun = false;
+	float ThrowBlend = 0.0f;
+
+	/** The guitar case in first person during the case sequence, and the sequence: progress (negative: none), start,
+	 *  its two parts (draw: unzip, raise; holster: lower, zip, in seconds) and the rifle's frame this frame. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> CaseView;
+	float CaseProgress = -1.0f;
+	double CaseStartTime = 0.0;
+	float CaseFirst = 0.0f;
+	float CaseSecond = 0.0f;
+	bool bCaseDraw = false;
+	uint8 LastCaseHandsState = 0;
+	FTransform CaseGunInView = FTransform::Identity;
 
 	/** With a gun or item up, the pack's first-person arms (made for this close view) are shown and the body's arms hidden. */
 	void ShowArms(USkeletalMeshComponent* Arms, USkeletalMeshComponent* Gloves, bool bShow);

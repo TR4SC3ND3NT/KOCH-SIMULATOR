@@ -6,6 +6,7 @@
 #include "Player/KochItemArmsAnimInstance.h"
 #include "Combat/KochHandItem.h"
 #include "Weapons/KochThrowable.h"
+#include "Weapons/KochGuitarCaseComponent.h"
 #include "Weapons/KochInventoryComponent.h"
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
 #include "Weapons/KochWeaponData.h"
@@ -289,6 +290,8 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		UpdateAuthoredArms();
 		UpdateItemArms();
 		UpdateThrowArms();
+		UpdateCaseArms();
+		ApplyArms();
 	}
 	else
 	{
@@ -469,6 +472,16 @@ bool UKochTrueFirstPersonComponent::SetupAuthoredArms()
 	ThrowGrenade->SetCastShadow(false);
 	ThrowGrenade->SetVisibility(false);
 	ThrowGrenade->RegisterComponent();
+	CaseView = NewObject<UStaticMeshComponent>(Owner, TEXT("CaseView"));
+	CaseView->SetupAttachment(Camera);
+	CaseView->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	CaseView->SetCastShadow(false);
+	CaseView->SetVisibility(false);
+	CaseView->RegisterComponent();
+	if (UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
+	{
+		ItemAnim->RifleOnHand = AuthoredGunOnHand;
+	}
 
 	// the rifle the player sees: the pack's rigged AK on the pivot, its sight line on the pivot's axis
 	AuthoredGun = NewObject<USkeletalMeshComponent>(Owner, TEXT("AuthoredGun"));
@@ -590,30 +603,81 @@ void UKochTrueFirstPersonComponent::UpdateItemArms()
 		ItemArms->PrimaryComponentTick.AddPrerequisite(Item, Item->PrimaryActorTick);
 	}
 	ArmsItem = Item;
-	if (UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
-	{
-		ItemAnim->SetGrip(Item ? Item->GetViewRoot() : nullptr, Item ? Item->GetHandGrip() : FTransform::Identity);
-	}
-	ShowArms(ItemArms, ItemGloves, Item != nullptr || bThrowShown);
 }
 
 namespace
 {
-	/** A point of the grenade's path in camera space (cm), with the left fist's turn there (X away from the palm, Z toward
-	 *  the index finger). Time: fraction of the wind-up up to 1 (the release), then 1 + fraction of the follow-through. */
-	struct FKochThrowKey
+	/** A key of a first-person path: a frame (camera or case space, cm) at Time (seconds or progress). */
+	struct FKochPathKey
 	{
 		float Time;
 		FVector Location;
-		FVector Away;
-		FVector Index;
+		FQuat Rotation;
 	};
+
+	FQuat KochTurnXZ(const FVector& X, const FVector& Z)
+	{
+		return FRotationMatrix::MakeFromXZ(X, Z).ToQuat();
+	}
+
+	FQuat KochTurnZX(const FVector& Z, const FVector& X)
+	{
+		return FRotationMatrix::MakeFromZX(Z, X).ToQuat();
+	}
+
+	/** Catmull-Rom through the keys' locations on uneven times (still at the first and last key), turns eased between keys. */
+	FTransform KochPath(const FKochPathKey* Keys, int32 Num, float Time)
+	{
+		if (Time <= Keys[0].Time)
+		{
+			return FTransform(Keys[0].Rotation, Keys[0].Location);
+		}
+		for (int32 I = 0; I + 1 < Num; ++I)
+		{
+			const float T0 = Keys[I].Time;
+			const float T1 = Keys[I + 1].Time;
+			if (Time >= T1)
+			{
+				continue;
+			}
+			auto Tangent = [&](int32 K) -> FVector
+			{
+				if (K <= 0 || K >= Num - 1)
+				{
+					return FVector::ZeroVector;
+				}
+				const float Span = FMath::Max(Keys[K + 1].Time - Keys[K - 1].Time, UE_KINDA_SMALL_NUMBER);
+				return (Keys[K + 1].Location - Keys[K - 1].Location) / Span * (T1 - T0);
+			};
+			const float Alpha = (Time - T0) / FMath::Max(T1 - T0, UE_KINDA_SMALL_NUMBER);
+			return FTransform(FQuat::Slerp(Keys[I].Rotation, Keys[I + 1].Rotation, FMath::SmoothStep(0.0f, 1.0f, Alpha)).GetNormalized(),
+				FMath::CubicInterp(Keys[I].Location, Tangent(I), Keys[I + 1].Location, Tangent(I + 1), Alpha));
+		}
+		return FTransform(Keys[Num - 1].Rotation, Keys[Num - 1].Location);
+	}
+
+	/** 0 before From, 1 after To, eased between. */
+	float KochRamp(float Value, float From, float To)
+	{
+		return FMath::SmoothStep(From, To, Value);
+	}
+
+	// guitar case sequence (draw: progress 0 -> 1; packing runs it backwards). The case model: long axis Z (body at -Z,
+	// neck at +Z), back with the straps +X, 105 x 36 x 11 cm (Scripts/Blender/build_guitar_case.py)
+	constexpr float CaseSplit = 0.5f;   // progress where the rifle becomes the gameplay gun (draw: raised, holster: put away)
+
+	/** The rifle's pivot (rear sight, X along the bore) in the case: stock up under the opened top, the pistol grip toward
+	 *  the player (sights to the back, +X) so pulling it out is a pure pitch into the hold; it comes out of the top like a
+	 *  sword from a sheath. */
+	const FTransform CasePivotInCase(KochTurnXZ(FVector(0.0, 0.0, -1.0), FVector(1.0, 0.0, 0.0)), FVector(0.0, 0.0, 26.0));
+
+	/** The left fist round the neck's rim (half width 7.1 cm there). */
+	const FTransform CaseNeckGrip(KochTurnXZ(FVector(0.0, 1.0, 0.0), FVector(0.0, 0.0, 1.0)), FVector(0.0, -8.6, 30.0));
 }
 
 void UKochTrueFirstPersonComponent::UpdateThrowArms()
 {
-	UKochItemArmsAnimInstance* ItemAnim = ItemArms ? Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()) : nullptr;
-	if (!ItemAnim || !ThrowGrenade || !Inventory || !AuthoredArms)
+	if (!ThrowGrenade || !Inventory || !AuthoredArms || !ItemArms)
 	{
 		return;
 	}
@@ -625,21 +689,20 @@ void UKochTrueFirstPersonComponent::UpdateThrowArms()
 		if (bThrowShown)
 		{
 			bThrowShown = false;
-			ItemAnim->SetThrow(nullptr, FTransform::Identity, 0.0f, false);
+			ThrowBlend = 0.0f;
 			ThrowGrenade->SetVisibility(false);
 			if (bThrowFromGun)
 			{
 				AuthoredArms->UnHideBoneByName(LeftArm);
 				ItemArms->UnHideBoneByName(RightArm);
 			}
-			ShowArms(ItemArms, ItemGloves, ArmsItem.IsValid());
 		}
 		return;
 	}
 	if (!bThrowShown)
 	{
-		// with a gun up the gun arms keep the right hand and this set draws only the throwing left arm (glove meshes follow
-		// their arms' hidden bones)
+		// with a gun up the gun arms keep the right hand and the item arms draw only the throwing left arm (glove meshes
+		// follow their arms' hidden bones)
 		bThrowShown = true;
 		bThrowFromGun = bAuthoredOnGun;
 		const UClass* Class = Inventory->GetThrowableClass(Inventory->IsThrowingFlashbang());
@@ -652,71 +715,216 @@ void UKochTrueFirstPersonComponent::UpdateThrowArms()
 			AuthoredArms->HideBoneByName(LeftArm, PBO_None);
 			ItemArms->HideBoneByName(RightArm, PBO_None);
 		}
-		ShowArms(ItemArms, ItemGloves, true);
 	}
 
 	// overhand off-hand throw: taken low (out of view), shown in the lower left for a moment (the pin), cocked beside the
 	// head, swung forward to the release point; the palm turns toward the middle of the view so the grenade shows beside
-	// the hand (palm forward hides it behind)
+	// the hand (palm forward hides it behind). Fist turns: X away from the palm, Z toward the index finger.
 	const float Windup = Inventory->GetThrowWindup();
 	const float Recover = Inventory->GetThrowRecover();
-	const FKochThrowKey Keys[] =
+	const FKochPathKey Keys[] =
 	{
-		{ 0.18f, FVector(16.0, -24.0, -38.0),          FVector(0.3, 1.0, 0.3),   FVector(0.0, 0.0, 1.0) },
-		{ 0.4f,  FVector(30.0, -17.0, -14.0),          FVector(0.1, 0.3, 1.0),   FVector(0.3, -1.0, 0.0) },
-		{ 0.52f, FVector(31.0, -16.0, -12.0),          FVector(0.1, 0.4, 1.0),   FVector(0.3, -1.0, 0.1) },
-		{ 0.8f,  FVector(4.0, -27.0, 6.0),             FVector(0.4, 0.9, 0.2),   FVector(0.6, -0.2, 0.8) },
-		{ 1.0f,  Inventory->GetThrowReleaseOffset(),   FVector(0.7, 0.5, -0.4),  FVector(0.3, -0.3, 0.9) },
-		{ 1.5f,  FVector(34.0, 0.0, -26.0),            FVector(0.3, 0.3, -0.9),  FVector(0.8, -0.4, 0.2) },
+		{ 0.18f * Windup,           FVector(16.0, -24.0, -38.0),        KochTurnXZ(FVector(0.3, 1.0, 0.3), FVector(0.0, 0.0, 1.0)) },
+		{ 0.4f * Windup,            FVector(30.0, -17.0, -14.0),        KochTurnXZ(FVector(0.1, 0.3, 1.0), FVector(0.3, -1.0, 0.0)) },
+		{ 0.52f * Windup,           FVector(31.0, -16.0, -12.0),        KochTurnXZ(FVector(0.1, 0.4, 1.0), FVector(0.3, -1.0, 0.1)) },
+		{ 0.8f * Windup,            FVector(4.0, -27.0, 6.0),           KochTurnXZ(FVector(0.4, 0.9, 0.2), FVector(0.6, -0.2, 0.8)) },
+		{ Windup,                   Inventory->GetThrowReleaseOffset(), KochTurnXZ(FVector(0.7, 0.5, -0.4), FVector(0.3, -0.3, 0.9)) },
+		{ Windup + 0.5f * Recover,  FVector(34.0, 0.0, -26.0),          KochTurnXZ(FVector(0.3, 0.3, -0.9), FVector(0.8, -0.4, 0.2)) },
 	};
 	constexpr int32 NumKeys = UE_ARRAY_COUNT(Keys);
-	auto Seconds = [Windup, Recover](float KeyTime) { return KeyTime <= 1.0f ? KeyTime * Windup : Windup + (KeyTime - 1.0f) * Recover; };
-	auto Turn = [](const FKochThrowKey& Key) { return FRotationMatrix::MakeFromXZ(Key.Away, Key.Index).ToQuat(); };
+	FTransform GrenadeInView = KochPath(Keys, NumKeys, Time);
+	GrenadeInView.SetScale3D(ThrowGrenade->GetRelativeScale3D());
+	ThrowGrenade->SetRelativeTransform(GrenadeInView);
+	// in the hand from when it comes up until it leaves (the inventory spawns the real one then)
+	ThrowGrenade->SetVisibility(Time >= 0.15f * Windup && Time < Windup);
+	// the hand blends onto the path from its rest and back again after the follow-through
+	ThrowBlend = Time < Keys[0].Time ? KochRamp(Time, 0.0f, Keys[0].Time) : 1.0f - KochRamp(Time, Keys[NumKeys - 1].Time, Windup + Recover);
+}
 
-	FVector Location = Keys[NumKeys - 1].Location;
-	FQuat Rotation = Turn(Keys[NumKeys - 1]);
-	if (Time <= Seconds(Keys[0].Time))
+void UKochTrueFirstPersonComponent::UpdateCaseArms()
+{
+	if (!CaseView || !Inventory || !AuthoredArms)
 	{
-		Location = Keys[0].Location;
-		Rotation = Turn(Keys[0]);
+		return;
+	}
+	const UWorld* World = GetWorld();
+	const EKochHandsState State = Inventory->GetHandsState();
+	if (static_cast<uint8>(State) != LastCaseHandsState)
+	{
+		// a hands state change ends a running sequence (its own end, a death, a switch) and may start the next one
+		LastCaseHandsState = static_cast<uint8>(State);
+		CaseProgress = -1.0f;
+		AShooterWeapon* Primary = Inventory->GetWeaponInSlot(EKochItemSlot::Primary);
+		const UKochGuitarCaseComponent* Case = GetOwner()->FindComponentByClass<UKochGuitarCaseComponent>();
+		if (Primary && Case && Inventory->GetHeldWeapon() == Primary)
+		{
+			if (State == EKochHandsState::Drawing && Inventory->IsPrimaryInCase())
+			{
+				bCaseDraw = true;
+				CaseFirst = Case->GetOpenTime();
+				CaseSecond = Primary->GetDrawTime();
+				CaseProgress = 0.0f;
+			}
+			else if (State == EKochHandsState::Holstering && Inventory->IsPacking())
+			{
+				bCaseDraw = false;
+				CaseFirst = Primary->GetHolsterTime();
+				CaseSecond = Case->GetCloseTime();
+				CaseProgress = 1.0f;
+			}
+		}
+		if (CaseProgress >= 0.0f)
+		{
+			CaseStartTime = World->GetTimeSeconds();
+			if (CaseView->GetStaticMesh() != Case->GetStaticMesh())
+			{
+				CaseView->SetStaticMesh(Case->GetStaticMesh());
+				for (int32 Slot = 0; Slot < Case->GetNumMaterials(); ++Slot)
+				{
+					CaseView->SetMaterial(Slot, Case->GetMaterial(Slot));
+				}
+			}
+		}
+	}
+	if (CaseProgress < 0.0f)
+	{
+		if (CaseView->IsVisible())
+		{
+			CaseView->SetVisibility(false);
+			AuthoredGun->SetVisibility(bAuthoredOnGun);
+		}
+		return;
+	}
+
+	// progress on the gameplay clock: the rifle is the gameplay gun exactly from CaseSplit on (draw: raised after the
+	// unzip; holster: put away before the zip)
+	const float Time = static_cast<float>(World->GetTimeSeconds() - CaseStartTime);
+	const float First = FMath::Max(CaseFirst, 0.01f);
+	const float Second = FMath::Max(CaseSecond, 0.01f);
+	if (Time > First + Second + 0.1f)
+	{
+		CaseProgress = -1.0f;
+		CaseView->SetVisibility(false);
+		AuthoredGun->SetVisibility(bAuthoredOnGun);
+		return;
+	}
+	CaseProgress = bCaseDraw
+		? (Time < First ? CaseSplit * Time / First : CaseSplit + (1.0f - CaseSplit) * FMath::Min((Time - First) / Second, 1.0f))
+		: (Time < First ? 1.0f - (1.0f - CaseSplit) * Time / First : CaseSplit * (1.0f - FMath::Min((Time - First) / Second, 1.0f)));
+	const float P = CaseProgress;
+
+	// the case swings round from the back (low right), is held upright in front, low and in the middle (only its top
+	// quarter in view, front toward the player, within easy reach of both hands), its top leaning a little toward the
+	// player so the rifle inside points down and slightly ahead: pulled out, it only pitches up into the hold (a sideways
+	// lean swings the barrel round across the view); it drops away to the left once the rifle is out
+	const FQuat Held = KochTurnZX(FVector(-0.12, -0.12, 0.98), FVector(0.99, 0.0, 0.12));
+	const FQuat Away = KochTurnZX(FVector(0.3, -0.8, 0.5), FVector(0.8, 0.0, -0.6));
+	const FKochPathKey CaseKeys[] =
+	{
+		{ 0.0f,  FVector(25.0, 35.0, -80.0),   KochTurnZX(FVector(0.1, 0.5, 0.86), FVector(0.9, 0.0, -0.4)) },
+		{ 0.16f, FVector(44.0, 8.0, -61.0),    Held },
+		{ 0.66f, FVector(45.0, 8.0, -62.0),    Held },
+		{ 0.8f,  FVector(30.0, -25.0, -80.0),  Away },
+		{ 0.95f, FVector(12.0, -35.0, -100.0), Away },
+	};
+	const FTransform CaseInView = KochPath(CaseKeys, UE_ARRAY_COUNT(CaseKeys), P);
+	CaseView->SetRelativeTransform(CaseInView);
+	CaseView->SetVisibility(P > 0.02f && P < 0.92f);
+
+	// the rifle: in the case until it is pulled, then up out of the top (stock first), swung to the pack's hold (this
+	// frame's authored pose, so the hand-over to the gun arms is seamless)
+	const FTransform AuthoredPivot = AuthoredPivotInGun
+		* (AuthoredGunOnHand * AuthoredArms->GetSocketTransform(TrueFpHandBone, RTS_Component) * AuthoredArms->GetRelativeTransform());
+	// the rifle leaves the case where it was held: its first keys stay put while the case drops away
+	constexpr float CaseLetGo = 0.66f;
+	const FTransform HeldCase = P > CaseLetGo ? KochPath(CaseKeys, UE_ARRAY_COUNT(CaseKeys), CaseLetGo) : CaseInView;
+	const FTransform InCase = CasePivotInCase * HeldCase;
+	FTransform Pivot = InCase;
+	if (P > CaseSplit)
+	{
+		const FQuat From = InCase.GetRotation();
+		const FQuat To = AuthoredPivot.GetRotation();
+		const FKochPathKey RifleKeys[] =
+		{
+			{ CaseSplit, InCase.GetLocation(), From },
+			{ CaseLetGo, InCase.GetLocation() + HeldCase.TransformVectorNoScale(FVector(-5.0, 0.0, 22.0)), FQuat::Slerp(From, To, 0.1f) },
+			{ 0.84f,     AuthoredPivot.GetLocation() + FVector(-4.0, -2.0, -8.0), FQuat::Slerp(From, To, 0.8f) },
+			{ 1.0f,      AuthoredPivot.GetLocation(), To },
+		};
+		Pivot = KochPath(RifleKeys, UE_ARRAY_COUNT(RifleKeys), P);
+	}
+	CaseGunInView = AuthoredPivotInGun.Inverse() * Pivot;
+	// the gameplay gun stays on the pivot (deactivated) while the case is zipped over it: only the pulled-out part shows
+	AuthoredGun->SetVisibility(bAuthoredOnGun && P >= CaseSplit);
+	if (bAuthoredOnGun && ViewMotion)
+	{
+		ViewMotion->SetExternalHoldPose(&Pivot);
+	}
+}
+
+void UKochTrueFirstPersonComponent::ApplyArms()
+{
+	UKochItemArmsAnimInstance* ItemAnim = ItemArms ? Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()) : nullptr;
+	if (!ItemAnim || !AuthoredArms)
+	{
+		return;
+	}
+	const bool bCase = CaseProgress >= 0.0f;
+	if (bCase)
+	{
+		// right: the zipper's puller down the top's +Y rim (1.5 cm outside it), then into the top for the rifle's grip;
+		// left: the case's neck, then the handguard
+		const float P = CaseProgress;
+		const FQuat Pull = KochTurnXZ(FVector(0.0, -1.0, 0.0), FVector(0.0, 0.0, 1.0));
+		const FKochPathKey ZipperKeys[] =
+		{
+			{ 0.16f, FVector(0.0, 10.6, 47.0), Pull },
+			{ 0.24f, FVector(0.0, 10.9, 41.0), Pull },
+			{ 0.32f, FVector(0.0, 9.7, 35.0),  Pull },
+			{ 0.4f,  FVector(0.0, 8.6, 29.0),  Pull },
+		};
+		const FKochHandGoal Zipper(CaseView, KochPath(ZipperKeys, UE_ARRAY_COUNT(ZipperKeys), P), EKochHandHold::Fist);
+		const FKochHandGoal Neck(CaseView, CaseNeckGrip, EKochHandHold::Fist);
+		const FKochHandGoal Rifle(Camera, CaseGunInView, EKochHandHold::Rifle);
+		const float Reach = KochRamp(P, 0.06f, 0.16f);
+		ItemAnim->SetHand(0, &Zipper, &Rifle, KochRamp(P, 0.4f, CaseSplit), Reach);
+		ItemAnim->SetHand(1, &Neck, &Rifle, KochRamp(P, 0.7f, 0.88f), Reach);
 	}
 	else
 	{
-		for (int32 I = 0; I + 1 < NumKeys; ++I)
+		if (const AKochHandItem* Item = ArmsItem.Get())
 		{
-			const float T0 = Seconds(Keys[I].Time);
-			const float T1 = Seconds(Keys[I + 1].Time);
-			if (Time >= T1)
-			{
-				continue;
-			}
-			// Catmull-Rom tangents on uneven key times, still at the first and last key
-			auto Tangent = [&](int32 K) -> FVector
-			{
-				if (K <= 0 || K >= NumKeys - 1)
-				{
-					return FVector::ZeroVector;
-				}
-				const float Span = Seconds(Keys[K + 1].Time) - Seconds(Keys[K - 1].Time);
-				return (Keys[K + 1].Location - Keys[K - 1].Location) / Span * (T1 - T0);
-			};
-			const float Alpha = (Time - T0) / FMath::Max(T1 - T0, UE_KINDA_SMALL_NUMBER);
-			Location = FMath::CubicInterp(Keys[I].Location, Tangent(I), Keys[I + 1].Location, Tangent(I + 1), Alpha);
-			Rotation = FQuat::Slerp(Turn(Keys[I]), Turn(Keys[I + 1]), FMath::SmoothStep(0.0f, 1.0f, Alpha)).GetNormalized();
-			break;
+			const FKochHandGoal Grip(Item->GetViewRoot(), Item->GetHandGrip(), EKochHandHold::Fist);
+			ItemAnim->SetHand(0, &Grip);
+		}
+		else
+		{
+			ItemAnim->SetHand(0, nullptr, nullptr, 0.0f, 0.0f);
+		}
+		if (bThrowShown)
+		{
+			// the fist closes 2.5 cm behind the grenade's centre (toward the palm): it sits in the fingers, visible, not buried
+			static const FTransform FistInGrenade(FVector(-2.5, 0.0, 0.0));
+			const FKochHandGoal Grenade(ThrowGrenade, FistInGrenade, EKochHandHold::Fist);
+			ItemAnim->SetHand(1, &Grenade, nullptr, 0.0f, ThrowBlend, bThrowFromGun);
+		}
+		else
+		{
+			ItemAnim->SetHand(1, nullptr, nullptr, 0.0f, 0.0f);
 		}
 	}
-	ThrowGrenade->SetRelativeLocationAndRotation(Location, Rotation);
-	// in the hand from when it comes up until it leaves (the inventory spawns the real one then)
-	ThrowGrenade->SetVisibility(Time >= 0.15f * Windup && Time < Windup);
 
-	// the hand blends onto the path from its rest and back again after the follow-through
-	const float In = Seconds(Keys[0].Time);
-	const float Out = Seconds(Keys[NumKeys - 1].Time);
-	const float Blend = Time < In ? FMath::SmoothStep(0.0f, In, Time) : 1.0f - FMath::SmoothStep(Out, Windup + Recover, Time);
-	// the fist closes 2.5 cm behind the grenade's centre (toward the palm): it sits in the fingers, visible, not buried
-	static const FTransform FistInGrenade(FVector(-2.5, 0.0, 0.0));
-	ItemAnim->SetThrow(ThrowGrenade, FistInGrenade, Blend, bThrowFromGun);
+	// which arms show: the gun arms hold the gun unless the case sequence has it; the item arms do everything else
+	const bool bItemArms = ArmsItem.IsValid() || bThrowShown || bCase;
+	const bool bGunArms = bAuthoredOnGun && !bCase;
+	if (ItemArms->IsVisible() != bItemArms)
+	{
+		ShowArms(ItemArms, ItemGloves, bItemArms);
+	}
+	if (AuthoredArms->IsVisible() != bGunArms)
+	{
+		ShowArms(AuthoredArms, AuthoredGloves, bGunArms);
+	}
 }
 
 void UKochTrueFirstPersonComponent::PlayAuthored(USkeletalMeshComponent* Mesh, const TSoftObjectPtr<UAnimMontage>& Montage, float Seconds)
@@ -753,7 +961,6 @@ void UKochTrueFirstPersonComponent::UpdateAuthoredArms()
 	{
 		bAuthoredOnGun = bOnGun;
 		AuthoredGun->SetVisibility(bOnGun);
-		ShowArms(AuthoredArms, AuthoredGloves, bOnGun);
 		if (Gun)
 		{
 			for (USceneComponent* Child : Gun->GetAttachChildren())
@@ -793,8 +1000,9 @@ void UKochTrueFirstPersonComponent::UpdateAuthoredArms()
 		{
 			PlayAuthored(AuthoredArms, ArmsDraw, Weapon->GetDrawTime());
 		}
-		else if (HandsState == EKochHandsState::Holstering)
+		else if (HandsState == EKochHandsState::Holstering && !Inventory->IsPacking())
 		{
+			// (into the guitar case the item arms' case sequence holds the rifle, see UpdateCaseArms)
 			PlayAuthored(AuthoredArms, ArmsHolster, Weapon->GetHolsterTime());
 		}
 		LastHandsState = static_cast<uint8>(HandsState);

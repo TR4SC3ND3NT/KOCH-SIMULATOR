@@ -27,34 +27,50 @@ namespace
 	constexpr double ItemArmsReach = 1.0;           // of the arm's length the IK may use before the shoulder helps (stretch ends at 1.06)
 	constexpr double ItemArmsShoulderMax = 15.0;    // cm the shoulder may come forward (a full stab needs ~13)
 
-	// elbow hints in camera space: the right elbow down and out, a hanging arm's elbow back, the throwing elbow out and down
+	// elbow hints in camera space: a right fist's elbow down and out, a hanging arm's elbow back, a left fist's out and down
 	const FVector ItemArmsRightPoleInCamera = FVector(0.0, 0.6, -1.0).GetSafeNormal();
-	const FVector ItemArmsLeftPoleInCamera = FVector(-1.0, -0.4, 0.0).GetSafeNormal();
-	const FVector ItemArmsThrowPoleInCamera = FVector(-0.2, -1.0, -0.6).GetSafeNormal();
+	const FVector ItemArmsHangPoleInCamera[2] = { FVector(-1.0, 0.4, 0.0).GetSafeNormal(), FVector(-1.0, -0.4, 0.0).GetSafeNormal() };
+	const FVector ItemArmsLeftPoleInCamera = FVector(-0.2, -1.0, -0.6).GetSafeNormal();
+
+	FTransform BlendHands(const FTransform& A, const FTransform& B, float Alpha)
+	{
+		return FTransform(FQuat::Slerp(A.GetRotation(), B.GetRotation(), Alpha).GetNormalized(),
+			FMath::Lerp(A.GetLocation(), B.GetLocation(), static_cast<double>(Alpha)));
+	}
+
+	/** How much of a hand's goal is a given hold (A and B blended; a missing goal counts as the other). */
+	float HoldWeight(const FKochItemArmsProxy::FSide& Side, EKochHandHold Hold)
+	{
+		const float A = Side.bHasA ? (Side.HoldA == Hold ? 1.0f : 0.0f) : (Side.HoldB == Hold ? 1.0f : 0.0f);
+		const float B = Side.bHasB ? (Side.HoldB == Hold ? 1.0f : 0.0f) : A;
+		return FMath::Lerp(A, B, Side.bHasA && Side.bHasB ? Side.AToB : (Side.bHasB ? 1.0f : 0.0f));
+	}
 }
 
-void UKochItemArmsAnimInstance::SetGrip(USceneComponent* Parent, const FTransform& InGripInParent)
+void UKochItemArmsAnimInstance::SetHand(int32 Side, const FKochHandGoal* A, const FKochHandGoal* B, float AToB, float Alpha, bool bRestAsPose)
 {
-	GripParent = Parent;
-	GripInParent = InGripInParent;
-}
-
-void UKochItemArmsAnimInstance::SetThrow(USceneComponent* Parent, const FTransform& InGripInParent, float Alpha, bool bFromPose)
-{
-	ThrowParent = Parent;
-	ThrowInParent = InGripInParent;
-	ThrowAlpha = Parent ? FMath::Clamp(Alpha, 0.0f, 1.0f) : 0.0f;
-	bThrowFromPose = bFromPose;
+	if (Side < 0 || Side > 1)
+	{
+		return;
+	}
+	FHandState& Hand = Hands[Side];
+	Hand.bHasA = A != nullptr;
+	Hand.bHasB = B != nullptr;
+	Hand.A = A ? *A : FKochHandGoal();
+	Hand.B = B ? *B : FKochHandGoal();
+	Hand.AToB = FMath::Clamp(AToB, 0.0f, 1.0f);
+	Hand.Alpha = FMath::Clamp(Alpha, 0.0f, 1.0f);
+	Hand.bRestAsPose = bRestAsPose;
 }
 
 float UKochItemArmsAnimInstance::GetHandError() const
 {
-	return GetProxyOnGameThread<FKochItemArmsProxy>().HandError;
+	return GetProxyOnGameThread<FKochItemArmsProxy>().Sides[0].Error;
 }
 
 float UKochItemArmsAnimInstance::GetLeftHandError() const
 {
-	return GetProxyOnGameThread<FKochItemArmsProxy>().LeftHandError;
+	return GetProxyOnGameThread<FKochItemArmsProxy>().Sides[1].Error;
 }
 
 void UKochItemArmsAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
@@ -63,37 +79,44 @@ void UKochItemArmsAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 
 	FKochItemArmsProxy& Proxy = GetProxyOnGameThread<FKochItemArmsProxy>();
 	Proxy.BasePose = BasePose;
+	Proxy.RifleOnHand = RifleOnHand;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
-	const USceneComponent* Parent = GripParent.Get();
-	const USceneComponent* Throw = ThrowParent.Get();
-	Proxy.bHasGrip = Mesh && Parent;
-	Proxy.ThrowAlpha = Mesh && Throw ? ThrowAlpha : 0.0f;
-	Proxy.bThrowFromPose = bThrowFromPose;
 	if (!Mesh)
 	{
+		Proxy.Sides[0].Alpha = Proxy.Sides[1].Alpha = 0.0f;
 		return;
 	}
-	// the items and the arms all hang under the camera: only their relative placement matters
+	// the goals and the arms all hang under the camera: only their relative placement matters; a parent's scale (a
+	// scaled model) must not scale the hands
 	const FTransform& ToComponent = Mesh->GetComponentTransform();
-	// the parents' scale (a scaled grenade model) must not scale the hands
-	if (Parent)
+	auto InComponent = [&ToComponent](const FKochHandGoal& Goal, FTransform& Out)
 	{
+		const USceneComponent* Parent = Goal.Parent.Get();
+		if (!Parent)
+		{
+			return false;
+		}
 		FTransform ParentWorld = Parent->GetComponentTransform();
 		ParentWorld.RemoveScaling();
-		Proxy.Grip = (GripInParent * ParentWorld).GetRelativeTransform(ToComponent);
-	}
-	if (Throw)
-	{
-		FTransform ThrowWorld = Throw->GetComponentTransform();
-		ThrowWorld.RemoveScaling();
-		Proxy.ThrowGrip = (ThrowInParent * ThrowWorld).GetRelativeTransform(ToComponent);
-	}
+		Out = (Goal.InParent * ParentWorld).GetRelativeTransform(ToComponent);
+		return true;
+	};
 	const FTransform InCamera = Mesh->GetRelativeTransform();
-	Proxy.RightPole = InCamera.InverseTransformVectorNoScale(ItemArmsRightPoleInCamera * ItemArmsPoleDistance);
-	Proxy.LeftPole = InCamera.InverseTransformVectorNoScale(ItemArmsLeftPoleInCamera * ItemArmsPoleDistance);
-	Proxy.ThrowPole = InCamera.InverseTransformVectorNoScale(ItemArmsThrowPoleInCamera * ItemArmsPoleDistance);
-	Proxy.RightHand = InCamera.InverseTransformPosition(RightHandAway);
-	Proxy.LeftHand = InCamera.InverseTransformPosition(LeftHandAway);
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FHandState& Hand = Hands[Side];
+		FKochItemArmsProxy::FSide& Out = Proxy.Sides[Side];
+		Out.bHasA = Hand.bHasA && InComponent(Hand.A, Out.GoalA);
+		Out.bHasB = Hand.bHasB && InComponent(Hand.B, Out.GoalB);
+		Out.HoldA = Hand.A.Hold;
+		Out.HoldB = Hand.B.Hold;
+		Out.AToB = Hand.AToB;
+		Out.Alpha = Out.bHasA || Out.bHasB ? Hand.Alpha : 0.0f;
+		Out.bRestAsPose = Hand.bRestAsPose;
+		Out.Rest = InCamera.InverseTransformPosition(Side == 0 ? RightHandAway : LeftHandAway);
+		Out.RestPole = InCamera.InverseTransformVectorNoScale(ItemArmsHangPoleInCamera[Side] * ItemArmsPoleDistance);
+		Out.GoalPole = InCamera.InverseTransformVectorNoScale((Side == 0 ? ItemArmsRightPoleInCamera : ItemArmsLeftPoleInCamera) * ItemArmsPoleDistance);
+	}
 }
 
 FAnimInstanceProxy* UKochItemArmsAnimInstance::CreateAnimInstanceProxy()
@@ -115,30 +138,51 @@ bool FKochItemArmsProxy::Evaluate(FPoseContext& Output)
 	}
 	FAnimationPoseData PoseData(Output);
 	BasePose->GetAnimationPose(PoseData, FAnimExtractContext(0.0));
-	CurlIndex(Output.Pose, 0);
-	CurlIndex(Output.Pose, 1);
+
+	// a fist curls the trigger finger like the others; on the rifle, or resting as in the base pose, it stays on the trigger
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FSide& S = Sides[Side];
+		const float RestCurl = S.bRestAsPose ? 0.0f : 1.0f;
+		const float GoalCurl = S.bHasA || S.bHasB ? HoldWeight(S, EKochHandHold::Fist) : RestCurl;
+		CurlIndex(Output.Pose, Side, FMath::Lerp(RestCurl, GoalCurl, S.Alpha));
+	}
 
 	FCSPose<FCompactPose> Pose;
 	Pose.InitPose(Output.Pose);
-	if (!bFistMeasured)
+	if (!bMeasured)
 	{
-		bFistMeasured = true;
+		bMeasured = true;
 		MeasureFist(Pose, 0);
 		MeasureFist(Pose, 1);
+		MeasureRifle(Pose);
 	}
 
-	const FTransform RightTarget = HandInFist[0] * Grip;
-	const FTransform LeftTarget = HandInFist[1] * ThrowGrip;
-	const bool bRightShoulder = bHasGrip && bFistValid[0] && ReachWithShoulder(Output.Pose, Pose, 0, RightTarget.GetLocation());
-	const bool bLeftShoulder = ThrowAlpha >= 1.0f && bFistValid[1] && ReachWithShoulder(Output.Pose, Pose, 1, LeftTarget.GetLocation());
-	if (bRightShoulder || bLeftShoulder)
+	FTransform Targets[2];
+	bool bHasTarget[2] = { false, false };
+	bool bReinit = false;
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		const FSide& S = Sides[Side];
+		FTransform A;
+		FTransform B;
+		const bool bA = S.bHasA && HandFor(Side, S.GoalA, S.HoldA, A);
+		const bool bB = S.bHasB && HandFor(Side, S.GoalB, S.HoldB, B);
+		bHasTarget[Side] = bA || bB;
+		Targets[Side] = bA && bB ? BlendHands(A, B, S.AToB) : (bA ? A : B);
+		if (bHasTarget[Side] && S.Alpha >= 1.0f)
+		{
+			bReinit |= ReachWithShoulder(Output.Pose, Pose, Side, Targets[Side].GetLocation());
+		}
+	}
+	if (bReinit)
 	{
 		Pose.InitPose(Output.Pose);
 	}
 
 	TArray<FBoneTransform, TInlineAllocator<6>> Solved;
-	SolveSide(Pose, 0, bHasGrip && bFistValid[0] ? &RightTarget : nullptr, 1.0f, false, RightHand, RightPole, RightPole, Solved, HandError);
-	SolveSide(Pose, 1, ThrowAlpha > 0.0f && bFistValid[1] ? &LeftTarget : nullptr, ThrowAlpha, bThrowFromPose, LeftHand, LeftPole, ThrowPole, Solved, LeftHandError);
+	SolveSide(Pose, 0, bHasTarget[0] ? &Targets[0] : nullptr, Solved);
+	SolveSide(Pose, 1, bHasTarget[1] ? &Targets[1] : nullptr, Solved);
 	if (Solved.IsEmpty())
 	{
 		return true;
@@ -149,16 +193,27 @@ bool FKochItemArmsProxy::Evaluate(FPoseContext& Output)
 	return true;
 }
 
-void FKochItemArmsProxy::SolveSide(FCSPose<FCompactPose>& Pose, int32 Side, const FTransform* GripTarget, float GripAlpha, bool bRestAsPose,
-	const FVector& Rest, const FVector& RestPole, const FVector& GripPole, TArray<FBoneTransform, TInlineAllocator<6>>& Out, float& OutError) const
+bool FKochItemArmsProxy::HandFor(int32 Side, const FTransform& Goal, EKochHandHold Hold, FTransform& OutHand) const
 {
-	OutError = 0.0f;
+	if (Hold == EKochHandHold::Rifle)
+	{
+		OutHand = HandInRifle[Side] * Goal;
+		return bRifleValid;
+	}
+	OutHand = HandInFist[Side] * Goal;
+	return bFistValid[Side];
+}
+
+void FKochItemArmsProxy::SolveSide(FCSPose<FCompactPose>& Pose, int32 Side, const FTransform* Target, TArray<FBoneTransform, TInlineAllocator<6>>& Out)
+{
+	FSide& S = Sides[Side];
+	S.Error = 0.0f;
 	const FBoneContainer& Bones = Pose.GetPose().GetBoneContainer();
 	const FCompactPoseBoneIndex Upper = KochArmIK::Bone(Bones, ItemArmsUpper[Side]);
 	const FCompactPoseBoneIndex Lower = KochArmIK::Bone(Bones, ItemArmsLower[Side]);
 	const FCompactPoseBoneIndex Hand = KochArmIK::Bone(Bones, ItemArmsHand[Side]);
-	const float Alpha = GripTarget ? FMath::Clamp(GripAlpha, 0.0f, 1.0f) : 0.0f;
-	if (Upper == INDEX_NONE || Lower == INDEX_NONE || Hand == INDEX_NONE || (bRestAsPose && Alpha <= 0.0f))
+	const float Alpha = Target ? FMath::Clamp(S.Alpha, 0.0f, 1.0f) : 0.0f;
+	if (Upper == INDEX_NONE || Lower == INDEX_NONE || Hand == INDEX_NONE || (S.bRestAsPose && Alpha <= 0.0f))
 	{
 		return;
 	}
@@ -167,29 +222,25 @@ void FKochItemArmsProxy::SolveSide(FCSPose<FCompactPose>& Pose, int32 Side, cons
 	const FTransform LowerT = Pose.GetComponentSpaceTransform(Lower);
 	const FTransform HandT = Pose.GetComponentSpaceTransform(Hand);
 	const FQuat HandInForearm = LowerT.GetRotation().Inverse() * HandT.GetRotation();
+	const FVector BaseElbow = (LowerT.GetLocation() - (UpperT.GetLocation() + HandT.GetLocation()) * 0.5).GetSafeNormal() * ItemArmsPoleDistance;
 
-	// at rest the hand is as in the base pose (its elbow too), or hangs at Rest keeping its turn on the forearm
-	const FTransform RestTarget = bRestAsPose ? HandT : FTransform(HandT.GetRotation(), Rest);
-	const FVector RestElbow = bRestAsPose
-		? (LowerT.GetLocation() - (UpperT.GetLocation() + HandT.GetLocation()) * 0.5).GetSafeNormal() * ItemArmsPoleDistance
-		: RestPole;
-	FTransform Target = RestTarget;
-	if (Alpha > 0.0f)
-	{
-		Target.SetLocation(FMath::Lerp(RestTarget.GetLocation(), GripTarget->GetLocation(), static_cast<double>(Alpha)));
-		Target.SetRotation(FQuat::Slerp(RestTarget.GetRotation(), GripTarget->GetRotation(), Alpha).GetNormalized());
-	}
-	const FVector Mid = (UpperT.GetLocation() + Target.GetLocation()) * 0.5;
+	// at rest the hand is as in the base pose (its elbow too), or hangs at Rest keeping its turn on the forearm; on the
+	// rifle the elbow is the base pose's, on a fist the side's own hint
+	const FTransform RestTarget = S.bRestAsPose ? HandT : FTransform(HandT.GetRotation(), S.Rest);
+	const FVector RestElbow = S.bRestAsPose ? BaseElbow : S.RestPole;
+	const FVector GoalElbow = FMath::Lerp(S.GoalPole, BaseElbow, static_cast<double>(Target ? HoldWeight(S, EKochHandHold::Rifle) : 0.0f));
+	const FTransform Goal = Alpha > 0.0f ? BlendHands(RestTarget, *Target, Alpha) : RestTarget;
+	const FVector Mid = (UpperT.GetLocation() + Goal.GetLocation()) * 0.5;
 	const int32 First = Out.Num();
-	KochArmIK::SolveArm(Pose, Upper, Lower, Hand, Target, Mid + FMath::Lerp(RestElbow, GripPole, static_cast<double>(Alpha)), Alpha * ItemArmsTwistShare, Out);
-	if (!bRestAsPose && Alpha < 1.0f)
+	KochArmIK::SolveArm(Pose, Upper, Lower, Hand, Goal, Mid + FMath::Lerp(RestElbow, GoalElbow, static_cast<double>(Alpha)), Alpha * ItemArmsTwistShare, Out);
+	if (!S.bRestAsPose && Alpha < 1.0f)
 	{
 		const FQuat Kept = Out[First + 1].Transform.GetRotation() * HandInForearm;
-		Out[First + 2].Transform.SetRotation(FQuat::Slerp(Kept, Target.GetRotation(), Alpha).GetNormalized());
+		Out[First + 2].Transform.SetRotation(FQuat::Slerp(Kept, Goal.GetRotation(), Alpha).GetNormalized());
 	}
 	if (Alpha >= 1.0f)
 	{
-		OutError = static_cast<float>(FVector::Dist(Out[First + 2].Transform.GetLocation(), GripTarget->GetLocation()));
+		S.Error = static_cast<float>(FVector::Dist(Out[First + 2].Transform.GetLocation(), Goal.GetLocation()));
 	}
 }
 
@@ -204,11 +255,10 @@ bool FKochItemArmsProxy::ReachWithShoulder(FCompactPose& LocalPose, FCSPose<FCom
 	{
 		return false;
 	}
-	FCSPose<FCompactPose>& Measure = Pose;
-	const FTransform ClavicleT = Measure.GetComponentSpaceTransform(Clavicle);
-	const FVector Shoulder = Measure.GetComponentSpaceTransform(Upper).GetLocation();
-	const FVector Elbow = Measure.GetComponentSpaceTransform(Lower).GetLocation();
-	const double Length = FVector::Dist(Shoulder, Elbow) + FVector::Dist(Elbow, Measure.GetComponentSpaceTransform(Hand).GetLocation());
+	const FTransform ClavicleT = Pose.GetComponentSpaceTransform(Clavicle);
+	const FVector Shoulder = Pose.GetComponentSpaceTransform(Upper).GetLocation();
+	const FVector Elbow = Pose.GetComponentSpaceTransform(Lower).GetLocation();
+	const double Length = FVector::Dist(Shoulder, Elbow) + FVector::Dist(Elbow, Pose.GetComponentSpaceTransform(Hand).GetLocation());
 	const double Excess = FMath::Min(FVector::Dist(Shoulder, Target) - Length * ItemArmsReach, ItemArmsShoulderMax);
 	if (Excess <= 0.0)
 	{
@@ -218,13 +268,17 @@ bool FKochItemArmsProxy::ReachWithShoulder(FCompactPose& LocalPose, FCSPose<FCom
 	const FVector Moved = Shoulder + (Target - Shoulder).GetSafeNormal() * Excess;
 	const FQuat Swing = FQuat::FindBetweenVectors(Shoulder - ClavicleT.GetLocation(), Moved - ClavicleT.GetLocation());
 	const FCompactPoseBoneIndex Parent = Bones.GetParentBoneIndex(Clavicle);
-	const FQuat ParentRotation = Parent == INDEX_NONE ? FQuat::Identity : Measure.GetComponentSpaceTransform(Parent).GetRotation();
+	const FQuat ParentRotation = Parent == INDEX_NONE ? FQuat::Identity : Pose.GetComponentSpaceTransform(Parent).GetRotation();
 	LocalPose[Clavicle].SetRotation((ParentRotation.Inverse() * Swing * ClavicleT.GetRotation()).GetNormalized());
 	return true;
 }
 
-void FKochItemArmsProxy::CurlIndex(FCompactPose& Pose, int32 Side)
+void FKochItemArmsProxy::CurlIndex(FCompactPose& Pose, int32 Side, float Weight)
 {
+	if (Weight <= 0.0f)
+	{
+		return;
+	}
 	const FBoneContainer& Bones = Pose.GetBoneContainer();
 	for (int32 Joint = 0; Joint < 3; ++Joint)
 	{
@@ -236,8 +290,24 @@ void FKochItemArmsProxy::CurlIndex(FCompactPose& Pose, int32 Side)
 		}
 		// the middle finger's bend from the reference pose, on the index finger's own reference
 		const FQuat MiddleBend = Pose.GetRefPose(Middle).GetRotation().Inverse() * Pose[Middle].GetRotation();
-		Pose[Index].SetRotation((Pose.GetRefPose(Index).GetRotation() * MiddleBend).GetNormalized());
+		const FQuat Curled = (Pose.GetRefPose(Index).GetRotation() * MiddleBend).GetNormalized();
+		Pose[Index].SetRotation(FQuat::Slerp(Pose[Index].GetRotation(), Curled, FMath::Min(Weight, 1.0f)).GetNormalized());
 	}
+}
+
+void FKochItemArmsProxy::MeasureRifle(FCSPose<FCompactPose>& Pose)
+{
+	const FBoneContainer& Bones = Pose.GetPose().GetBoneContainer();
+	const FCompactPoseBoneIndex HandR = KochArmIK::Bone(Bones, ItemArmsHand[0]);
+	const FCompactPoseBoneIndex HandL = KochArmIK::Bone(Bones, ItemArmsHand[1]);
+	if (HandR == INDEX_NONE || HandL == INDEX_NONE)
+	{
+		return;
+	}
+	const FTransform Rifle = RifleOnHand * Pose.GetComponentSpaceTransform(HandR);
+	HandInRifle[0] = Pose.GetComponentSpaceTransform(HandR).GetRelativeTransform(Rifle);
+	HandInRifle[1] = Pose.GetComponentSpaceTransform(HandL).GetRelativeTransform(Rifle);
+	bRifleValid = true;
 }
 
 void FKochItemArmsProxy::MeasureFist(FCSPose<FCompactPose>& Pose, int32 Side)

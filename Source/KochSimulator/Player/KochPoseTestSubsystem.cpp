@@ -44,7 +44,7 @@ namespace
 	const FPoseStage PoseStages[] =
 	{
 		{ TEXT("unarmed"),  1.0f, { 0.8f, -1.0f, -1.0f } },
-		{ TEXT("draw"),     1.6f, { 0.15f, 1.4f, -1.0f } },
+		{ TEXT("draw"),     1.6f, { 0.3f, 0.7f, 1.1f } },
 		{ TEXT("hip"),      1.0f, { 0.8f, -1.0f, -1.0f } },
 		{ TEXT("aim"),      1.2f, { 1.0f, -1.0f, -1.0f } },
 		{ TEXT("walk"),     1.4f, { 1.1f, -1.0f, -1.0f } },
@@ -58,7 +58,7 @@ namespace
 		{ TEXT("reload"),   3.2f, { 0.5f, 1.2f, 2.0f } },
 		{ TEXT("turn"),     0.8f, { 0.4f, -1.0f, -1.0f } },
 		{ TEXT("gunthrow"), 1.2f, { 0.26f, -1.0f, -1.0f } },
-		{ TEXT("holster"),  1.5f, { 0.3f, 1.3f, -1.0f } },
+		{ TEXT("holster"),  1.5f, { 0.15f, 0.5f, 0.85f } },
 		{ TEXT("knife"),    1.2f, { 0.12f, 1.0f, -1.0f } },
 		{ TEXT("stab"),     0.9f, { 0.08f, 0.2f, 0.45f } },
 		{ TEXT("spray"),    1.2f, { 0.12f, 1.0f, -1.0f } },
@@ -515,9 +515,22 @@ void UKochPoseTestSubsystem::LogShotState(AShooterCharacter& Character, const FS
 		const FTransform& ToCamera = ArmsCamera->GetComponentTransform();
 		auto InCamera = [&](const TCHAR* Bone) { return ToCamera.InverseTransformPosition(ItemArms->GetSocketLocation(Bone)).ToCompactString(); };
 		const UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance());
-		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: item arms shoulder L %s R %s, hand L %s R %s, errors L %.1f R %.1f cm"), *Shot,
+		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: item arms shoulder L %s R %s, hand L %s R %s, errors L %.1f R %.1f cm, case %.2f"), *Shot,
 			*InCamera(TEXT("upperarm_l")), *InCamera(TEXT("upperarm_r")), *InCamera(TEXT("hand_l")), *InCamera(TEXT("hand_r")),
-			ItemAnim ? ItemAnim->GetLeftHandError() : -1.0f, ItemAnim ? ItemAnim->GetHandError() : -1.0f);
+			ItemAnim ? ItemAnim->GetLeftHandError() : -1.0f, ItemAnim ? ItemAnim->GetHandError() : -1.0f, TrueFp->GetCaseProgress());
+		// each hand in the rifle's frame: the item arms' (case sequence) against the pack's own (they match on the hold)
+		if (const USkeletalMeshComponent* Rifle = TrueFp->GetAuthoredGun())
+		{
+			const FTransform& RifleWorld = Rifle->GetComponentTransform();
+			auto InRifle = [&RifleWorld](const USkeletalMeshComponent* Arms, const TCHAR* Bone)
+			{
+				return Arms ? RifleWorld.InverseTransformPosition(Arms->GetSocketLocation(Bone)).ToCompactString() : FString(TEXT("-"));
+			};
+			UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: rifle at %s; in rifle frame: item hand R %s L %s, pack hand R %s L %s"), *Shot,
+				*ToCamera.InverseTransformPosition(RifleWorld.GetLocation()).ToCompactString(),
+				*InRifle(ItemArms, TEXT("hand_r")), *InRifle(ItemArms, TEXT("hand_l")),
+				*InRifle(TrueFp->GetAuthoredArms(), TEXT("hand_r")), *InRifle(TrueFp->GetAuthoredArms(), TEXT("hand_l")));
+		}
 		if (const UStaticMeshComponent* Grenade = TrueFp->GetThrowGrenade())
 		{
 			UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: grenade %s at %s scale %s, %.1f cm from hand L, throw time %.3f s"), *Shot,
