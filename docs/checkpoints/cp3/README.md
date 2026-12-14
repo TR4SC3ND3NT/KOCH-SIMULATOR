@@ -6,7 +6,7 @@
 | Item | Where |
 |---|---|
 | Playtest notes (2 players from outside the team) | [Playtest notes](#playtest-notes) below, plus each session's `Saved/Playtest/*.csv` |
-| Recorded full run | TODO: video file or link |
+| Recorded full run | `C:\Dev\KOCH_Builds\CP3\video\KOCH_CP3_full_run.mp4` (1080p, H.264; kept outside Git with the packaged build) |
 | Updated cut list | [Cut list](#cut-list) below |
 | Packaged build | `C:\Dev\KOCH_Builds\CP3` (Win64 Development, kept out of Git) |
 
