@@ -21,6 +21,8 @@
 class ACharacter;
 class UAnimInstance;
 class UAnimMontage;
+class UAnimSequenceBase;
+class AKochHandItem;
 class UCameraComponent;
 class UKochHeroAppearance;
 class UKochInventoryComponent;
@@ -102,6 +104,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
 	TSoftObjectPtr<USkeletalMesh> AuthoredGlovesMesh;
 
+	/** Pose whose closed right fist holds the knife and the spray (the rifle idle; see UKochItemArmsAnimInstance). */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UAnimSequenceBase> ItemArmsPose;
+
 	/** Material for the forearms so they read as the hero's sleeves (null: the pack's bare skin). */
 	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
 	TSoftObjectPtr<UMaterialInterface> SleeveMaterial;
@@ -140,6 +146,12 @@ public:
 	 *  placed after the body animates), the gun relative to the hand_r bone and the left hand's grip point in gun space
 	 *  (AShooterWeapon::GetLeftHandIKTransform). False: no gun on the pivot. */
 	bool GetArmIKTargets(FKochGunHold& Out) const;
+
+	/** The arms holding a one-handed item (null: authored arms off). */
+	USkeletalMeshComponent* GetItemArms() const { return ItemArms; }
+
+	/** The grenade shown in the throwing hand (null: authored arms off). */
+	UStaticMeshComponent* GetThrowGrenade() const { return ThrowGrenade; }
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -180,6 +192,13 @@ private:
 
 	/** Per frame with a gun on the pivot: authored state (aim, montages), the pivot pose and the hand / finger copy. */
 	void UpdateAuthoredArms();
+
+	/** Per frame: the knife / spray arms follow the held one-handed item, shown while it is out. */
+	void UpdateItemArms();
+
+	/** Per frame while the inventory's throw runs: the left hand of the item arms takes a grenade, winds up beside the head
+	 *  and swings it forward to the inventory's release point (with a gun up, only that left arm is drawn). */
+	void UpdateThrowArms();
 
 	/** Plays an arm or gun montage, stretched to Seconds when positive (reloads end with the gameplay reload). */
 	static void PlayAuthored(USkeletalMeshComponent* Mesh, const TSoftObjectPtr<UAnimMontage>& Montage, float Seconds = 0.0f);
@@ -235,8 +254,27 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USkeletalMeshComponent>> OutfitParts;
 
-	/** With a gun up, the pack's first-person arms (made for this close view) are shown and the body's arms hidden. */
-	void ShowAuthoredArms(bool bShow);
+	/** Arms holding the knife or the spray: the same meshes, IK'd onto the item. */
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> ItemArms;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USkeletalMeshComponent> ItemGloves;
+
+	/** The item ItemArms hold now. */
+	TWeakObjectPtr<AKochHandItem> ArmsItem;
+
+	/** The grenade in the throwing hand (the throwable class's own model), and the throw being shown. */
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> ThrowGrenade;
+	bool bThrowShown = false;
+	bool bThrowFromGun = false;
+
+	/** With a gun or item up, the pack's first-person arms (made for this close view) are shown and the body's arms hidden. */
+	void ShowArms(USkeletalMeshComponent* Arms, USkeletalMeshComponent* Gloves, bool bShow);
+
+	/** Creates one set of first-person arms under the camera: sleeves, gloves following them, hidden. */
+	USkeletalMeshComponent* CreateArms(const TCHAR* Name, USkeletalMesh* ArmsAsset, UClass* AnimClass, TObjectPtr<USkeletalMeshComponent>& OutGloves);
 
 	/** The authored rifle's frame in the pivot's terms (origin = rear sight, X = sight line), from the pack's aim pose. */
 	FTransform AuthoredGunInPivot = FTransform::Identity;

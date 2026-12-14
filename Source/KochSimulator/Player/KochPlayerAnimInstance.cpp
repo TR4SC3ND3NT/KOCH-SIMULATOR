@@ -1,6 +1,7 @@
 // See KochPlayerAnimInstance.h.
 
 #include "Player/KochPlayerAnimInstance.h"
+#include "Player/KochArmIK.h"
 #include "Player/KochStanceComponent.h"
 #include "Player/KochTrueFirstPersonComponent.h"
 #include "Variant_Shooter/ShooterCharacter.h"
@@ -45,32 +46,40 @@ namespace
 
 	FCompactPoseBoneIndex ArmIKBone(const FBoneContainer& Bones, const FName Name)
 	{
-		const int32 MeshIndex = Bones.GetPoseBoneIndexForBoneName(Name);
-		return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+		return KochArmIK::Bone(Bones, Name);
 	}
+}
 
-	/** Two-bone IK of one arm to Target (hand location and rotation), the elbow toward JointTarget. The forearm then
-	 *  rolls by TwistShare of what keeps the hand-to-forearm twist as in the clip (the twist bones tear otherwise). */
-	void SolveArm(FCSPose<FCompactPose>& Pose, FCompactPoseBoneIndex Upper, FCompactPoseBoneIndex Lower, FCompactPoseBoneIndex Hand,
-		const FTransform& Target, const FVector& JointTarget, float TwistShare, TArray<FBoneTransform, TInlineAllocator<6>>& Out)
-	{
-		FTransform UpperT = Pose.GetComponentSpaceTransform(Upper);
-		FTransform LowerT = Pose.GetComponentSpaceTransform(Lower);
-		FTransform HandT = Pose.GetComponentSpaceTransform(Hand);
-		const FQuat ClipHandInForearm = LowerT.GetRotation().Inverse() * HandT.GetRotation();
-		AnimationCore::SolveTwoBoneIK(UpperT, LowerT, HandT, JointTarget, Target.GetLocation(), true, ArmIKStretchStart, ArmIKStretchMax);
+FCompactPoseBoneIndex KochArmIK::Bone(const FBoneContainer& Bones, FName Name)
+{
+	const int32 MeshIndex = Bones.GetPoseBoneIndexForBoneName(Name);
+	return MeshIndex == INDEX_NONE ? FCompactPoseBoneIndex(INDEX_NONE) : Bones.MakeCompactPoseIndex(FMeshPoseBoneIndex(MeshIndex));
+}
 
-		// roll about the forearm that would give back the clip's twist: Target = Roll * Forearm * ClipHandInForearm
-		const FQuat Roll = Target.GetRotation() * (LowerT.GetRotation() * ClipHandInForearm).Inverse();
-		FQuat Swing;
-		FQuat Twist;
-		Roll.ToSwingTwist((HandT.GetLocation() - LowerT.GetLocation()).GetSafeNormal(), Swing, Twist);
-		LowerT.SetRotation((FQuat::Slerp(FQuat::Identity, Twist, TwistShare) * LowerT.GetRotation()).GetNormalized());
-		HandT.SetRotation(Target.GetRotation());
-		Out.Emplace(Upper, UpperT);
-		Out.Emplace(Lower, LowerT);
-		Out.Emplace(Hand, HandT);
-	}
+void KochArmIK::SolveArm(FCSPose<FCompactPose>& Pose, FCompactPoseBoneIndex Upper, FCompactPoseBoneIndex Lower, FCompactPoseBoneIndex Hand,
+	const FTransform& Target, const FVector& JointTarget, float TwistShare, TArray<FBoneTransform, TInlineAllocator<6>>& Out)
+{
+	FTransform UpperT = Pose.GetComponentSpaceTransform(Upper);
+	FTransform LowerT = Pose.GetComponentSpaceTransform(Lower);
+	FTransform HandT = Pose.GetComponentSpaceTransform(Hand);
+	const FQuat ClipHandInForearm = LowerT.GetRotation().Inverse() * HandT.GetRotation();
+	AnimationCore::SolveTwoBoneIK(UpperT, LowerT, HandT, JointTarget, Target.GetLocation(), true, ArmIKStretchStart, ArmIKStretchMax);
+
+	// roll about the forearm that would give back the clip's twist: Target = Roll * Forearm * ClipHandInForearm
+	const FQuat Roll = Target.GetRotation() * (LowerT.GetRotation() * ClipHandInForearm).Inverse();
+	FQuat Swing;
+	FQuat Twist;
+	Roll.ToSwingTwist((HandT.GetLocation() - LowerT.GetLocation()).GetSafeNormal(), Swing, Twist);
+	LowerT.SetRotation((FQuat::Slerp(FQuat::Identity, Twist, TwistShare) * LowerT.GetRotation()).GetNormalized());
+	HandT.SetRotation(Target.GetRotation());
+	Out.Emplace(Upper, UpperT);
+	Out.Emplace(Lower, LowerT);
+	Out.Emplace(Hand, HandT);
+}
+
+namespace
+{
+	using KochArmIK::SolveArm;
 }
 
 namespace

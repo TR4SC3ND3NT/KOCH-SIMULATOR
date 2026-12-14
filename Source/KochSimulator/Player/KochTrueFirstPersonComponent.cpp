@@ -3,6 +3,9 @@
 #include "Player/KochTrueFirstPersonComponent.h"
 #include "Player/KochHeroAppearance.h"
 #include "Player/KochViewMotionComponent.h"
+#include "Player/KochItemArmsAnimInstance.h"
+#include "Combat/KochHandItem.h"
+#include "Weapons/KochThrowable.h"
 #include "Weapons/KochInventoryComponent.h"
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
 #include "Weapons/KochWeaponData.h"
@@ -83,6 +86,7 @@ UKochTrueFirstPersonComponent::UKochTrueFirstPersonComponent()
 	AuthoredArmsAnim = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Demo/FirstPersonArms/Animations/FirstPerson_AnimBP.FirstPerson_AnimBP_C")));
 	AuthoredGlovesMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Hands/Male/SKM_GlovesHalf_Male.SKM_GlovesHalf_Male")));
 	SleeveMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/KochSimulator/Characters/Hero/MI_Hero_Jacket.MI_Hero_Jacket")));
+	ItemArmsPose = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Animations/AS_Rifle_Idle_Pose.AS_Rifle_Idle_Pose")));
 	AuthoredGunMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Meshes/Weapon/SKM_Weapon_Full.SKM_Weapon_Full")));
 	AuthoredGunAnim = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Animations/Weapons/ABP_Weapon_Rifle.ABP_Weapon_Rifle_C")));
 	ArmsDraw = Montage(TEXT("/Game/FirstPersonRifleAnimations/Animations/AM_Rifle_Draw_Montage.AM_Rifle_Draw_Montage"));
@@ -283,6 +287,8 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	if (bAuthoredActive)
 	{
 		UpdateAuthoredArms();
+		UpdateItemArms();
+		UpdateThrowArms();
 	}
 	else
 	{
@@ -442,34 +448,27 @@ bool UKochTrueFirstPersonComponent::SetupAuthoredArms()
 		return false;
 	}
 	AActor* Owner = GetOwner();
-	// the reference arms: never drawn, always animated, before this component reads them each frame
-	AuthoredArms = NewObject<USkeletalMeshComponent>(Owner, TEXT("AuthoredReferenceArms"));
-	AuthoredArms->SetupAttachment(Camera);
-	AuthoredArms->SetRelativeTransform(AuthoredArmsInCamera);
-	AuthoredArms->SetSkeletalMeshAsset(ArmsAsset);
-	AuthoredArms->SetAnimInstanceClass(ArmsAnimClass);
-	AuthoredArms->SetVisibility(false);
-	AuthoredArms->SetCastShadow(false);
-	AuthoredArms->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// the gun arms: always animated (this component reads their pose for the rifle even while they are hidden), before
+	// this component each frame
+	AuthoredArms = CreateArms(TEXT("AuthoredReferenceArms"), ArmsAsset, ArmsAnimClass, AuthoredGloves);
 	AuthoredArms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-	if (UMaterialInterface* Sleeve = SleeveMaterial.LoadSynchronous())
-	{
-		AuthoredArms->SetMaterial(0, Sleeve);
-	}
-	AuthoredArms->RegisterComponent();
 	AddTickPrerequisiteComponent(AuthoredArms);
 
-	if (USkeletalMesh* GlovesAsset = AuthoredGlovesMesh.LoadSynchronous())
+	// the knife / spray arms: after this component, which hands them the item (a pose computed without it would show for
+	// a frame on the draw); cheap while hidden (one-frame base pose, no IK)
+	ItemArms = CreateArms(TEXT("ItemArms"), ArmsAsset, UKochItemArmsAnimInstance::StaticClass(), ItemGloves);
+	ItemArms->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+	ItemArms->PrimaryComponentTick.AddPrerequisite(this, PrimaryComponentTick);
+	if (UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
 	{
-		AuthoredGloves = NewObject<USkeletalMeshComponent>(Owner, TEXT("AuthoredGloves"));
-		AuthoredGloves->SetupAttachment(AuthoredArms);
-		AuthoredGloves->SetSkeletalMeshAsset(GlovesAsset);
-		AuthoredGloves->SetLeaderPoseComponent(AuthoredArms);
-		AuthoredGloves->SetVisibility(false);
-		AuthoredGloves->SetCastShadow(false);
-		AuthoredGloves->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-		AuthoredGloves->RegisterComponent();
+		ItemAnim->BasePose = ItemArmsPose.LoadSynchronous();
 	}
+	ThrowGrenade = NewObject<UStaticMeshComponent>(Owner, TEXT("ThrowGrenade"));
+	ThrowGrenade->SetupAttachment(Camera);
+	ThrowGrenade->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	ThrowGrenade->SetCastShadow(false);
+	ThrowGrenade->SetVisibility(false);
+	ThrowGrenade->RegisterComponent();
 
 	// the rifle the player sees: the pack's rigged AK on the pivot, its sight line on the pivot's axis
 	AuthoredGun = NewObject<USkeletalMeshComponent>(Owner, TEXT("AuthoredGun"));
@@ -502,22 +501,55 @@ bool UKochTrueFirstPersonComponent::SetupAuthoredArms()
 	return true;
 }
 
-void UKochTrueFirstPersonComponent::ShowAuthoredArms(bool bShow)
+USkeletalMeshComponent* UKochTrueFirstPersonComponent::CreateArms(const TCHAR* Name, USkeletalMesh* ArmsAsset, UClass* AnimClass, TObjectPtr<USkeletalMeshComponent>& OutGloves)
 {
-	static const FName Arms[] = { FName(TEXT("upperarm_l")), FName(TEXT("upperarm_r")) };
-	AuthoredArms->SetVisibility(bShow);
-	if (AuthoredGloves)
+	AActor* Owner = GetOwner();
+	USkeletalMeshComponent* Arms = NewObject<USkeletalMeshComponent>(Owner, Name);
+	Arms->SetupAttachment(Camera);
+	Arms->SetRelativeTransform(AuthoredArmsInCamera);
+	Arms->SetSkeletalMeshAsset(ArmsAsset);
+	Arms->SetAnimInstanceClass(AnimClass);
+	Arms->SetVisibility(false);
+	Arms->SetCastShadow(false);
+	Arms->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	if (UMaterialInterface* Sleeve = SleeveMaterial.LoadSynchronous())
 	{
-		AuthoredGloves->SetVisibility(bShow);
+		Arms->SetMaterial(0, Sleeve);
 	}
-	// the body's arms (and every outfit sleeve on them) go while the authored arms hold the gun; shadows lose the arms too
-	auto HideArms = [&](USkinnedMeshComponent* Mesh)
+	Arms->RegisterComponent();
+
+	// the arms mesh is forearms only: the hands are the glove mesh, following the arms' pose (as in the pack's demo)
+	if (USkeletalMesh* GlovesAsset = AuthoredGlovesMesh.LoadSynchronous())
 	{
-		for (const FName Bone : Arms)
+		OutGloves = NewObject<USkeletalMeshComponent>(Owner, *FString::Printf(TEXT("%sGloves"), Name));
+		OutGloves->SetupAttachment(Arms);
+		OutGloves->SetSkeletalMeshAsset(GlovesAsset);
+		OutGloves->SetLeaderPoseComponent(Arms);
+		OutGloves->SetVisibility(false);
+		OutGloves->SetCastShadow(false);
+		OutGloves->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		OutGloves->RegisterComponent();
+	}
+	return Arms;
+}
+
+void UKochTrueFirstPersonComponent::ShowArms(USkeletalMeshComponent* Arms, USkeletalMeshComponent* Gloves, bool bShow)
+{
+	static const FName ArmBones[] = { FName(TEXT("upperarm_l")), FName(TEXT("upperarm_r")) };
+	Arms->SetVisibility(bShow);
+	if (Gloves)
+	{
+		Gloves->SetVisibility(bShow);
+	}
+	// the body's arms (and every outfit sleeve on them) go while either first-person set shows; shadows lose the arms too
+	const bool bAnyShown = (AuthoredArms && AuthoredArms->IsVisible()) || (ItemArms && ItemArms->IsVisible());
+	auto HideArms = [bAnyShown](USkinnedMeshComponent* Mesh)
+	{
+		for (const FName Bone : ArmBones)
 		{
 			if (Mesh && Mesh->GetBoneIndex(Bone) != INDEX_NONE)
 			{
-				bShow ? Mesh->HideBoneByName(Bone, PBO_None) : Mesh->UnHideBoneByName(Bone);
+				bAnyShown ? Mesh->HideBoneByName(Bone, PBO_None) : Mesh->UnHideBoneByName(Bone);
 			}
 		}
 	};
@@ -528,8 +560,163 @@ void UKochTrueFirstPersonComponent::ShowAuthoredArms(bool bShow)
 	}
 	if (Watch)
 	{
-		Watch->SetVisibility(!bShow && bWatchPlaced);
+		Watch->SetVisibility(!bAnyShown && bWatchPlaced);
 	}
+}
+
+void UKochTrueFirstPersonComponent::UpdateItemArms()
+{
+	if (!ItemArms)
+	{
+		return;
+	}
+	AKochHandItem* Item = Inventory ? Cast<AKochHandItem>(Inventory->GetHeldItem()) : nullptr;
+	if (Item && !Item->IsEquipped())
+	{
+		Item = nullptr;
+	}
+	AKochHandItem* Previous = ArmsItem.Get();
+	if (Item == Previous)
+	{
+		return;
+	}
+	// the arms read the item's pose: they tick after it
+	if (Previous)
+	{
+		ItemArms->PrimaryComponentTick.RemovePrerequisite(Previous, Previous->PrimaryActorTick);
+	}
+	if (Item)
+	{
+		ItemArms->PrimaryComponentTick.AddPrerequisite(Item, Item->PrimaryActorTick);
+	}
+	ArmsItem = Item;
+	if (UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
+	{
+		ItemAnim->SetGrip(Item ? Item->GetViewRoot() : nullptr, Item ? Item->GetHandGrip() : FTransform::Identity);
+	}
+	ShowArms(ItemArms, ItemGloves, Item != nullptr || bThrowShown);
+}
+
+namespace
+{
+	/** A point of the grenade's path in camera space (cm), with the left fist's turn there (X away from the palm, Z toward
+	 *  the index finger). Time: fraction of the wind-up up to 1 (the release), then 1 + fraction of the follow-through. */
+	struct FKochThrowKey
+	{
+		float Time;
+		FVector Location;
+		FVector Away;
+		FVector Index;
+	};
+}
+
+void UKochTrueFirstPersonComponent::UpdateThrowArms()
+{
+	UKochItemArmsAnimInstance* ItemAnim = ItemArms ? Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()) : nullptr;
+	if (!ItemAnim || !ThrowGrenade || !Inventory || !AuthoredArms)
+	{
+		return;
+	}
+	static const FName LeftArm(TEXT("upperarm_l"));
+	static const FName RightArm(TEXT("upperarm_r"));
+	const float Time = Inventory->GetThrowTime();
+	if (Time < 0.0f)
+	{
+		if (bThrowShown)
+		{
+			bThrowShown = false;
+			ItemAnim->SetThrow(nullptr, FTransform::Identity, 0.0f, false);
+			ThrowGrenade->SetVisibility(false);
+			if (bThrowFromGun)
+			{
+				AuthoredArms->UnHideBoneByName(LeftArm);
+				ItemArms->UnHideBoneByName(RightArm);
+			}
+			ShowArms(ItemArms, ItemGloves, ArmsItem.IsValid());
+		}
+		return;
+	}
+	if (!bThrowShown)
+	{
+		// with a gun up the gun arms keep the right hand and this set draws only the throwing left arm (glove meshes follow
+		// their arms' hidden bones)
+		bThrowShown = true;
+		bThrowFromGun = bAuthoredOnGun;
+		const UClass* Class = Inventory->GetThrowableClass(Inventory->IsThrowingFlashbang());
+		const AKochThrowable* Default = Class ? Class->GetDefaultObject<AKochThrowable>() : nullptr;
+		const UStaticMeshComponent* Model = Default ? Default->GetMesh() : nullptr;
+		ThrowGrenade->SetStaticMesh(Model ? Model->GetStaticMesh() : nullptr);
+		ThrowGrenade->SetRelativeScale3D(Model ? Model->GetRelativeScale3D() : FVector::OneVector);
+		if (bThrowFromGun)
+		{
+			AuthoredArms->HideBoneByName(LeftArm, PBO_None);
+			ItemArms->HideBoneByName(RightArm, PBO_None);
+		}
+		ShowArms(ItemArms, ItemGloves, true);
+	}
+
+	// overhand off-hand throw: taken low (out of view), shown in the lower left for a moment (the pin), cocked beside the
+	// head, swung forward to the release point; the palm turns toward the middle of the view so the grenade shows beside
+	// the hand (palm forward hides it behind)
+	const float Windup = Inventory->GetThrowWindup();
+	const float Recover = Inventory->GetThrowRecover();
+	const FKochThrowKey Keys[] =
+	{
+		{ 0.18f, FVector(16.0, -24.0, -38.0),          FVector(0.3, 1.0, 0.3),   FVector(0.0, 0.0, 1.0) },
+		{ 0.4f,  FVector(30.0, -17.0, -14.0),          FVector(0.1, 0.3, 1.0),   FVector(0.3, -1.0, 0.0) },
+		{ 0.52f, FVector(31.0, -16.0, -12.0),          FVector(0.1, 0.4, 1.0),   FVector(0.3, -1.0, 0.1) },
+		{ 0.8f,  FVector(4.0, -27.0, 6.0),             FVector(0.4, 0.9, 0.2),   FVector(0.6, -0.2, 0.8) },
+		{ 1.0f,  Inventory->GetThrowReleaseOffset(),   FVector(0.7, 0.5, -0.4),  FVector(0.3, -0.3, 0.9) },
+		{ 1.5f,  FVector(34.0, 0.0, -26.0),            FVector(0.3, 0.3, -0.9),  FVector(0.8, -0.4, 0.2) },
+	};
+	constexpr int32 NumKeys = UE_ARRAY_COUNT(Keys);
+	auto Seconds = [Windup, Recover](float KeyTime) { return KeyTime <= 1.0f ? KeyTime * Windup : Windup + (KeyTime - 1.0f) * Recover; };
+	auto Turn = [](const FKochThrowKey& Key) { return FRotationMatrix::MakeFromXZ(Key.Away, Key.Index).ToQuat(); };
+
+	FVector Location = Keys[NumKeys - 1].Location;
+	FQuat Rotation = Turn(Keys[NumKeys - 1]);
+	if (Time <= Seconds(Keys[0].Time))
+	{
+		Location = Keys[0].Location;
+		Rotation = Turn(Keys[0]);
+	}
+	else
+	{
+		for (int32 I = 0; I + 1 < NumKeys; ++I)
+		{
+			const float T0 = Seconds(Keys[I].Time);
+			const float T1 = Seconds(Keys[I + 1].Time);
+			if (Time >= T1)
+			{
+				continue;
+			}
+			// Catmull-Rom tangents on uneven key times, still at the first and last key
+			auto Tangent = [&](int32 K) -> FVector
+			{
+				if (K <= 0 || K >= NumKeys - 1)
+				{
+					return FVector::ZeroVector;
+				}
+				const float Span = Seconds(Keys[K + 1].Time) - Seconds(Keys[K - 1].Time);
+				return (Keys[K + 1].Location - Keys[K - 1].Location) / Span * (T1 - T0);
+			};
+			const float Alpha = (Time - T0) / FMath::Max(T1 - T0, UE_KINDA_SMALL_NUMBER);
+			Location = FMath::CubicInterp(Keys[I].Location, Tangent(I), Keys[I + 1].Location, Tangent(I + 1), Alpha);
+			Rotation = FQuat::Slerp(Turn(Keys[I]), Turn(Keys[I + 1]), FMath::SmoothStep(0.0f, 1.0f, Alpha)).GetNormalized();
+			break;
+		}
+	}
+	ThrowGrenade->SetRelativeLocationAndRotation(Location, Rotation);
+	// in the hand from when it comes up until it leaves (the inventory spawns the real one then)
+	ThrowGrenade->SetVisibility(Time >= 0.15f * Windup && Time < Windup);
+
+	// the hand blends onto the path from its rest and back again after the follow-through
+	const float In = Seconds(Keys[0].Time);
+	const float Out = Seconds(Keys[NumKeys - 1].Time);
+	const float Blend = Time < In ? FMath::SmoothStep(0.0f, In, Time) : 1.0f - FMath::SmoothStep(Out, Windup + Recover, Time);
+	// the fist closes 2.5 cm behind the grenade's centre (toward the palm): it sits in the fingers, visible, not buried
+	static const FTransform FistInGrenade(FVector(-2.5, 0.0, 0.0));
+	ItemAnim->SetThrow(ThrowGrenade, FistInGrenade, Blend, bThrowFromGun);
 }
 
 void UKochTrueFirstPersonComponent::PlayAuthored(USkeletalMeshComponent* Mesh, const TSoftObjectPtr<UAnimMontage>& Montage, float Seconds)
@@ -566,7 +753,7 @@ void UKochTrueFirstPersonComponent::UpdateAuthoredArms()
 	{
 		bAuthoredOnGun = bOnGun;
 		AuthoredGun->SetVisibility(bOnGun);
-		ShowAuthoredArms(bOnGun);
+		ShowArms(AuthoredArms, AuthoredGloves, bOnGun);
 		if (Gun)
 		{
 			for (USceneComponent* Child : Gun->GetAttachChildren())

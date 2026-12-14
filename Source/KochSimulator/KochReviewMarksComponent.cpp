@@ -8,6 +8,17 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Dom/JsonObject.h"
+#include "HAL/IConsoleManager.h"
+
+namespace
+{
+	TAutoConsoleVariable<int32> CVarKochReviewMarks(
+		TEXT("koch.ReviewMarks"),
+		0,
+		TEXT("Playtest review marks: 1 = LMB with no gun drawn drops a mark where the crosshair hits, RMB removes the last ")
+		TEXT("(saved to Saved/QA/review_marks.json and shown); 0 = off, the clicks do nothing (normal play)."),
+		ECVF_Default);
+}
 
 UKochReviewMarksComponent::UKochReviewMarksComponent()
 {
@@ -18,11 +29,22 @@ void UKochReviewMarksComponent::BeginPlay()
 {
 	Super::BeginPlay();
 
-	const APlayerController* PC = Cast<APlayerController>(GetOwner());
-	if (PC && PC->IsLocalPlayerController())
+	IsEnabled();
+}
+
+bool UKochReviewMarksComponent::IsEnabled()
+{
+	if (CVarKochReviewMarks.GetValueOnGameThread() == 0)
 	{
+		return false;
+	}
+	const APlayerController* PC = Cast<APlayerController>(GetOwner());
+	if (!bLoaded && PC && PC->IsLocalPlayerController())
+	{
+		bLoaded = true;
 		Load();
 	}
+	return true;
 }
 
 FString UKochReviewMarksComponent::FilePath()
@@ -33,7 +55,7 @@ FString UKochReviewMarksComponent::FilePath()
 void UKochReviewMarksComponent::AddMark()
 {
 	const APlayerController* PC = Cast<APlayerController>(GetOwner());
-	if (!PC)
+	if (!PC || !IsEnabled())
 	{
 		return;
 	}
@@ -66,7 +88,7 @@ void UKochReviewMarksComponent::AddMark()
 
 void UKochReviewMarksComponent::RemoveLastMark()
 {
-	if (Marks.Num() == 0)
+	if (!IsEnabled() || Marks.Num() == 0)
 	{
 		return;
 	}

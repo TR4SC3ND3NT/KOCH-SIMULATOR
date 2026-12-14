@@ -122,9 +122,18 @@ public:
 	/** Player gun to give for a dropped gun of DroppedClass (PickupVersions, most specific parent wins); null: none. */
 	TSubclassOf<AShooterWeapon> FindPickupVersion(const UClass* DroppedClass) const;
 
-	/** Throws a frag (bFlashbang false) or a flashbang from the eyes, if one is left and the last throw is done. */
+	/** Starts throwing a frag (bFlashbang false) or a flashbang, if one is left and the last throw is done: the off-hand
+	 *  winds up (animated by UKochTrueFirstPersonComponent) and lets go after ThrowWindup. */
 	UFUNCTION(BlueprintCallable, Category="Inventory")
 	bool Throw(bool bFlashbang);
+
+	/** Seconds since the current throw started (wind-up, release, follow-through); negative when none is under way. */
+	float GetThrowTime() const;
+	bool IsThrowingFlashbang() const { return bThrowFlashbang; }
+	TSubclassOf<AKochThrowable> GetThrowableClass(bool bFlashbang) const { return bFlashbang ? FlashbangClass : FragClass; }
+	float GetThrowWindup() const { return ThrowWindup; }
+	float GetThrowRecover() const { return ThrowRecover; }
+	const FVector& GetThrowReleaseOffset() const { return ThrowReleaseOffset; }
 
 	int32 GetThrowableCount(bool bFlashbang) const { return bFlashbang ? Flashbangs : Frags; }
 
@@ -179,7 +188,23 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0, Units="cm/s"))
 	float ThrowLift = 250.0f;
 
-	/** Seconds between throws (pin, wind-up, release). */
+	/** No count: G and F always throw (the counts shown stay at their start values). */
+	UPROPERTY(EditAnywhere, Category="Throwables")
+	bool bUnlimitedThrowables = true;
+
+	/** From the key press to the throwable leaving the hand (s): the off-hand brings it up behind the head and swings. */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0.05, Units="s"))
+	float ThrowWindup = 0.55f;
+
+	/** Follow-through after the release until the hand is back (s). */
+	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0.05, Units="s"))
+	float ThrowRecover = 0.35f;
+
+	/** Where the throwable leaves the hand, in the view's space (cm: forward, right, up): the left hand above the gun. */
+	UPROPERTY(EditAnywhere, Category="Throwables")
+	FVector ThrowReleaseOffset = FVector(40.0, -12.0, 2.0);
+
+	/** Seconds between throws (pin, wind-up, release); at least wind-up + follow-through. */
 	UPROPERTY(EditAnywhere, Category="Throwables", meta=(ClampMin=0, Units="s"))
 	float ThrowCooldown = 0.9f;
 
@@ -228,6 +253,12 @@ private:
 	int32 Frags = 0;
 	int32 Flashbangs = 0;
 	double LastThrowTime = -100.0;
+
+	/** The throw under way: started at ThrowStartTime, released by ThrowTimer. */
+	void ReleaseThrow();
+	FTimerHandle ThrowTimer;
+	double ThrowStartTime = -100.0;
+	bool bThrowFlashbang = false;
 	void SelectNext() { SelectAdjacent(1); }
 	void SelectPrevious() { SelectAdjacent(-1); }
 

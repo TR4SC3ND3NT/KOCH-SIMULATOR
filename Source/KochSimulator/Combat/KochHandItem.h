@@ -45,6 +45,11 @@ public:
 	void SnapIntoView() { DrawAlpha = 1.0f; }
 	bool IsEquipped() const { return Holder.IsValid(); }
 
+	/** Where the right fist closes on the item, in the view root's space (cm): X away from the palm, Z along the handle
+	 *  toward the index finger. The first-person arms (UKochItemArmsAnimInstance) put the hand there. */
+	const FTransform& GetHandGrip() const { return HandGrip; }
+	USceneComponent* GetViewRoot() const { return ViewRoot; }
+
 	/** "koch.Equip Knife|Spray|None" (debug): spawns and equips a separate item on the first local player and binds LMB to it. */
 	static void HarnessEquip(const TArray<FString>& Args, UWorld* World);
 
@@ -78,6 +83,10 @@ protected:
 	/** Resting place of the view model in camera space (cm, degrees): lower right, in reach. */
 	UPROPERTY(EditAnywhere, Category="Item")
 	FTransform RestOffset = FTransform(FRotator(0.0, 0.0, 0.0), FVector(34.0, 13.0, -15.0));
+
+	/** See GetHandGrip. */
+	UPROPERTY(EditAnywhere, Category="Item")
+	FTransform HandGrip = FTransform::Identity;
 
 	/** Amplitude of the idle breathing drift (cm). */
 	UPROPERTY(EditAnywhere, Category="Item", meta=(ClampMin=0, Units="cm"))

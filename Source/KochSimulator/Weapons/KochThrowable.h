@@ -46,6 +46,9 @@ public:
 	/** Starts the flight: velocity (cm/s) and spin. Called right after spawning. */
 	void Launch(const FVector& Velocity);
 
+	/** The thrown model (its class default is the one shown in the throwing hand). */
+	UStaticMeshComponent* GetMesh() const { return Mesh; }
+
 	EKochThrowableKind GetKind() const { return Kind; }
 
 protected:

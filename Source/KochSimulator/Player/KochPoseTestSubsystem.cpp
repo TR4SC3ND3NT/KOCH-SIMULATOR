@@ -3,6 +3,7 @@
 #include "Player/KochPoseTestSubsystem.h"
 #include "Player/KochStanceComponent.h"
 #include "Player/KochTrueFirstPersonComponent.h"
+#include "Player/KochItemArmsAnimInstance.h"
 #include "Weapons/KochInventoryComponent.h"
 #include "Variant_Shooter/ShooterCharacter.h"
 #include "ShooterWeapon.h"
@@ -28,7 +29,8 @@ namespace
 {
 	enum class EPoseStage : uint8
 	{
-		Unarmed, Draw, Hip, Aim, Walk, Sprint, Crouch, Stand, LookUp, LookDown, Level, Fire, Reload, Turn, Holster, Count
+		Unarmed, Draw, Hip, Aim, Walk, Sprint, Crouch, Stand, LookUp, LookDown, Level, Fire, Reload, Turn, GunThrow, Holster,
+		Knife, Stab, Spray, Spraying, Throw, Count
 	};
 
 	struct FPoseStage
@@ -55,11 +57,33 @@ namespace
 		{ TEXT("fire"),     0.8f, { 0.1f, -1.0f, -1.0f } },
 		{ TEXT("reload"),   3.2f, { 0.5f, 1.2f, 2.0f } },
 		{ TEXT("turn"),     0.8f, { 0.4f, -1.0f, -1.0f } },
+		{ TEXT("gunthrow"), 1.2f, { 0.26f, -1.0f, -1.0f } },
 		{ TEXT("holster"),  1.5f, { 0.3f, 1.3f, -1.0f } },
+		{ TEXT("knife"),    1.2f, { 0.12f, 1.0f, -1.0f } },
+		{ TEXT("stab"),     0.9f, { 0.08f, 0.2f, 0.45f } },
+		{ TEXT("spray"),    1.2f, { 0.12f, 1.0f, -1.0f } },
+		{ TEXT("spraying"), 0.8f, { 0.4f, -1.0f, -1.0f } },
+		{ TEXT("throw"),    1.2f, { 0.5f, -1.0f, -1.0f } },
 	};
 	static_assert(UE_ARRAY_COUNT(PoseStages) == static_cast<int32>(EPoseStage::Count), "one row per stage");
 
 	constexpr float PoseTestLookPitch = 50.0f;    // degrees for the look up / down stages
+
+	const TCHAR* PoseTestKnifeClass = TEXT("/Game/KochSimulator/Combat/Items/BP_KochKnife.BP_KochKnife_C");
+	const TCHAR* PoseTestSprayClass = TEXT("/Game/KochSimulator/Combat/Items/BP_KochPepperSpray.BP_KochPepperSpray_C");
+
+	/** Puts a fresh hand item in its slot and draws it. */
+	void PoseTestDrawItem(UKochInventoryComponent& Inventory, const TCHAR* ClassPath)
+	{
+		if (UClass* ItemClass = LoadClass<AActor>(nullptr, ClassPath))
+		{
+			Inventory.AddItem(ItemClass, true);
+		}
+		else
+		{
+			UE_LOG(LogKochSimulator, Warning, TEXT("PoseTest: %s not found"), ClassPath);
+		}
+	}
 	constexpr float PoseTestTurnRate = 360.0f;    // degrees per second for the fast turn
 	constexpr float PoseTestLookRate = 150.0f;    // degrees per second for looking up and down
 	constexpr float PoseTestAutoStartDelay = 4.0f; // s after the map starts (streaming, hero spawn)
@@ -116,6 +140,11 @@ void UKochPoseTestSubsystem::Start()
 		return;
 	}
 	Hero = Character;
+	// the guards answer the fire stage; the poses, not the fight, are under test (the -game run exits after)
+	if (IConsoleVariable* God = IConsoleManager::Get().FindConsoleVariable(TEXT("koch.God")))
+	{
+		God->Set(1, ECVF_SetByCode);
+	}
 	Folder = FPaths::ProjectSavedDir() / TEXT("PoseTest");
 	Summary.Reset();
 	Summary.Add(TEXT("stage,aim_deg,sight_deg,hand_r_cm,hand_l_cm,gun_pop_cm,cam_pop_cm,finger_cuts,frames"));
@@ -164,6 +193,12 @@ void UKochPoseTestSubsystem::EnterStage()
 	case EPoseStage::Fire:     if (Weapon) { Weapon->StartFiring(); } break;
 	case EPoseStage::Reload:   Inventory->Reload(); break;
 	case EPoseStage::Holster:  Inventory->ToggleHolster(); break;
+	case EPoseStage::Knife:    PoseTestDrawItem(*Inventory, PoseTestKnifeClass); break;
+	case EPoseStage::Spray:    PoseTestDrawItem(*Inventory, PoseTestSprayClass); break;
+	case EPoseStage::Stab:
+	case EPoseStage::Spraying: Inventory->StartUse(); break;
+	case EPoseStage::GunThrow:
+	case EPoseStage::Throw:    Inventory->Throw(false); break;
 	default: break;
 	}
 }
@@ -189,6 +224,8 @@ void UKochPoseTestSubsystem::LeaveStage()
 	case EPoseStage::Aim:    if (Stance) { Stance->StopAim(); } break;
 	case EPoseStage::Sprint: if (Stance) { Stance->StopSprint(); } break;
 	case EPoseStage::Fire:   if (Weapon) { Weapon->StopFiring(); } break;
+	case EPoseStage::Stab:
+	case EPoseStage::Spraying: if (Character->GetInventory()) { Character->GetInventory()->StopUse(); } break;
 	default: break;
 	}
 }
@@ -300,6 +337,16 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
 	const UKochTrueFirstPersonComponent* TrueFp = Character.FindComponentByClass<UKochTrueFirstPersonComponent>();
 	const USceneComponent* Pivot = TrueFp ? TrueFp->GetWeaponPivot() : nullptr;
+	// knife / spray: "hand R" is the item arms' hand off the item's grip
+	const USkeletalMeshComponent* ItemArms = TrueFp ? TrueFp->GetItemArms() : nullptr;
+	if (ItemArms && ItemArms->IsVisible())
+	{
+		if (const UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
+		{
+			Stats.HandRight = FMath::Max(Stats.HandRight, ItemAnim->GetHandError());
+			Stats.HandLeft = FMath::Max(Stats.HandLeft, ItemAnim->GetLeftHandError());
+		}
+	}
 	if (Gun && Pivot && Gun->GetAttachParent() == Pivot)
 	{
 		// the gun as it will be rendered this frame
@@ -459,6 +506,26 @@ void UKochPoseTestSubsystem::LogShotState(AShooterCharacter& Character, const FS
 		Pivot ? *Pivot->GetRelativeLocation().ToCompactString() : TEXT("-"), Pivot ? *Pivot->GetRelativeRotation().ToCompactString() : TEXT("-"),
 		Gun ? *Gun->GetRelativeLocation().ToCompactString() : TEXT("-"), Gun ? *Gun->GetRelativeRotation().ToCompactString() : TEXT("-"),
 		Character.bIsCrouched ? 1 : 0, Character.GetControlRotation().Pitch);
+
+	// knife / spray / throw arms in camera space (cm): shoulders and hands, the item errors
+	const USkeletalMeshComponent* ItemArms = TrueFp ? TrueFp->GetItemArms() : nullptr;
+	const USceneComponent* ArmsCamera = ItemArms ? ItemArms->GetAttachParent() : nullptr;
+	if (ItemArms && ArmsCamera && ItemArms->IsVisible())
+	{
+		const FTransform& ToCamera = ArmsCamera->GetComponentTransform();
+		auto InCamera = [&](const TCHAR* Bone) { return ToCamera.InverseTransformPosition(ItemArms->GetSocketLocation(Bone)).ToCompactString(); };
+		const UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance());
+		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: item arms shoulder L %s R %s, hand L %s R %s, errors L %.1f R %.1f cm"), *Shot,
+			*InCamera(TEXT("upperarm_l")), *InCamera(TEXT("upperarm_r")), *InCamera(TEXT("hand_l")), *InCamera(TEXT("hand_r")),
+			ItemAnim ? ItemAnim->GetLeftHandError() : -1.0f, ItemAnim ? ItemAnim->GetHandError() : -1.0f);
+		if (const UStaticMeshComponent* Grenade = TrueFp->GetThrowGrenade())
+		{
+			UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: grenade %s at %s scale %s, %.1f cm from hand L, throw time %.3f s"), *Shot,
+				Grenade->IsVisible() ? TEXT("shown") : TEXT("hidden"), *ToCamera.InverseTransformPosition(Grenade->GetComponentLocation()).ToCompactString(),
+				*Grenade->GetComponentScale().ToCompactString(), FVector::Dist(Grenade->GetComponentLocation(), ItemArms->GetSocketLocation(TEXT("hand_l"))),
+				Character.GetInventory()->GetThrowTime());
+		}
+	}
 
 	// support hand in view space (X ahead, Y right, Z up): fingers (wrist -> middle knuckle) and palm normal
 	const USkeletalMeshComponent* Body = Character.GetMesh();

@@ -1,7 +1,7 @@
 // Playtest aid (R4 -> everyone), owned by the player controllers: LMB drops a review mark where the crosshair hits,
 // RMB removes the last one. Marks (location, normal, hit actor) are saved to Saved/QA/review_marks.json after every
 // change and reloaded on start, so fixes can be made later in the editor. Drawn as persistent debug shapes
-// (Development builds only).
+// (Development builds only). Off in normal play: "koch.ReviewMarks 1" turns it on (the saved marks load then).
 
 #pragma once
 
@@ -41,7 +41,10 @@ private:
 		FString Actor;
 	};
 	TArray<FReviewMark> Marks;
+	bool bLoaded = false;
 
+	/** koch.ReviewMarks is on; loads the saved marks the first time (so a later save keeps them). */
+	bool IsEnabled();
 	void Save() const;
 	void Load();
 	void Redraw() const;

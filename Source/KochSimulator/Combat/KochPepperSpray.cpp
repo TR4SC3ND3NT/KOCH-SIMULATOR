@@ -27,6 +27,8 @@ AKochPepperSpray::AKochPepperSpray()
 	EquipTime = 0.3f;
 	// can upright in the fist, nozzle forward
 	RestOffset = FTransform(FRotator(0.0, -6.0, 0.0), FVector(32.0, 12.0, -14.0));
+	// fist round the can's body like a pistol grip: wrist behind, index finger just under the shoulder (body z -5..5 cm)
+	HandGrip = FTransform(FQuat::Identity, FVector(0.0, 0.0, 1.5));
 }
 
 void AKochPepperSpray::BeginPlay()

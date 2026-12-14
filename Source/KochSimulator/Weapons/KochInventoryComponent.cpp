@@ -397,21 +397,53 @@ int32 UKochInventoryComponent::AddThrowables(bool bFlashbang, int32 Count)
 
 bool UKochInventoryComponent::Throw(bool bFlashbang)
 {
-	const TSubclassOf<AKochThrowable> Class = bFlashbang ? FlashbangClass : FragClass;
-	int32& Carried = bFlashbang ? Flashbangs : Frags;
+	const int32 Carried = bFlashbang ? Flashbangs : Frags;
 	UWorld* World = GetWorld();
-	const APlayerController* Player = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
-	if (!Class || Carried <= 0 || !World || !Player || Character->IsDead() || World->GetTimeSeconds() - LastThrowTime < ThrowCooldown)
+	if (!GetThrowableClass(bFlashbang) || (!bUnlimitedThrowables && Carried <= 0) || !World || !Character || Character->IsDead()
+		|| GetThrowTime() >= 0.0f || World->GetTimeSeconds() - LastThrowTime < ThrowCooldown)
 	{
 		return false;
 	}
 
-	// off-hand quick throw: from just below and right of the eyes, along the view, with the body's own speed added
+	bThrowFlashbang = bFlashbang;
+	ThrowStartTime = World->GetTimeSeconds();
+	LastThrowTime = ThrowStartTime;
+	World->GetTimerManager().SetTimer(ThrowTimer, this, &UKochInventoryComponent::ReleaseThrow, ThrowWindup, false);
+	if (ThrowSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, ThrowSound, Character->GetPawnViewLocation());
+	}
+
+	// the gun hand dips while the other hand throws
+	if (UKochViewMotionComponent* ViewMotion = Character->FindComponentByClass<UKochViewMotionComponent>())
+	{
+		ViewMotion->AddHandlingJolt(FVector(0.0, 2.0, -4.0));
+	}
+	return true;
+}
+
+float UKochInventoryComponent::GetThrowTime() const
+{
+	const UWorld* World = GetWorld();
+	const double Since = World ? World->GetTimeSeconds() - ThrowStartTime : -1.0;
+	return Since >= 0.0 && Since <= ThrowWindup + ThrowRecover ? static_cast<float>(Since) : -1.0f;
+}
+
+void UKochInventoryComponent::ReleaseThrow()
+{
+	const TSubclassOf<AKochThrowable> Class = GetThrowableClass(bThrowFlashbang);
+	UWorld* World = GetWorld();
+	const APlayerController* Player = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!Class || !World || !Player || Character->IsDead())
+	{
+		return;
+	}
+
+	// leaves the throwing hand (where the first-person arms let go), along the view, with the body's own speed added
 	FVector Eyes;
 	FRotator View;
 	Player->GetPlayerViewPoint(Eyes, View);
-	const FRotationMatrix Axes(View);
-	FVector Start = Eyes + Axes.GetUnitAxis(EAxis::X) * 35.0f + Axes.GetUnitAxis(EAxis::Y) * 12.0f - Axes.GetUnitAxis(EAxis::Z) * 12.0f;
+	FVector Start = Eyes + View.RotateVector(ThrowReleaseOffset);
 
 	// face against a wall: release at the eyes instead of inside the wall
 	FHitResult Blocked;
@@ -427,24 +459,16 @@ bool UKochInventoryComponent::Throw(bool bFlashbang)
 	AKochThrowable* Thrown = World->SpawnActor<AKochThrowable>(Class, Start, View, Params);
 	if (!Thrown)
 	{
-		return false;
+		return;
 	}
 	Thrown->Launch(View.Vector() * ThrowSpeed + FVector(0.0, 0.0, ThrowLift) + Character->GetVelocity());
 
-	--Carried;
-	LastThrowTime = World->GetTimeSeconds();
-	if (ThrowSound)
+	if (!bUnlimitedThrowables)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, ThrowSound, Start);
-	}
-
-	// the gun hand dips while the other hand throws
-	if (UKochViewMotionComponent* ViewMotion = Character->FindComponentByClass<UKochViewMotionComponent>())
-	{
-		ViewMotion->AddHandlingJolt(FVector(0.0, 2.0, -4.0));
+		int32& Carried = bThrowFlashbang ? Flashbangs : Frags;
+		Carried = FMath::Max(Carried - 1, 0);
 	}
 	OnInventoryChanged.Broadcast();
-	return true;
 }
 
 AShooterWeapon* UKochInventoryComponent::GetHeldWeapon() const
