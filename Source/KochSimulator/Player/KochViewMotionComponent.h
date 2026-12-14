@@ -145,10 +145,10 @@ protected:
 
 	/** While the magazine is changed: brought in, tilted up and rolled so the magazine well faces the left hand. */
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FVector ReloadSight = FVector(26.0, 5.0, -14.0);
+	FVector ReloadSight = FVector(30.0, 3.0, -5.0);
 
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FRotator ReloadRotation = FRotator(10.0, 12.0, 38.0);
+	FRotator ReloadRotation = FRotator(18.0, 10.0, 40.0);
 
 	/** Where a drawn gun comes up from (sight position, rotation) and how long the raise takes (s). */
 	UPROPERTY(EditAnywhere, Category="Hold")

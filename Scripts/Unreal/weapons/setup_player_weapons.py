@@ -877,9 +877,16 @@ def feel_pass(rifle):
     # left hand on the handguard (gun mesh space: +Y to the muzzle, -X the gun's right, Z up), measured from the model:
     # where the left knuckles sit, under the right edge of the handguard; the hand's angle comes from the clip
     grip = ak.get_editor_property("grip")
-    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 27.0, -2.2)))
+    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 30.0, -2.2)))
     # right middle knuckle at the front of the pistol grip, on its right side (the template rifle's hold is elsewhere)
     grip.set_editor_property("right_knuckle", unreal.Vector(-2.0, -6.0, -7.0))
+    # finger wrap cylinders measured from the model's vertices: handguard (r 2.1) along the bore, pistol grip (r 1.5)
+    # raked back about 16 degrees
+    grip.set_editor_property("handguard_centre", unreal.Vector(0.0, 30.0, -0.2))
+    grip.set_editor_property("handguard_radius", 2.1)
+    grip.set_editor_property("pistol_grip_centre", unreal.Vector(0.0, -6.9, -9.3))
+    grip.set_editor_property("pistol_grip_axis", unreal.Vector(0.0, -0.28, -0.96))
+    grip.set_editor_property("pistol_grip_radius", 1.5)
     ak.set_editor_property("grip", grip)
     ak.set_editor_property("recoil", recoil_spec(0.75, 0.3, 0.6, 0.1, 10.0, 1.15, 0.3, 2.8, 5.0))
     ak.set_editor_property("view_kick", 1.6)

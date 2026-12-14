@@ -146,6 +146,23 @@ struct FKochWeaponGrip
 	 *  hand keeps the clip's hold from HandSockets. The hand's angle comes from UKochPlayerAnimInstance. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
 	FVector RightKnuckle = FVector::ZeroVector;
+
+	/** Surfaces the fingers close on (true first person), gun mesh space: the handguard round the bore line and the
+	 *  pistol grip, each a cylinder (centre and axis in cm / unit vector, radius in cm). Radius 0: fingers keep the clip. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FVector HandguardCentre = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip", meta=(Units="cm"))
+	float HandguardRadius = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FVector PistolGripCentre = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FVector PistolGripAxis = FVector(0.0, 0.0, -1.0);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip", meta=(Units="cm"))
+	float PistolGripRadius = 0.0f;
 };
 
 /** Procedural first-person handling for guns without (enough) clips: the weapon dips and shifts during a reload,

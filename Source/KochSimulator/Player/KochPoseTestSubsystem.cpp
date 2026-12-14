@@ -15,6 +15,7 @@
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Camera/CameraComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -317,8 +318,11 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 			if (Body && TrueFp->GetArmIKTargets(Hold))
 			{
 				const FVector& LeftGrip = Hold.LeftGrip;
-				const FVector WantRight = (Hold.GunRelHand.Inverse() * GunWorld).GetLocation();
-				Stats.HandRight = FMath::Max(Stats.HandRight, static_cast<float>(FVector::Dist(WantRight, Body->GetSocketLocation(TEXT("hand_r")))));
+				// right: knuckle on the pistol grip when the gun has one, else the wrist where the clip's hold puts it
+				const float RightError = Hold.bRightGrip
+					? static_cast<float>(FVector::Dist(GunWorld.TransformPosition(Hold.RightGrip), Body->GetSocketLocation(TEXT("middle_01_r"))))
+					: static_cast<float>(FVector::Dist((Hold.GunRelHand.Inverse() * GunWorld).GetLocation(), Body->GetSocketLocation(TEXT("hand_r"))));
+				Stats.HandRight = FMath::Max(Stats.HandRight, RightError);
 				Stats.HandLeft = FMath::Max(Stats.HandLeft, static_cast<float>(FVector::Dist(GunWorld.TransformPosition(LeftGrip), Body->GetSocketLocation(TEXT("middle_01_l")))));
 			}
 		}
@@ -358,6 +362,22 @@ void UKochPoseTestSubsystem::LogShotState(AShooterCharacter& Character, const FS
 		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   hand L: fingers %s palm %s wrist %s gun %s (view space)"), *Fingers.ToCompactString(),
 			*Palm.ToCompactString(), *View.UnrotateVector(Wrist - Camera->GetComponentLocation()).ToCompactString(), *GunAt.ToCompactString());
 		const FTransform& GunT = Gun->GetComponentTransform();
+		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   thumbs (view space): left tip %s, right tip %s"),
+			*View.UnrotateVector(Body->GetSocketLocation(TEXT("thumb_03_l")) - Camera->GetComponentLocation()).ToCompactString(),
+			*View.UnrotateVector(Body->GetSocketLocation(TEXT("thumb_03_r")) - Camera->GetComponentLocation()).ToCompactString());
+		TInlineComponentArray<UStaticMeshComponent*> Meshes(&Character);
+		for (const UStaticMeshComponent* Mesh : Meshes)
+		{
+			if (Mesh->GetName() == TEXT("HeroWatch"))
+			{
+				const FVector Elbow = Body->GetSocketLocation(TEXT("lowerarm_l"));
+				const FVector Axis = (Wrist - Elbow).GetSafeNormal();
+				const FVector At = Mesh->GetComponentLocation();
+				UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   watch: %.1f cm up the forearm, %.1f cm off its axis, strap axis to forearm %.0f deg, visible %d"),
+					static_cast<float>((Wrist - At) | Axis), static_cast<float>(FVector::CrossProduct(At - Wrist, Axis).Size()),
+					FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FMath::Abs(Mesh->GetForwardVector() | Axis), 0.0, 1.0))), Mesh->IsVisible() ? 1 : 0);
+			}
+		}
 		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   hand R in gun space: wrist %s knuckle %s, index tip side %s"),
 			*GunT.InverseTransformPosition(Body->GetSocketLocation(TEXT("hand_r"))).ToCompactString(),
 			*GunT.InverseTransformPosition(Body->GetSocketLocation(TEXT("middle_01_r"))).ToCompactString(),

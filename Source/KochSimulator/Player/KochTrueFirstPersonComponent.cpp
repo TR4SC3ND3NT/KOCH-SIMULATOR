@@ -186,14 +186,45 @@ void UKochTrueFirstPersonComponent::AddBodyParts()
 
 	if (UStaticMesh* WatchAsset = LoadedAppearance->WatchMesh.LoadSynchronous())
 	{
-		UStaticMeshComponent* Watch = NewObject<UStaticMeshComponent>(Owner, TEXT("HeroWatch"));
+		// placed on the first animated frame (PlaceWatch): the wrist's frame is measured on the posed skeleton
+		Watch = NewObject<UStaticMeshComponent>(Owner, TEXT("HeroWatch"));
 		Watch->SetupAttachment(Body, LoadedAppearance->WatchSocket);
-		Watch->SetRelativeTransform(LoadedAppearance->WatchTransform);
 		Watch->SetStaticMesh(WatchAsset);
 		Watch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Watch->SetCastShadow(false);
+		Watch->SetVisibility(false);
 		Watch->RegisterComponent();
 	}
+}
+
+void UKochTrueFirstPersonComponent::PlaceWatch()
+{
+	static const FName HandBone(TEXT("hand_l"));
+	static const FName ElbowBone(TEXT("lowerarm_l"));
+	static const FName TwistBone(TEXT("lowerarm_twist_01_l"));
+	static const FName KnuckleBone(TEXT("middle_01_l"));
+	static const FName IndexBone(TEXT("index_01_l"));
+	static const FName PinkyBone(TEXT("pinky_01_l"));
+	bWatchPlaced = true;
+	for (const FName Bone : { HandBone, ElbowBone, KnuckleBone, IndexBone, PinkyBone })
+	{
+		if (Body->GetBoneIndex(Bone) == INDEX_NONE)
+		{
+			return; // not a MetaHuman-style hand: no watch rather than a floating one
+		}
+	}
+	// the watch mesh: strap round its X axis, dial on +Z (Scripts/Blender/make_hero_watch.py); the wrist frame: X down the
+	// forearm to the hand, Z out of the back of the hand (left palm normal = across x fingers, so the back is the opposite)
+	const FVector Wrist = Body->GetSocketLocation(HandBone);
+	const FVector Along = Wrist - Body->GetSocketLocation(ElbowBone);
+	const FVector Fingers = Body->GetSocketLocation(KnuckleBone) - Wrist;
+	const FVector Across = Body->GetSocketLocation(IndexBone) - Body->GetSocketLocation(PinkyBone);
+	const FVector Back = -FVector::CrossProduct(Across, Fingers);
+	const FTransform WristFrame(FRotationMatrix::MakeFromXZ(Along, Back).ToQuat(), Wrist);
+	Watch->SetWorldTransform(LoadedAppearance->WatchTransform * WristFrame);
+	// the distal twist bone turns with the forearm the way a watch does
+	Watch->AttachToComponent(Body, FAttachmentTransformRules::KeepWorldTransform, Body->GetBoneIndex(TwistBone) != INDEX_NONE ? TwistBone : ElbowBone);
+	Watch->SetVisibility(true);
 }
 
 void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -205,6 +236,10 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	}
 	AdoptRigAttachments();
 	UpdateHeldGun();
+	if (Watch && !bWatchPlaced)
+	{
+		PlaceWatch();
+	}
 	if (ArmRig->IsVisible())
 	{
 		ArmRig->SetVisibility(false, false); // weapon code may show the rig again on equip
@@ -288,6 +323,14 @@ bool UKochTrueFirstPersonComponent::GetArmIKTargets(FKochGunHold& Out) const
 	const UKochWeaponData* Data = Weapon->GetWeaponData();
 	Out.bRightGrip = Data && !Data->Grip.RightKnuckle.IsZero();
 	Out.RightGrip = Out.bRightGrip ? Data->Grip.RightKnuckle : FVector::ZeroVector;
+	if (Data)
+	{
+		Out.HandguardCentre = Data->Grip.HandguardCentre;
+		Out.HandguardRadius = Data->Grip.HandguardRadius;
+		Out.PistolGripCentre = Data->Grip.PistolGripCentre;
+		Out.PistolGripAxis = Data->Grip.PistolGripAxis.GetSafeNormal();
+		Out.PistolGripRadius = Data->Grip.PistolGripRadius;
+	}
 	// the camera component still has last frame's rotation here; the view this frame will use is the control rotation
 	const FTransform View(Owner->GetControlRotation(), Camera->GetComponentLocation());
 	Out.GunWorld = Gun->GetRelativeTransform() * ViewMotion->GetHoldPose() * View;

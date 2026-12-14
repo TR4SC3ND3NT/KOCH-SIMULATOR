@@ -86,7 +86,8 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Watch")
 	FName WatchSocket = TEXT("hand_l");
 
-	/** Watch relative to WatchSocket (cm, degrees): just above the left wrist. */
+	/** Watch in the measured wrist frame (cm, degrees): X along the forearm toward the hand, Z out of the back of the
+	 *  wrist; e.g. X -4 = four centimetres up the forearm from the wrist joint. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Watch")
 	FTransform WatchTransform;
 

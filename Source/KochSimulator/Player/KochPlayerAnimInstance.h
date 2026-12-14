@@ -40,6 +40,13 @@ struct FKochArmIK
 	FVector RightPalm = FVector::LeftVector;
 	bool bRightGrip = false;
 	float Alpha = 0.0f;
+	/** Finger wrap cylinders in component space (radius 0 = off) and how much the wrap applies (follows LeftGripAlpha). */
+	FVector LeftWrapCentre = FVector::ZeroVector;
+	FVector LeftWrapAxis = FVector::ForwardVector;
+	float LeftWrapRadius = 0.0f;
+	FVector RightWrapCentre = FVector::ZeroVector;
+	FVector RightWrapAxis = FVector::DownVector;
+	float RightWrapRadius = 0.0f;
 };
 
 USTRUCT()
@@ -58,6 +65,9 @@ protected:
 
 private:
 	void ApplyArmIK(FPoseContext& Output) const;
+
+	/** Closes each finger of a hand on a cylinder (after the arm IK): see WrapFinger in the .cpp. */
+	void WrapFingers(FPoseContext& Output) const;
 };
 class UAnimSequenceBase;
 
@@ -128,8 +138,8 @@ public:
 		FVector4(0.00f,   0.0f,   0.0f,   0.0f),
 		FVector4(0.12f, -13.0f,   0.0f,  -9.0f),
 		FVector4(0.22f, -13.0f,   0.0f, -11.0f),
-		FVector4(0.38f, -22.0f, -10.0f, -38.0f),
-		FVector4(0.58f, -22.0f, -10.0f, -38.0f),
+		FVector4(0.38f, -20.0f,  -8.0f, -24.0f),
+		FVector4(0.58f, -20.0f,  -8.0f, -24.0f),
 		FVector4(0.74f, -13.0f,   0.0f, -12.0f),
 		FVector4(0.82f, -13.0f,   0.0f,  -8.0f),
 		FVector4(0.96f,   0.0f,   0.0f,   0.0f) };

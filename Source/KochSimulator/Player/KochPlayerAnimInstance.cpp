@@ -71,6 +71,102 @@ namespace
 	}
 }
 
+namespace
+{
+	constexpr float FingerThickness = 0.8f;      // cm added to a wrap cylinder's radius (half a finger)
+	constexpr float FingerOpen = -35.0f;         // degrees the knuckle may open from the clip's curl before closing
+	constexpr float FingerClose = 100.0f;        // degrees each joint may flex at most
+	constexpr float FingerStep = 5.0f;           // degrees per search step before bisection
+
+	/** Closes one finger on a cylinder the way a grip does: the knuckle flexes until the finger first touches, then the
+	 *  middle joint until the rest touches, then the last joint. Points tested: joints, segment middles and the tip
+	 *  (no tip bone: the last segment is taken as 0.85 of the middle one). A finger already inside is left as it is. */
+	void WrapFinger(FCSPose<FCompactPose>& Pose, const FCompactPoseBoneIndex Joints[3], const FVector& Palm,
+		const FVector& Centre, const FVector& Axis, float Radius, TArray<FBoneTransform, TInlineAllocator<32>>& Out)
+	{
+		FTransform T[3] = { Pose.GetComponentSpaceTransform(Joints[0]), Pose.GetComponentSpaceTransform(Joints[1]), Pose.GetComponentSpaceTransform(Joints[2]) };
+		FVector P[4] = { T[0].GetLocation(), T[1].GetLocation(), T[2].GetLocation(), FVector::ZeroVector };
+		P[3] = P[2] + (P[2] - P[1]) * 0.85;
+		const FVector CurlAxis = FVector::CrossProduct((P[1] - P[0]).GetSafeNormal(), Palm).GetSafeNormal();
+		if (CurlAxis.IsNearlyZero())
+		{
+			return;
+		}
+		const double Reach = Radius + FingerThickness;
+		auto Inside = [&](const FVector& Q) { return FVector::CrossProduct(Q - Centre, Axis).SizeSquared() < Reach * Reach; };
+		// does flexing joint K by Degrees put any point beyond it into the cylinder?
+		auto Touches = [&](int32 K, float Degrees)
+		{
+			const FQuat Turn(CurlAxis, FMath::DegreesToRadians(Degrees));
+			FVector Prev = P[K];
+			for (int32 I = K + 1; I < 4; ++I)
+			{
+				const FVector Q = P[K] + Turn.RotateVector(P[I] - P[K]);
+				if (Inside(Q) || Inside((Q + Prev) * 0.5))
+				{
+					return true;
+				}
+				Prev = Q;
+			}
+			return false;
+		};
+
+		bool bChanged = false;
+		for (int32 K = 0; K < 3; ++K)
+		{
+			const float Start = K == 0 ? FingerOpen : 0.0f;
+			if (Touches(K, Start))
+			{
+				continue; // already against (or in) the surface from here on
+			}
+			float Open = Start;
+			float Closed = Start;
+			bool bContact = false;
+			for (float Degrees = Start + FingerStep; Degrees <= FingerClose; Degrees += FingerStep)
+			{
+				if (Touches(K, Degrees))
+				{
+					Closed = Degrees;
+					bContact = true;
+					break;
+				}
+				Open = Degrees;
+			}
+			if (!bContact)
+			{
+				if (K == 0)
+				{
+					return; // the finger does not reach the gun at all: the clip's pose stays
+				}
+				continue;
+			}
+			for (int32 Step = 0; Step < 6; ++Step)
+			{
+				const float Mid = (Open + Closed) * 0.5f;
+				(Touches(K, Mid) ? Closed : Open) = Mid;
+			}
+			const FQuat Turn(CurlAxis, FMath::DegreesToRadians(Open));
+			for (int32 I = K + 1; I < 4; ++I)
+			{
+				P[I] = P[K] + Turn.RotateVector(P[I] - P[K]);
+			}
+			for (int32 I = K; I < 3; ++I)
+			{
+				T[I].SetRotation((Turn * T[I].GetRotation()).GetNormalized());
+				T[I].SetLocation(P[I]);
+			}
+			bChanged = true;
+		}
+		if (bChanged)
+		{
+			for (int32 I = 0; I < 3; ++I)
+			{
+				Out.Emplace(Joints[I], T[I]);
+			}
+		}
+	}
+}
+
 bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	if (InRootNode != GetRootNode() || ArmIK.Alpha <= 0.0f)
@@ -79,7 +175,58 @@ bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnim
 	}
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	ApplyArmIK(Output);
+	if (ArmIK.LeftWrapRadius > 0.0f || ArmIK.RightWrapRadius > 0.0f)
+	{
+		WrapFingers(Output);
+	}
 	return true;
+}
+
+void FKochPlayerAnimInstanceProxy::WrapFingers(FPoseContext& Output) const
+{
+	// the thumb opposes the fingers (another curl axis): it keeps the clip's pose
+	static const TCHAR* Fingers[] = { TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	TArray<FBoneTransform, TInlineAllocator<32>> Curled;
+
+	auto WrapHand = [&](const TCHAR* Side, bool bLeft, const FVector& Centre, const FVector& Axis, float Radius)
+	{
+		if (Radius <= 0.0f)
+		{
+			return;
+		}
+		auto Bone = [&](const TCHAR* Finger, int32 Joint) { return ArmIKBone(Bones, FName(*FString::Printf(TEXT("%s_0%d_%s"), Finger, Joint, Side))); };
+		const FCompactPoseBoneIndex Hand = ArmIKBone(Bones, FName(*FString::Printf(TEXT("hand_%s"), Side)));
+		const FCompactPoseBoneIndex Middle = Bone(TEXT("middle"), 1);
+		const FCompactPoseBoneIndex Index = Bone(TEXT("index"), 1);
+		const FCompactPoseBoneIndex Pinky = Bone(TEXT("pinky"), 1);
+		if (Hand == INDEX_NONE || Middle == INDEX_NONE || Index == INDEX_NONE || Pinky == INDEX_NONE)
+		{
+			return;
+		}
+		const FVector Along = Pose.GetComponentSpaceTransform(Middle).GetLocation() - Pose.GetComponentSpaceTransform(Hand).GetLocation();
+		const FVector Across = Pose.GetComponentSpaceTransform(Index).GetLocation() - Pose.GetComponentSpaceTransform(Pinky).GetLocation();
+		const FVector Palm = (bLeft ? FVector::CrossProduct(Across, Along) : FVector::CrossProduct(Along, Across)).GetSafeNormal();
+		for (const TCHAR* Finger : Fingers)
+		{
+			const FCompactPoseBoneIndex Joints[3] = { Bone(Finger, 1), Bone(Finger, 2), Bone(Finger, 3) };
+			if (Joints[0] != INDEX_NONE && Joints[1] != INDEX_NONE && Joints[2] != INDEX_NONE)
+			{
+				WrapFinger(Pose, Joints, Palm, Centre, Axis, Radius, Curled);
+			}
+		}
+	};
+	WrapHand(TEXT("l"), true, ArmIK.LeftWrapCentre, ArmIK.LeftWrapAxis, ArmIK.LeftWrapRadius * ArmIK.LeftGripAlpha);
+	WrapHand(TEXT("r"), false, ArmIK.RightWrapCentre, ArmIK.RightWrapAxis, ArmIK.RightWrapRadius);
+	if (Curled.IsEmpty())
+	{
+		return;
+	}
+	Curled.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Curled, ArmIK.Alpha);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 }
 
 void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
@@ -220,6 +367,12 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 	ArmIK.RightGrip = Hold.RightGrip;
 	ArmIK.RightFingers = GunAxes(RightFingerDirection);
 	ArmIK.RightPalm = GunAxes(RightPalmDirection);
+	ArmIK.LeftWrapRadius = Hold.HandguardRadius;
+	ArmIK.LeftWrapCentre = ArmIK.GunCS.TransformPosition(Hold.HandguardCentre);
+	ArmIK.LeftWrapAxis = GunForward;
+	ArmIK.RightWrapRadius = Hold.PistolGripRadius;
+	ArmIK.RightWrapCentre = ArmIK.GunCS.TransformPosition(Hold.PistolGripCentre);
+	ArmIK.RightWrapAxis = ArmIK.GunCS.TransformVectorNoScale(Hold.PistolGripAxis).GetSafeNormal();
 
 	// elbows down, out to the side and a little back, in the body's component space
 	const FRotator Facing(0.0, Pawn->GetControlRotation().Yaw, 0.0);

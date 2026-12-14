@@ -41,9 +41,16 @@ struct FKochGunHold
 	/** Right hand's knuckle on the pistol grip (gun space, cm), when the weapon data gives one. */
 	FVector RightGrip = FVector::ZeroVector;
 	bool bRightGrip = false;
+	/** Finger wrap cylinders, gun space (see FKochWeaponGrip): handguard along the bore, pistol grip on its own axis. */
+	FVector HandguardCentre = FVector::ZeroVector;
+	float HandguardRadius = 0.0f;
+	FVector PistolGripCentre = FVector::ZeroVector;
+	FVector PistolGripAxis = FVector::DownVector;
+	float PistolGripRadius = 0.0f;
 };
 class USceneComponent;
 class USkeletalMeshComponent;
+class UStaticMeshComponent;
 
 UCLASS(ClassGroup = (Koch), meta = (BlueprintSpawnableComponent))
 class KOCHSIMULATOR_API UKochTrueFirstPersonComponent : public UActorComponent
@@ -99,6 +106,9 @@ private:
 	/** Moves a newly drawn gun from the hand socket onto WeaponPivot, and back when it leaves the hand. */
 	void UpdateHeldGun();
 
+	/** Fits the wristwatch to the posed left forearm (once, on the first animated frame) and pins it to the twist bone. */
+	void PlaceWatch();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UKochHeroAppearance> LoadedAppearance;
 
@@ -136,6 +146,10 @@ private:
 	FVector SlowEye = FVector::ZeroVector;
 	FVector FastEye = FVector::ZeroVector;
 	bool bHasEye = false;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMeshComponent> Watch;
+	bool bWatchPlaced = false;
 
 	/** Filtered height of the capsule's base the eye is placed from (cm, world). */
 	double BaseZ = 0.0;
