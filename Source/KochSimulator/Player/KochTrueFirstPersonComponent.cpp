@@ -357,6 +357,13 @@ void UKochTrueFirstPersonComponent::HandleRigMontageStarted(UAnimMontage* Montag
 	{
 		return;
 	}
+	// a gun on the camera pivot is drawn and holstered by the pivot (UKochViewMotionComponent) with both hands on it:
+	// the clip's reach for the guitar case would pull the arms off the gun
+	if (ViewMotion && Inventory && Inventory->GetHeldWeapon() && CVarKochWeaponHold.GetValueOnGameThread() != 0
+		&& (Inventory->GetHandsState() == EKochHandsState::Drawing || Inventory->GetHandsState() == EKochHandsState::Holstering))
+	{
+		return;
+	}
 	const float Rate = RigAnim->Montage_GetPlayRate(Montage);
 	const float SourceSeconds = Montage->GetPlayLength() / FMath::Max(Montage->RateScale, UE_KINDA_SMALL_NUMBER);
 

@@ -8,6 +8,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Controller.h"
 #include "ShooterWeapon.h"
+#include "Weapons/KochInventoryComponent.h"
 
 UKochViewMotionComponent::UKochViewMotionComponent()
 {
@@ -27,6 +28,7 @@ void UKochViewMotionComponent::BeginPlay()
 
 	Camera = Character->FindComponentByClass<UCameraComponent>();
 	Stance = Character->FindComponentByClass<UKochStanceComponent>();
+	Inventory = Character->FindComponentByClass<UKochInventoryComponent>();
 	if (Camera)
 	{
 		RestLocation = Camera->GetRelativeLocation();
@@ -65,7 +67,13 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 void UKochViewMotionComponent::SetHoldPivot(USceneComponent* Pivot)
 {
 	HoldPivot = Pivot;
-	HoldPose = FTransform::Identity;
+	// parked at the low draw pose: a gun put on the pivot before the first tick must not appear at the eye
+	HoldPose = FTransform(DrawRotation, DrawSight);
+	DrawAlpha = 0.0f;
+	if (HoldPivot)
+	{
+		HoldPivot->SetRelativeTransform(HoldPose);
+	}
 }
 
 void UKochViewMotionComponent::SetHandlingOffset(const FVector& OffsetCm, float Frequency)
@@ -203,7 +211,10 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 void UKochViewMotionComponent::UpdateHoldPivot(float DeltaTime, float AimAlpha, float Loose, const FVector& MotionOffset)
 {
 	const bool bHasWeapon = CurrentWeapon != nullptr;
-	DrawAlpha = bHasWeapon ? FMath::Min(1.0f, DrawAlpha + DeltaTime / DrawTime) : 0.0f;
+	// the raise takes the weapon's own draw time; holstering lowers it out of view over the holster time
+	const bool bLowering = bHasWeapon && Inventory && Inventory->GetHandsState() == EKochHandsState::Holstering;
+	const float Seconds = FMath::Max(bHasWeapon ? (bLowering ? CurrentWeapon->GetHolsterTime() : CurrentWeapon->GetDrawTime()) : DrawTime, DrawTime);
+	DrawAlpha = bHasWeapon ? FMath::Clamp(DrawAlpha + DeltaTime / Seconds * (bLowering ? -1.0f : 1.0f), 0.0f, 1.0f) : 0.0f;
 	ReloadAlpha = FMath::FInterpTo(ReloadAlpha, bHasWeapon && CurrentWeapon->IsReloading() ? 1.0f : 0.0f, DeltaTime, 7.0f);
 
 	// base pose: hip -> aimed, then sprint carry (not while aiming), reload tilt, and the draw raise on top

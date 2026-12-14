@@ -19,6 +19,7 @@ class ACharacter;
 class AShooterWeapon;
 class UCameraComponent;
 class UKochStanceComponent;
+class UKochInventoryComponent;
 class USceneComponent;
 struct FHitResult;
 
@@ -150,12 +151,13 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Hold")
 	FRotator ReloadRotation = FRotator(18.0, 10.0, 40.0);
 
-	/** Where a drawn gun comes up from (sight position, rotation) and how long the raise takes (s). */
+	/** Where a drawn gun comes up from and a holstered one goes down to (sight position, rotation), and the shortest
+	 *  raise or lowering (s); the weapon's draw and holster times are used when longer. */
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FVector DrawSight = FVector(14.0, 12.0, -42.0);
+	FVector DrawSight = FVector(22.0, 10.0, -30.0);
 
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FRotator DrawRotation = FRotator(-55.0, 15.0, -20.0);
+	FRotator DrawRotation = FRotator(-45.0, 12.0, -15.0);
 
 	UPROPERTY(EditAnywhere, Category="Hold", meta=(ClampMin=0.05, Units="s"))
 	float DrawTime = 0.35f;
@@ -187,6 +189,9 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UKochStanceComponent> Stance;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UKochInventoryComponent> Inventory;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AShooterWeapon> CurrentWeapon;

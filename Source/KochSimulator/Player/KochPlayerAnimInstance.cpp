@@ -40,6 +40,8 @@ namespace
 
 	constexpr double ArmIKPoleDistance = 10.0;     // cm the right elbow hint is pushed down and out from the clip's elbow
 	constexpr double ArmIKLeftPoleDistance = 40.0; // cm the left elbow hint sits below and outside the arm's midpoint
+	constexpr double ArmIKStretchStart = 0.97;     // the arm may stretch from 97% of its length...
+	constexpr double ArmIKStretchMax = 1.04;       // ...to 4% longer (unseen) before the hand stops short of the gun
 
 	FCompactPoseBoneIndex ArmIKBone(const FBoneContainer& Bones, const FName Name)
 	{
@@ -56,7 +58,7 @@ namespace
 		FTransform LowerT = Pose.GetComponentSpaceTransform(Lower);
 		FTransform HandT = Pose.GetComponentSpaceTransform(Hand);
 		const FQuat ClipHandInForearm = LowerT.GetRotation().Inverse() * HandT.GetRotation();
-		AnimationCore::SolveTwoBoneIK(UpperT, LowerT, HandT, JointTarget, Target.GetLocation(), false, 1.0, 1.0);
+		AnimationCore::SolveTwoBoneIK(UpperT, LowerT, HandT, JointTarget, Target.GetLocation(), true, ArmIKStretchStart, ArmIKStretchMax);
 
 		// roll about the forearm that would give back the clip's twist: Target = Roll * Forearm * ClipHandInForearm
 		const FQuat Roll = Target.GetRotation() * (LowerT.GetRotation() * ClipHandInForearm).Inverse();

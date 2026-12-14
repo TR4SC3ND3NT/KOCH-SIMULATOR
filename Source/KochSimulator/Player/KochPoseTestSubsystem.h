@@ -43,6 +43,7 @@ private:
 		float HandLeft = 0.0f;     // left knuckles from the gun's left-hand grip (cm)
 		float GunPop = 0.0f;       // gun jump relative to the view in one frame (cm)
 		float CameraPop = 0.0f;    // camera jump relative to the capsule beyond its smooth motion (cm)
+		int32 FingerCuts = 0;      // finger segments crossing the gun model's surface (most in one frame)
 		int32 Frames = 0;
 	};
 
@@ -51,6 +52,9 @@ private:
 	void Measure(AShooterCharacter& Hero);
 	/** One log line per screenshot: where the gun hangs, the pivot pose, stance (for reading the sheet). */
 	void LogShotState(AShooterCharacter& Hero, const FString& Shot) const;
+
+	/** Finger segments (palm to tip, both hands) that cross the visible gun model's triangles; names in OutNames if given. */
+	static int32 CountFingerCuts(const AShooterCharacter& Hero, FString* OutNames);
 	void Finish(const TCHAR* Reason);
 
 	TWeakObjectPtr<AShooterCharacter> Hero;

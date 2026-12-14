@@ -16,6 +16,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "StaticMeshResources.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
@@ -116,7 +118,7 @@ void UKochPoseTestSubsystem::Start()
 	Hero = Character;
 	Folder = FPaths::ProjectSavedDir() / TEXT("PoseTest");
 	Summary.Reset();
-	Summary.Add(TEXT("stage,aim_deg,sight_deg,hand_r_cm,hand_l_cm,gun_pop_cm,cam_pop_cm,frames"));
+	Summary.Add(TEXT("stage,aim_deg,sight_deg,hand_r_cm,hand_l_cm,gun_pop_cm,cam_pop_cm,finger_cuts,frames"));
 	StageIndex = 0;
 	bRunning = true;
 	EnterStage();
@@ -169,11 +171,11 @@ void UKochPoseTestSubsystem::EnterStage()
 void UKochPoseTestSubsystem::LeaveStage()
 {
 	const FPoseStage& Row = PoseStages[StageIndex];
-	const FString Line = FString::Printf(TEXT("%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d"), Row.Name,
-		Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop, Stats.Frames);
+	const FString Line = FString::Printf(TEXT("%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d,%d"), Row.Name,
+		Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop, Stats.FingerCuts, Stats.Frames);
 	Summary.Add(Line);
-	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest %-8s aim %5.2f deg | sight %5.2f deg | hand R %5.2f cm, L %5.2f cm | pop gun %5.2f cm, cam %5.2f cm"),
-		Row.Name, Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop);
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest %-8s aim %5.2f deg | sight %5.2f deg | hand R %5.2f cm, L %5.2f cm | pop gun %5.2f cm, cam %5.2f cm | finger cuts %d"),
+		Row.Name, Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop, Stats.FingerCuts);
 
 	AShooterCharacter* Character = Hero.Get();
 	if (!Character)
@@ -323,6 +325,7 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 					? static_cast<float>(FVector::Dist(GunWorld.TransformPosition(Hold.RightGrip), Body->GetSocketLocation(TEXT("middle_01_r"))))
 					: static_cast<float>(FVector::Dist((Hold.GunRelHand.Inverse() * GunWorld).GetLocation(), Body->GetSocketLocation(TEXT("hand_r"))));
 				Stats.HandRight = FMath::Max(Stats.HandRight, RightError);
+				Stats.FingerCuts = FMath::Max(Stats.FingerCuts, CountFingerCuts(Character, nullptr));
 				Stats.HandLeft = FMath::Max(Stats.HandLeft, static_cast<float>(FVector::Dist(GunWorld.TransformPosition(LeftGrip), Body->GetSocketLocation(TEXT("middle_01_l")))));
 			}
 		}
@@ -335,8 +338,112 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 	bHasLast = true;
 }
 
+int32 UKochPoseTestSubsystem::CountFingerCuts(const AShooterCharacter& Character, FString* OutNames)
+{
+	const AShooterWeapon* Weapon = Character.GetInventory()->GetHeldWeapon();
+	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
+	const USkeletalMeshComponent* Body = Character.GetMesh();
+	if (!Gun || !Body)
+	{
+		return 0;
+	}
+	// the visible model(s) on the gun mesh, tested against their own triangles (LOD0 render data, read on the CPU):
+	// the models have no collision, and this works the same for every gun
+	struct FModelTriangles
+	{
+		FTransform ToLocal;
+		const FStaticMeshLODResources* Lod = nullptr;
+	};
+	TArray<FModelTriangles, TInlineAllocator<4>> Models;
+	for (USceneComponent* Child : Gun->GetAttachChildren())
+	{
+		const UStaticMeshComponent* Model = Cast<UStaticMeshComponent>(Child);
+		const UStaticMesh* Mesh = Model && Model->IsVisible() ? Model->GetStaticMesh() : nullptr;
+		const FStaticMeshRenderData* Render = Mesh ? Mesh->GetRenderData() : nullptr;
+		if (Render && Render->LODResources.Num() > 0 && Render->LODResources[0].IndexBuffer.GetNumIndices() > 0)
+		{
+			Models.Add({ Model->GetComponentTransform(), &Render->LODResources[0] });
+		}
+	}
+	auto Crosses = [&](const FVector& A, const FVector& B)
+	{
+		for (const FModelTriangles& Model : Models)
+		{
+			const FVector LocalA = Model.ToLocal.InverseTransformPosition(A);
+			const FVector LocalB = Model.ToLocal.InverseTransformPosition(B);
+			const FBox Segment = FBox(LocalA.ComponentMin(LocalB), LocalA.ComponentMax(LocalB));
+			const FPositionVertexBuffer& Positions = Model.Lod->VertexBuffers.PositionVertexBuffer;
+			const FIndexArrayView Indices = Model.Lod->IndexBuffer.GetArrayView();
+			for (int32 I = 0; I + 2 < Indices.Num(); I += 3)
+			{
+				const FVector P0(Positions.VertexPosition(Indices[I]));
+				const FVector P1(Positions.VertexPosition(Indices[I + 1]));
+				const FVector P2(Positions.VertexPosition(Indices[I + 2]));
+				const FBox Tri = FBox(P0.ComponentMin(P1).ComponentMin(P2), P0.ComponentMax(P1).ComponentMax(P2));
+				FVector Point;
+				FVector Normal;
+				if (Tri.Intersect(Segment) && FMath::SegmentTriangleIntersection(LocalA, LocalB, P0, P1, P2, Point, Normal))
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+	if (OutNames && Models.IsEmpty())
+	{
+		OutNames->Append(TEXT(" [no readable gun triangles]"));
+	}
+	if (OutNames && !Models.IsEmpty())
+	{
+		// detector check: a line straight through the model's middle must cross it
+		const FModelTriangles& First = Models[0];
+		const FVector Centre = First.ToLocal.TransformPosition(FVector(First.Lod->VertexBuffers.PositionVertexBuffer.VertexPosition(0)));
+		OutNames->Appendf(TEXT(" [check: %s]"), Crosses(Centre + FVector(0, 0, 30), Centre - FVector(0, 0, 30)) ? TEXT("detector ok") : TEXT("DETECTOR MISSES"));
+	}
+	static const TCHAR* Digits[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
+	int32 Cuts = 0;
+	for (const TCHAR* Side : { TEXT("l"), TEXT("r") })
+	{
+		const FVector Wrist = Body->GetSocketLocation(FName(*FString::Printf(TEXT("hand_%s"), Side)));
+		for (const TCHAR* Digit : Digits)
+		{
+			FVector Joint[4];
+			bool bOk = true;
+			for (int32 I = 0; I < 3; ++I)
+			{
+				const FName Bone(*FString::Printf(TEXT("%s_0%d_%s"), Digit, I + 1, Side));
+				bOk &= Body->GetBoneIndex(Bone) != INDEX_NONE;
+				Joint[I] = bOk ? Body->GetSocketLocation(Bone) : FVector::ZeroVector;
+			}
+			if (!bOk)
+			{
+				continue;
+			}
+			Joint[3] = Joint[2] + (Joint[2] - Joint[1]) * 0.85;
+			const FVector Points[5] = { Wrist, Joint[0], Joint[1], Joint[2], Joint[3] };
+			for (int32 I = 0; I < 4; ++I)
+			{
+				if (Crosses(Points[I], Points[I + 1]))
+				{
+					++Cuts;
+					if (OutNames)
+					{
+						static const TCHAR* Segments[] = { TEXT("palm"), TEXT("base"), TEXT("mid"), TEXT("tip") };
+						OutNames->Appendf(TEXT(" %s.%s.%s"), Side, Digit, Segments[I]);
+					}
+				}
+			}
+		}
+	}
+	return Cuts;
+}
+
 void UKochPoseTestSubsystem::LogShotState(AShooterCharacter& Character, const FString& Shot) const
 {
+	FString CutNames;
+	const int32 Cuts = CountFingerCuts(Character, &CutNames);
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: finger cuts %d:%s"), *Shot, Cuts, *CutNames);
 	const AShooterWeapon* Weapon = Character.GetInventory()->GetHeldWeapon();
 	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
 	const UKochTrueFirstPersonComponent* TrueFp = Character.FindComponentByClass<UKochTrueFirstPersonComponent>();
