@@ -332,8 +332,8 @@ void UKochTrueFirstPersonComponent::BakeGrip()
 	{
 		return; // no readable model: the cylinder wrap from the weapon data stays
 	}
-	KochGrip::BakeHand(*Body, Hold.GunWorld, GunTriangles, TEXT("l"), BakedLeft);
-	KochGrip::BakeHand(*Body, Hold.GunWorld, GunTriangles, TEXT("r"), BakedRight);
+	KochGrip::BakeHand(*Body, Hold.GunWorld, Hold.Forward, GunTriangles, TEXT("l"), BakedLeft);
+	KochGrip::BakeHand(*Body, Hold.GunWorld, Hold.Forward, GunTriangles, TEXT("r"), BakedRight);
 	++BakeVersion;
 	UE_LOG(LogKochSimulator, Log, TEXT("Grip bake %s: %d triangles; left palm %s:%s; right palm %s:%s"), *Weapon->GetName(), GunTriangles.Boxes.Num(),
 		*BakedLeft.PalmOffset.ToCompactString(), *BakedLeft.Report, *BakedRight.PalmOffset.ToCompactString(), *BakedRight.Report);

@@ -42,6 +42,7 @@ namespace KochGrip
 	/** Is P (gun space) inside the gun? Ray parity along three axes, two of three must agree (models are rarely watertight). */
 	bool IsInside(const FTriangles& Triangles, const FVector& P);
 
-	/** Fits hand Side ("l" or "r") of Body, posed on the gun (GunWorld), to the triangles. False: bones missing. */
-	bool BakeHand(const USkeletalMeshComponent& Body, const FTransform& GunWorld, const FTriangles& Triangles, const TCHAR* Side, FBakedHand& Out);
+	/** Fits hand Side ("l" or "r") of Body, posed on the gun (GunWorld; GunForward = its bore in gun space), to the
+	 *  triangles. False: bones missing. */
+	bool BakeHand(const USkeletalMeshComponent& Body, const FTransform& GunWorld, const FVector& GunForward, const FTriangles& Triangles, const TCHAR* Side, FBakedHand& Out);
 }
