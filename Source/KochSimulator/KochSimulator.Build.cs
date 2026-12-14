@@ -14,6 +14,7 @@ public class KochSimulator : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
+			"AnimationCore",
 			"InputCore",
 			"Json",
 			"EnhancedInput",

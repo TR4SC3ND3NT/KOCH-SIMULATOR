@@ -3,14 +3,62 @@
 // enemy graph (speed, direction, crouch, air, aim pitch/yaw from the control rotation, so the gun points where the
 // player looks) plus player state for graph additions (aiming, sprinting, weapon out, left-hand IK weight) and jump /
 // landing one-shots, since the enemy graph has no jump states. Owner: R4.
+// Arm IK (true first person): the gun is placed by the camera (UKochTrueFirstPersonComponent / UKochViewMotionComponent),
+// not by the clips. After the graph runs, the proxy moves the right hand to the gun's grip and the left hand to where
+// the clip had it relative to the clip's gun (so reload and handling clips still drive the left hand), two-bone IK each.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "AI/KochEnemyAnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "KochPlayerAnimInstance.generated.h"
 
 class UKochStanceComponent;
+class UKochTrueFirstPersonComponent;
+
+/** Arm IK input, written on the game thread each update, read by the proxy when the pose is evaluated. */
+struct FKochArmIK
+{
+	/** Gun mesh in body component space, and the gun relative to the hand_r bone. */
+	FTransform GunCS = FTransform::Identity;
+	FTransform GunRelHand = FTransform::Identity;
+	/** Elbow hint directions in component space (down and out). */
+	FVector RightPole = FVector(0.0, 0.0, -1.0);
+	FVector LeftPole = FVector(0.0, 0.0, -1.0);
+	/** Where the left hand's knuckles hold the gun (gun space, cm), and how much that wins over the clip's grip
+	 *  (0 while an upper-body clip such as the reload moves the hand). The hand's rotation always comes from the clip. */
+	FVector LeftGrip = FVector::ZeroVector;
+	float LeftGripAlpha = 0.0f;
+	/** Wanted finger and palm directions of the left hand, component space (unit vectors). */
+	FVector LeftFingers = FVector::ForwardVector;
+	FVector LeftPalm = FVector::UpVector;
+	float ForearmTwistShare = 0.7f;
+	/** Right hand on the pistol grip (gun space knuckle point, component-space finger and palm directions). */
+	FVector RightGrip = FVector::ZeroVector;
+	FVector RightFingers = FVector::ForwardVector;
+	FVector RightPalm = FVector::LeftVector;
+	bool bRightGrip = false;
+	float Alpha = 0.0f;
+};
+
+USTRUCT()
+struct FKochPlayerAnimInstanceProxy : public FAnimInstanceProxy
+{
+	GENERATED_BODY()
+
+	FKochPlayerAnimInstanceProxy() = default;
+	explicit FKochPlayerAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+
+	FKochArmIK ArmIK;
+
+protected:
+	/** Main graph first, then the arm IK on its output pose (linked layers evaluate normally). */
+	virtual bool Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode) override;
+
+private:
+	void ApplyArmIK(FPoseContext& Output) const;
+};
 class UAnimSequenceBase;
 
 UCLASS()
@@ -56,12 +104,57 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player", meta = (ClampMin = 0, Units = "s"))
 	float MinFallForLand = 0.3f;
 
+	/** Support hand on the handguard, in the gun's axes (X along the bore, Y to its right, Z up): where the fingers point
+	 *  (wrist -> knuckles: across under the handguard to its right side) and where the palm faces (up into it). The palm
+	 *  is made perpendicular to the fingers, so keep the two roughly perpendicular. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	FVector LeftFingerDirection = FVector(0.2, 0.9, 0.3);
+
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	FVector LeftPalmDirection = FVector(0.0, -0.3, 0.95);
+
+	/** Firing hand on the pistol grip, in the gun's axes: knuckles forward and up round the grip's front, palm toward
+	 *  the gun's left (used when the weapon data gives FKochWeaponGrip::RightKnuckle). */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	FVector RightFingerDirection = FVector(0.8, -0.1, 0.55);
+
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	FVector RightPalmDirection = FVector(0.1, -0.95, 0.0);
+
+	/** Magazine change, left hand: keys of (reload progress 0..1, knuckle offset from the handguard grip in the gun's axes,
+	 *  cm: X along the bore, Y right, Z up). Handguard -> magazine -> pull it down out of view -> new one up -> seat -> back. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	TArray<FVector4> ReloadHandPath = {
+		FVector4(0.00f,   0.0f,   0.0f,   0.0f),
+		FVector4(0.12f, -13.0f,   0.0f,  -9.0f),
+		FVector4(0.22f, -13.0f,   0.0f, -11.0f),
+		FVector4(0.38f, -22.0f, -10.0f, -38.0f),
+		FVector4(0.58f, -22.0f, -10.0f, -38.0f),
+		FVector4(0.74f, -13.0f,   0.0f, -12.0f),
+		FVector4(0.82f, -13.0f,   0.0f,  -8.0f),
+		FVector4(0.96f,   0.0f,   0.0f,   0.0f) };
+
+	/** Share of the hand's twist (against the clip's hand-to-forearm twist) the forearm takes, so the wrist does not tear. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player", meta = (ClampMin = 0, ClampMax = 1))
+	float ForearmTwistShare = 0.7f;
+
+	/** Arm IK blend speed (1/s) when a gun comes onto or leaves the camera pivot. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player", meta = (ClampMin = 1))
+	float ArmIKBlendSpeed = 8.0f;
+
 protected:
 	virtual void NativeInitializeAnimation() override;
 	virtual void NativeUpdateAnimation(float DeltaSeconds) override;
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override;
+	virtual void DestroyAnimInstanceProxy(FAnimInstanceProxy* InProxy) override;
 
 private:
+	void UpdateArmIK(float DeltaSeconds);
+
 	TWeakObjectPtr<UKochStanceComponent> Stance;
+	TWeakObjectPtr<UKochTrueFirstPersonComponent> TrueFirstPerson;
+	float ArmIKAlpha = 0.0f;
+	float LeftGripAlpha = 0.0f;
 	bool bWasInAir = false;
 	float AirTime = 0.0f;
 };

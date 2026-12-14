@@ -6,6 +6,9 @@
 // each montage it starts is replayed on the body (remap table, else the same clip on the body's upper-body slot).
 // The camera rides a rig placed at the stabilised eye point every frame (step bob damped, posture kept, horizon level
 // from the control rotation); UKochViewMotionComponent's sight alignment and sway still act on the camera inside it.
+// Held guns (koch.WeaponHold 1): the gun leaves the hand socket for WeaponPivot under the camera, posed by
+// UKochViewMotionComponent, so it always points at the screen centre whatever the clip or stance does; the arms reach
+// it by IK (UKochPlayerAnimInstance). Knife, spray and other items stay in the hand.
 // koch.TrueFirstPerson 0 (before the pawn spawns) keeps the old floating-arms setup for comparison. Owner: R4.
 
 #pragma once
@@ -19,6 +22,26 @@ class UAnimInstance;
 class UAnimMontage;
 class UCameraComponent;
 class UKochHeroAppearance;
+class UKochInventoryComponent;
+class AShooterWeapon;
+class UKochViewMotionComponent;
+
+/** What the arm IK needs about the held gun this frame (UKochTrueFirstPersonComponent::GetArmIKTargets). */
+struct FKochGunHold
+{
+	/** The gun mesh's world transform as it will be rendered, and the gun relative to the hand_r bone. */
+	FTransform GunWorld = FTransform::Identity;
+	FTransform GunRelHand = FTransform::Identity;
+	/** Gun space (cm / unit vectors): the left hand's grip point, the bore and the gun's up. */
+	FVector LeftGrip = FVector::ZeroVector;
+	FVector Forward = FVector::ForwardVector;
+	FVector Up = FVector::UpVector;
+	/** 0..1 through a magazine reload, negative otherwise. */
+	float ReloadProgress = -1.0f;
+	/** Right hand's knuckle on the pistol grip (gun space, cm), when the weapon data gives one. */
+	FVector RightGrip = FVector::ZeroVector;
+	bool bRightGrip = false;
+};
 class USceneComponent;
 class USkeletalMeshComponent;
 
@@ -39,6 +62,14 @@ public:
 
 	/** The camera's parent; its world location is the stabilised eye point. */
 	USceneComponent* GetCameraRig() const { return CameraRig; }
+
+	/** Held gun's pivot under the camera (origin = the gun's sight, X = its bore). */
+	USceneComponent* GetWeaponPivot() const { return WeaponPivot; }
+
+	/** Arm IK input for this frame: the gun's world transform (predicted from this frame's view, since the camera is
+	 *  placed after the body animates), the gun relative to the hand_r bone and the left hand's grip point in gun space
+	 *  (AShooterWeapon::GetLeftHandIKTransform). False: no gun on the pivot. */
+	bool GetArmIKTargets(FKochGunHold& Out) const;
 
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
@@ -65,6 +96,9 @@ private:
 
 	void UpdateCamera(float DeltaTime);
 
+	/** Moves a newly drawn gun from the hand socket onto WeaponPivot, and back when it leaves the hand. */
+	void UpdateHeldGun();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UKochHeroAppearance> LoadedAppearance;
 
@@ -80,6 +114,21 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<USkeletalMeshComponent> ArmRig;
 
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> WeaponPivot;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UKochViewMotionComponent> ViewMotion;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UKochInventoryComponent> Inventory;
+
+	/** The gun mesh now on the pivot, the hand socket it came from, and the gun relative to hand_r there. */
+	TWeakObjectPtr<USkeletalMeshComponent> HeldGun;
+	TWeakObjectPtr<AShooterWeapon> HeldWeapon;
+	FName HeldGunSocket;
+	FTransform GunRelHand = FTransform::Identity;
+
 	TWeakObjectPtr<UAnimInstance> BoundRigAnim;
 	TWeakObjectPtr<ACharacter> Character;
 
@@ -87,5 +136,8 @@ private:
 	FVector SlowEye = FVector::ZeroVector;
 	FVector FastEye = FVector::ZeroVector;
 	bool bHasEye = false;
+
+	/** Filtered height of the capsule's base the eye is placed from (cm, world). */
+	double BaseZ = 0.0;
 	bool bActive = false;
 };

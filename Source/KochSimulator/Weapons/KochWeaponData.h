@@ -141,6 +141,11 @@ struct FKochWeaponGrip
 	/** Where the left hand holds the gun, relative to the gun mesh when it has no "LeftHandIK" socket (cm, degrees). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
 	FTransform LeftHand = FTransform(FVector(25.0, 0.0, 2.0));
+
+	/** True first person: where the right hand's middle knuckle sits on the pistol grip, gun mesh space (cm). Zero: the
+	 *  hand keeps the clip's hold from HandSockets. The hand's angle comes from UKochPlayerAnimInstance. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FVector RightKnuckle = FVector::ZeroVector;
 };
 
 /** Procedural first-person handling for guns without (enough) clips: the weapon dips and shifts during a reload,

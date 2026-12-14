@@ -862,9 +862,11 @@ def feel_pass(rifle):
     c.set_editor_property("third_person_model_transform", model_xf)
     c.set_editor_property("first_person_model", model)
     c.set_editor_property("first_person_model_transform", model_xf)
-    # AK iron sights: rear notch ~40 cm behind the muzzle, ~5.6 cm above the bore. First estimate: tune in PIE with
-    # koch.WeaponTune sight X Y Z while aiming, then put the printed values here.
-    c.set_editor_property("sight_offset", unreal.Vector(-40.0, 0.0, 5.6))
+    # Offsets in the template rifle's Muzzle socket frame (X along the bore). The AK model sits on that skeleton, so they
+    # were measured from the model's vertices (2026-12-14): rear sight notch 31.2 cm back and 5.2 cm below the socket,
+    # muzzle tip 3.5 cm ahead and 9.6 cm below it (the template socket floats above the AK's barrel).
+    c.set_editor_property("sight_offset", unreal.Vector(-31.2, 0.0, -5.2))
+    c.set_editor_property("muzzle_socket_offset", unreal.Vector(3.5, 0.0, -9.6))
     del c
     apply_defaults(rifle)
 
@@ -872,6 +874,13 @@ def feel_pass(rifle):
     ak = L(f"{DATA}/DA_Weapon_AK")
     ak.set_editor_property("rounds_per_minute", 600.0)
     ak.set_editor_property("magazine_size", 30)
+    # left hand on the handguard (gun mesh space: +Y to the muzzle, -X the gun's right, Z up), measured from the model:
+    # where the left knuckles sit, under the right edge of the handguard; the hand's angle comes from the clip
+    grip = ak.get_editor_property("grip")
+    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 27.0, -2.2)))
+    # right middle knuckle at the front of the pistol grip, on its right side (the template rifle's hold is elsewhere)
+    grip.set_editor_property("right_knuckle", unreal.Vector(-2.0, -6.0, -7.0))
+    ak.set_editor_property("grip", grip)
     ak.set_editor_property("recoil", recoil_spec(0.75, 0.3, 0.6, 0.1, 10.0, 1.15, 0.3, 2.8, 5.0))
     ak.set_editor_property("view_kick", 1.6)
     ak.set_editor_property("camera_punch", 1.25)

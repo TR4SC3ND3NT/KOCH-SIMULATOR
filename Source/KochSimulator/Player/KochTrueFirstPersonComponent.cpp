@@ -2,6 +2,11 @@
 
 #include "Player/KochTrueFirstPersonComponent.h"
 #include "Player/KochHeroAppearance.h"
+#include "Player/KochViewMotionComponent.h"
+#include "Weapons/KochInventoryComponent.h"
+#include "Variant_Shooter/Weapons/ShooterWeapon.h"
+#include "Weapons/KochWeaponData.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "KochSimulatorCharacter.h"
 #include "KochSimulator.h"
 #include "Animation/AnimInstance.h"
@@ -14,6 +19,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "HAL/IConsoleManager.h"
 #include "Materials/MaterialInterface.h"
 
@@ -24,7 +31,16 @@ namespace
 		TEXT("1: the player sees his own MetaHuman body and holds the weapon in its hands (read when the pawn spawns). 0: template arms."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarKochWeaponHold(
+		TEXT("koch.WeaponHold"), 1,
+		TEXT("1: held guns sit on a camera pivot (always aimed at the screen centre) and the arms reach them by IK. 0: the clip holds the gun."),
+		ECVF_Default);
+
+	const FName TrueFpHandBone(TEXT("hand_r"));
+
 	constexpr double TrueFpTeleportDistance = 60.0; // cm the eye may jump in a frame before the filters reset
+	constexpr float TrueFpStepFrequency = 6.0f;     // Hz the view follows a kerb or stair step the capsule took at once
+	constexpr double TrueFpMaxStepLag = 30.0;       // cm the view may trail a step
 	constexpr float TrueFpBlendIn = 0.15f;          // s, replayed arm montages on the body
 	constexpr float TrueFpBlendOut = 0.2f;
 
@@ -101,6 +117,10 @@ void UKochTrueFirstPersonComponent::SetupBodyAndCamera()
 	Camera->bEnableFirstPersonFieldOfView = false;
 	Camera->bEnableFirstPersonScale = false;
 
+	WeaponPivot = NewObject<USceneComponent>(Owner, TEXT("TrueFirstPersonWeaponPivot"));
+	WeaponPivot->SetupAttachment(Camera);
+	WeaponPivot->RegisterComponent();
+
 	AddTickPrerequisiteComponent(Body);
 	bActive = true;
 	SetComponentTickEnabled(true);
@@ -114,6 +134,12 @@ void UKochTrueFirstPersonComponent::BeginPlay()
 		AddBodyParts();
 		BindRigMontages();
 		AdoptRigAttachments();
+		Inventory = GetOwner()->FindComponentByClass<UKochInventoryComponent>();
+		ViewMotion = GetOwner()->FindComponentByClass<UKochViewMotionComponent>();
+		if (ViewMotion && CVarKochWeaponHold.GetValueOnGameThread() != 0)
+		{
+			ViewMotion->SetHoldPivot(WeaponPivot);
+		}
 	}
 }
 
@@ -178,6 +204,7 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 		return;
 	}
 	AdoptRigAttachments();
+	UpdateHeldGun();
 	if (ArmRig->IsVisible())
 	{
 		ArmRig->SetVisibility(false, false); // weapon code may show the rig again on equip
@@ -202,6 +229,70 @@ void UKochTrueFirstPersonComponent::AdoptRigAttachments()
 			Child->AttachToComponent(Body, Rules, Body->DoesSocketExist(Socket) ? Socket : NAME_None);
 		}
 	}
+}
+
+void UKochTrueFirstPersonComponent::UpdateHeldGun()
+{
+	AShooterWeapon* Weapon = Inventory ? Inventory->GetHeldWeapon() : nullptr;
+	USkeletalMeshComponent* Gun = Weapon && ViewMotion && CVarKochWeaponHold.GetValueOnGameThread() != 0 ? Weapon->GetGameplayMesh() : nullptr;
+
+	// switched, holstered or dropped: if the weapon code has not taken it elsewhere, it goes back into the hand
+	USkeletalMeshComponent* Previous = HeldGun.Get();
+	if (Previous && Previous != Gun)
+	{
+		if (Previous->GetAttachParent() == WeaponPivot)
+		{
+			Previous->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HeldGunSocket);
+		}
+		HeldGun = nullptr;
+	}
+	if (!Gun || Gun == HeldGun.Get() || Gun->GetAttachParent() != Body)
+	{
+		return;
+	}
+
+	// only a gun the weapon code put in the right hand (not one slung on the back)
+	const USkeletalMesh* BodyAsset = Body->GetSkeletalMeshAsset();
+	const USkeletalMeshSocket* Socket = BodyAsset ? BodyAsset->FindSocket(Gun->GetAttachSocketName()) : nullptr;
+	if (!Socket || Socket->BoneName != TrueFpHandBone)
+	{
+		return;
+	}
+	HeldGunSocket = Gun->GetAttachSocketName();
+	GunRelHand = Gun->GetRelativeTransform() * Socket->GetSocketLocalTransform();
+
+	// onto the pivot: rotate so the muzzle's X is the pivot's X, then shift so the sight is on the pivot's origin
+	Gun->AttachToComponent(WeaponPivot, FAttachmentTransformRules::KeepWorldTransform);
+	const FQuat Delta = WeaponPivot->GetComponentQuat() * Weapon->GetMuzzleTransform().GetRotation().Inverse();
+	const FVector SightFromGun = Weapon->GetSightLocation() - Gun->GetComponentLocation();
+	Gun->SetWorldLocationAndRotation(WeaponPivot->GetComponentLocation() - Delta.RotateVector(SightFromGun), Delta * Gun->GetComponentQuat());
+	HeldGun = Gun;
+	HeldWeapon = Weapon;
+}
+
+bool UKochTrueFirstPersonComponent::GetArmIKTargets(FKochGunHold& Out) const
+{
+	const USkeletalMeshComponent* Gun = HeldGun.Get();
+	const AShooterWeapon* Weapon = HeldWeapon.Get();
+	const ACharacter* Owner = Character.Get();
+	if (!Gun || !Weapon || !Owner || !ViewMotion || Gun->GetAttachParent() != WeaponPivot)
+	{
+		return false;
+	}
+	const FTransform& GunNow = Gun->GetComponentTransform();
+	const FQuat Muzzle = Weapon->GetMuzzleTransform().GetRotation();
+	Out.LeftGrip = GunNow.InverseTransformPosition(Weapon->GetLeftHandIKTransform().GetLocation());
+	Out.Forward = GunNow.InverseTransformVectorNoScale(Muzzle.GetForwardVector());
+	Out.Up = GunNow.InverseTransformVectorNoScale(Muzzle.GetUpVector());
+	Out.ReloadProgress = Weapon->GetReloadProgress();
+	const UKochWeaponData* Data = Weapon->GetWeaponData();
+	Out.bRightGrip = Data && !Data->Grip.RightKnuckle.IsZero();
+	Out.RightGrip = Out.bRightGrip ? Data->Grip.RightKnuckle : FVector::ZeroVector;
+	// the camera component still has last frame's rotation here; the view this frame will use is the control rotation
+	const FTransform View(Owner->GetControlRotation(), Camera->GetComponentLocation());
+	Out.GunWorld = Gun->GetRelativeTransform() * ViewMotion->GetHoldPose() * View;
+	Out.GunRelHand = GunRelHand;
+	return true;
 }
 
 void UKochTrueFirstPersonComponent::BindRigMontages()
@@ -261,13 +352,30 @@ void UKochTrueFirstPersonComponent::UpdateCamera(float DeltaTime)
 	{
 		return;
 	}
-	// eye = head bone + offset in view space without roll; tracked relative to the capsule so walking speed is not "bob"
+	// eye = head bone + offset in view space without roll; tracked relative to the capsule's base (not its centre, which
+	// drops by the height change when crouching while the feet stay put) so walking speed and crouching are not "bob"
 	const FRotator Control = Owner->GetControlRotation();
 	const FVector Eye = Body->GetSocketLocation(LoadedAppearance->HeadBone) + FRotator(Control.Pitch, Control.Yaw, 0.0).RotateVector(LoadedAppearance->EyeOffset);
-	const FVector Root = Owner->GetActorLocation();
+	const UCapsuleComponent* Capsule = Owner->GetCapsuleComponent();
+	FVector Root = Owner->GetActorLocation();
+	Root.Z -= Capsule ? Capsule->GetScaledCapsuleHalfHeight() : 0.0;
 	const FVector Relative = Eye - Root;
 
-	if (!bHasEye || FVector::DistSquared(Relative, SlowEye) > FMath::Square(TrueFpTeleportDistance))
+	// a kerb or stair step lifts the capsule (and the body) in one frame: the view's base height follows on a filter
+	const UCharacterMovementComponent* Movement = Owner->GetCharacterMovement();
+	const bool bResetEye = !bHasEye || FVector::DistSquared(Relative, SlowEye) > FMath::Square(TrueFpTeleportDistance);
+	if (bResetEye || !Movement || !Movement->IsMovingOnGround())
+	{
+		BaseZ = Root.Z;
+	}
+	else
+	{
+		const double Alpha = 1.0 - FMath::Exp(-UE_TWO_PI * TrueFpStepFrequency * DeltaTime);
+		BaseZ = FMath::Clamp(FMath::Lerp(BaseZ, Root.Z, Alpha), Root.Z - TrueFpMaxStepLag, Root.Z + TrueFpMaxStepLag);
+	}
+	Root.Z = BaseZ;
+
+	if (bResetEye)
 	{
 		SlowEye = Relative;
 		FastEye = Relative;

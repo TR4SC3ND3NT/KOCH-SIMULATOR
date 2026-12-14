@@ -1,0 +1,17 @@
+# Headless (no editor window): writes the AK's first-person grip points into DA_Weapon_AK, the same values
+# Scripts/Unreal/weapons/setup_player_weapons.py sets. For the animation loop (Scripts/Unreal/anim/pose_loop.sh).
+#   UnrealEditor-Cmd.exe KochSimulator.uproject -run=pythonscript -script="<repo>/Scripts/Unreal/anim/apply_ak_grip.py"
+import unreal
+
+
+def main():
+    ak = unreal.load_asset("/Game/KochSimulator/Weapons/Data/DA_Weapon_AK")
+    grip = ak.get_editor_property("grip")
+    grip.set_editor_property("left_hand", unreal.Transform(location=unreal.Vector(-1.5, 27.0, -2.2)))
+    grip.set_editor_property("right_knuckle", unreal.Vector(-2.0, -6.0, -7.0))
+    ak.set_editor_property("grip", grip)
+    ok = unreal.EditorAssetLibrary.save_loaded_asset(ak, False)
+    unreal.log("apply_ak_grip: saved " + str(ok))
+
+
+main()

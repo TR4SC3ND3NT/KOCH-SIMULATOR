@@ -5,6 +5,9 @@
 // way, while the world view shifts by the same few centimetres (not noticeable). Translation only: rotating the camera
 // would swing the world, which is recoil's job (UKochRecoilComponent).
 // Sway and bob amplitudes follow the usual motion-comfort advice: on the weapon, not the camera, a few centimetres at most.
+// True first person (UKochTrueFirstPersonComponent): the gun sits on a pivot under the camera instead, and this component
+// poses that pivot (hip / aim / sprint / reload / draw plus the motion above); the camera stays put and the body's arms
+// reach the gun by IK (UKochPlayerAnimInstance). The pivot's origin is the gun's sight, its X axis the bore.
 
 #pragma once
 
@@ -16,6 +19,7 @@ class ACharacter;
 class AShooterWeapon;
 class UCameraComponent;
 class UKochStanceComponent;
+class USceneComponent;
 struct FHitResult;
 
 UCLASS(ClassGroup=(Koch), meta=(BlueprintSpawnableComponent))
@@ -39,6 +43,12 @@ public:
 
 	/** Instant handling displacement that springs back (round pushed in, off-hand throw). */
 	void AddHandlingJolt(const FVector& JoltCm);
+
+	/** True first person: pose this pivot (child of the camera) instead of offsetting the camera. Null: camera mode. */
+	void SetHoldPivot(USceneComponent* Pivot);
+
+	/** Pivot pose for this frame relative to the camera (valid in pivot mode), for the arm IK's prediction. */
+	FTransform GetHoldPose() const { return HoldPose; }
 
 	/** Ticks while a weapon is out or an offset is still settling; after the first-person rig so its sockets are current. */
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
@@ -117,6 +127,46 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Handling")
 	FVector SprintLower = FVector(-2.0, -2.5, -5.0);
 
+	/** Pivot mode: where the gun's sight sits in view space (cm: X away from the eye, Y right, Z up). The bore is
+	 *  parallel to the view, so the gun points at the screen centre. */
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FVector HipSight = FVector(32.0, 9.0, -9.0);
+
+	/** Aimed: the sight on the view axis, this far in front of the eye. */
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FVector AimSight = FVector(36.0, 0.0, 0.0);
+
+	/** Sprint carry: sight position and gun rotation (degrees; pitch down, yaw across the body, roll canted). */
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FVector SprintSight = FVector(30.0, 5.0, -10.0);
+
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FRotator SprintRotation = FRotator(-10.0, 28.0, -20.0);
+
+	/** While the magazine is changed: brought in, tilted up and rolled so the magazine well faces the left hand. */
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FVector ReloadSight = FVector(26.0, 5.0, -14.0);
+
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FRotator ReloadRotation = FRotator(10.0, 12.0, 38.0);
+
+	/** Where a drawn gun comes up from (sight position, rotation) and how long the raise takes (s). */
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FVector DrawSight = FVector(14.0, 12.0, -42.0);
+
+	UPROPERTY(EditAnywhere, Category="Hold")
+	FRotator DrawRotation = FRotator(-55.0, 15.0, -20.0);
+
+	UPROPERTY(EditAnywhere, Category="Hold", meta=(ClampMin=0.05, Units="s"))
+	float DrawTime = 0.35f;
+
+	/** Muzzle climb per cm of shot jolt, and gun turn per cm of look sway (degrees). */
+	UPROPERTY(EditAnywhere, Category="Hold", meta=(ClampMin=0))
+	float KickPitchPerCm = 2.5f;
+
+	UPROPERTY(EditAnywhere, Category="Hold", meta=(ClampMin=0))
+	float SwayDegreesPerCm = 2.0f;
+
 	/** Largest handling offset per axis (cm). */
 	UPROPERTY(EditAnywhere, Category="Handling", meta=(ClampMin=0, Units="cm"))
 	float MaxHandlingOffset = 6.0f;
@@ -125,6 +175,9 @@ private:
 
 	UFUNCTION()
 	void OnLanded(const FHitResult& Hit);
+
+	/** Pivot mode's half of the tick: poses HoldPivot from the blends and this frame's motion offset (view space, cm). */
+	void UpdateHoldPivot(float DeltaTime, float AimAlpha, float Loose, const FVector& MotionOffset);
 
 	UPROPERTY(Transient)
 	TObjectPtr<ACharacter> Character;
@@ -163,6 +216,16 @@ private:
 
 	/** The camera sits in a full body (true first person): body animation does the carry poses. */
 	bool bBodyRig = false;
+
+	/** Pivot mode (see SetHoldPivot) and the pose it was given this frame. */
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> HoldPivot;
+
+	FTransform HoldPose = FTransform::Identity;
+
+	/** 0..1: draw raise and reload pose blends. */
+	float DrawAlpha = 1.0f;
+	float ReloadAlpha = 0.0f;
 
 	/** Radians along the stride cycle. */
 	float BobPhase = 0.0f;

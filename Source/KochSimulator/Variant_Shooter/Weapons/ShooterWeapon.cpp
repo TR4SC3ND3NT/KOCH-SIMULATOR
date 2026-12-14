@@ -727,6 +727,17 @@ void AShooterWeapon::EndMuzzleFlash()
 	MuzzleLight->SetVisibility(false);
 }
 
+float AShooterWeapon::GetReloadProgress() const
+{
+	if (!bReloading || (WeaponData && WeaponData->bReloadOneByOne))
+	{
+		return -1.0f;
+	}
+	const FTimerManager& Timers = GetWorld()->GetTimerManager();
+	const float Rate = Timers.GetTimerRate(ReloadTimer);
+	return Rate > 0.0f ? FMath::Clamp(Timers.GetTimerElapsed(ReloadTimer) / Rate, 0.0f, 1.0f) : -1.0f;
+}
+
 void AShooterWeapon::StartReload()
 {
 	if (bReloading || CurrentBullets >= MagazineSize)

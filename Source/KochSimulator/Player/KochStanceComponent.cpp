@@ -2,6 +2,7 @@
 
 #include "Player/KochStanceComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Player/KochTrueFirstPersonComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/LocalPlayer.h"
 #include "EnhancedInputComponent.h"
@@ -43,9 +44,10 @@ void UKochStanceComponent::BeginPlay()
 		// the template camera sits on the first-person rig's head socket, so moving the rig moves the eye.
 		// True first person (camera in the body's head): the crouch animation lowers the eye, the body must not be moved
 		ViewRig = Camera->GetAttachParent();
-		if (ViewRig == Character->GetMesh())
+		const UKochTrueFirstPersonComponent* TrueFirstPerson = Character->FindComponentByClass<UKochTrueFirstPersonComponent>();
+		if (ViewRig == Character->GetMesh() || (TrueFirstPerson && TrueFirstPerson->IsActive()))
 		{
-			ViewRig = nullptr;
+			ViewRig = nullptr; // UKochTrueFirstPersonComponent places that rig at the eyes every frame
 		}
 	}
 	if (ViewRig)

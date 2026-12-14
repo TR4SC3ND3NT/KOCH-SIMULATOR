@@ -1,0 +1,379 @@
+// See KochPoseTestSubsystem.h.
+
+#include "Player/KochPoseTestSubsystem.h"
+#include "Player/KochStanceComponent.h"
+#include "Player/KochTrueFirstPersonComponent.h"
+#include "Weapons/KochInventoryComponent.h"
+#include "Variant_Shooter/ShooterCharacter.h"
+#include "ShooterWeapon.h"
+#include "KochSimulator.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Engine/Engine.h"
+#include "Engine/GameViewportClient.h"
+#include "Engine/World.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+#include "Camera/CameraComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "TimerManager.h"
+#include "UnrealClient.h"
+
+namespace
+{
+	enum class EPoseStage : uint8
+	{
+		Unarmed, Draw, Hip, Aim, Walk, Sprint, Crouch, Stand, LookUp, LookDown, Level, Fire, Reload, Turn, Holster, Count
+	};
+
+	struct FPoseStage
+	{
+		const TCHAR* Name;
+		float Duration;     // s
+		float Shots[3];     // s into the stage; negative = unused
+	};
+
+	// shots late in a stage show the settled pose; Stand, Fire and Turn are caught mid-motion on purpose
+	const FPoseStage PoseStages[] =
+	{
+		{ TEXT("unarmed"),  1.0f, { 0.8f, -1.0f, -1.0f } },
+		{ TEXT("draw"),     1.6f, { 0.15f, 1.4f, -1.0f } },
+		{ TEXT("hip"),      1.0f, { 0.8f, -1.0f, -1.0f } },
+		{ TEXT("aim"),      1.2f, { 1.0f, -1.0f, -1.0f } },
+		{ TEXT("walk"),     1.4f, { 1.1f, -1.0f, -1.0f } },
+		{ TEXT("sprint"),   1.6f, { 1.3f, -1.0f, -1.0f } },
+		{ TEXT("crouch"),   1.2f, { 0.25f, 1.0f, -1.0f } },
+		{ TEXT("stand"),    1.2f, { 0.25f, 1.0f, -1.0f } },
+		{ TEXT("lookup"),   1.0f, { 0.8f, -1.0f, -1.0f } },
+		{ TEXT("lookdown"), 1.0f, { 0.8f, -1.0f, -1.0f } },
+		{ TEXT("level"),    0.5f, { -1.0f, -1.0f, -1.0f } },
+		{ TEXT("fire"),     0.8f, { 0.1f, -1.0f, -1.0f } },
+		{ TEXT("reload"),   3.2f, { 0.5f, 1.2f, 2.0f } },
+		{ TEXT("turn"),     0.8f, { 0.4f, -1.0f, -1.0f } },
+		{ TEXT("holster"),  1.5f, { 0.3f, 1.3f, -1.0f } },
+	};
+	static_assert(UE_ARRAY_COUNT(PoseStages) == static_cast<int32>(EPoseStage::Count), "one row per stage");
+
+	constexpr float PoseTestLookPitch = 50.0f;    // degrees for the look up / down stages
+	constexpr float PoseTestTurnRate = 360.0f;    // degrees per second for the fast turn
+	constexpr float PoseTestLookRate = 150.0f;    // degrees per second for looking up and down
+	constexpr float PoseTestAutoStartDelay = 4.0f; // s after the map starts (streaming, hero spawn)
+	constexpr float PoseTestHitch = 0.05f;        // s: longer frames (screenshots) skip the pop check
+
+	FAutoConsoleCommandWithWorld GPoseTestCommand(
+		TEXT("koch.PoseTest"),
+		TEXT("Player animation self-test: screenshots to Saved/PoseTest/ and per-stage numbers in the log."),
+		FConsoleCommandWithWorldDelegate::CreateLambda([](UWorld* World)
+		{
+			if (UKochPoseTestSubsystem* Test = World ? World->GetSubsystem<UKochPoseTestSubsystem>() : nullptr)
+			{
+				Test->Start();
+			}
+		}));
+}
+
+bool UKochPoseTestSubsystem::ShouldCreateSubsystem(UObject* Outer) const
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	return Super::ShouldCreateSubsystem(Outer);
+#endif
+}
+
+bool UKochPoseTestSubsystem::DoesSupportWorldType(const EWorldType::Type WorldType) const
+{
+	return WorldType == EWorldType::Game || WorldType == EWorldType::PIE;
+}
+
+void UKochPoseTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+	Super::OnWorldBeginPlay(InWorld);
+	if (FParse::Param(FCommandLine::Get(), TEXT("posetest")))
+	{
+		bQuitWhenDone = FParse::Param(FCommandLine::Get(), TEXT("posetestquit"));
+		InWorld.GetTimerManager().SetTimer(AutoStartTimer, this, &UKochPoseTestSubsystem::Start, PoseTestAutoStartDelay, false);
+	}
+}
+
+TStatId UKochPoseTestSubsystem::GetStatId() const
+{
+	RETURN_QUICK_DECLARE_CYCLE_STAT(UKochPoseTestSubsystem, STATGROUP_Tickables);
+}
+
+void UKochPoseTestSubsystem::Start()
+{
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	AShooterCharacter* Character = Player ? Cast<AShooterCharacter>(Player->GetPawn()) : nullptr;
+	if (!Character || !Character->GetInventory())
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("PoseTest: no player hero"));
+		return;
+	}
+	Hero = Character;
+	Folder = FPaths::ProjectSavedDir() / TEXT("PoseTest");
+	Summary.Reset();
+	Summary.Add(TEXT("stage,aim_deg,sight_deg,hand_r_cm,hand_l_cm,gun_pop_cm,cam_pop_cm,frames"));
+	StageIndex = 0;
+	bRunning = true;
+	EnterStage();
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest: started, output %s"), *Folder);
+}
+
+void UKochPoseTestSubsystem::EnterStage()
+{
+	StageTime = 0.0f;
+	NextShot = 0;
+	Stats = FStageStats();
+	bHasLast = false;
+
+	AShooterCharacter* Character = Hero.Get();
+	APlayerController* Player = Character ? Cast<APlayerController>(Character->GetController()) : nullptr;
+	if (!Character || !Player)
+	{
+		return;
+	}
+	UKochInventoryComponent* Inventory = Character->GetInventory();
+	UKochStanceComponent* Stance = Character->FindComponentByClass<UKochStanceComponent>();
+	AShooterWeapon* Weapon = Inventory->GetHeldWeapon();
+	FRotator View = Player->GetControlRotation();
+
+	switch (static_cast<EPoseStage>(StageIndex))
+	{
+	case EPoseStage::Unarmed:
+		if (Inventory->HasAnythingInHand())
+		{
+			Inventory->ToggleHolster();
+		}
+		View.Pitch = 0.0;
+		Player->SetControlRotation(View);
+		break;
+	case EPoseStage::Draw:     Inventory->SelectSlot(EKochItemSlot::Primary); break;
+	case EPoseStage::Aim:      if (Stance) { Stance->StartAim(); } break;
+	case EPoseStage::Sprint:   if (Stance) { Stance->StartSprint(); } break;
+	case EPoseStage::Crouch:   if (Stance) { Stance->PressCrouch(); } break;
+	case EPoseStage::Stand:    if (Stance) { Stance->ReleaseCrouch(); } break;
+	case EPoseStage::LookUp:   TargetPitch = PoseTestLookPitch; break;
+	case EPoseStage::LookDown: TargetPitch = -PoseTestLookPitch; break;
+	case EPoseStage::Level:    TargetPitch = 0.0f; break;
+	case EPoseStage::Fire:     if (Weapon) { Weapon->StartFiring(); } break;
+	case EPoseStage::Reload:   Inventory->Reload(); break;
+	case EPoseStage::Holster:  Inventory->ToggleHolster(); break;
+	default: break;
+	}
+}
+
+void UKochPoseTestSubsystem::LeaveStage()
+{
+	const FPoseStage& Row = PoseStages[StageIndex];
+	const FString Line = FString::Printf(TEXT("%s,%.2f,%.2f,%.2f,%.2f,%.2f,%.2f,%d"), Row.Name,
+		Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop, Stats.Frames);
+	Summary.Add(Line);
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest %-8s aim %5.2f deg | sight %5.2f deg | hand R %5.2f cm, L %5.2f cm | pop gun %5.2f cm, cam %5.2f cm"),
+		Row.Name, Stats.AimDegrees, Stats.SightDegrees, Stats.HandRight, Stats.HandLeft, Stats.GunPop, Stats.CameraPop);
+
+	AShooterCharacter* Character = Hero.Get();
+	if (!Character)
+	{
+		return;
+	}
+	UKochStanceComponent* Stance = Character->FindComponentByClass<UKochStanceComponent>();
+	AShooterWeapon* Weapon = Character->GetInventory() ? Character->GetInventory()->GetHeldWeapon() : nullptr;
+	switch (static_cast<EPoseStage>(StageIndex))
+	{
+	case EPoseStage::Aim:    if (Stance) { Stance->StopAim(); } break;
+	case EPoseStage::Sprint: if (Stance) { Stance->StopSprint(); } break;
+	case EPoseStage::Fire:   if (Weapon) { Weapon->StopFiring(); } break;
+	default: break;
+	}
+}
+
+void UKochPoseTestSubsystem::Tick(float DeltaTime)
+{
+	AShooterCharacter* Character = Hero.Get();
+	if (!Character || Character->IsDead())
+	{
+		Finish(TEXT("hero gone"));
+		return;
+	}
+	StageTime += DeltaTime;
+	const EPoseStage Stage = static_cast<EPoseStage>(StageIndex);
+
+	// measure this frame as it is rendered, before the drive below changes the view for the next one
+	if (DeltaTime > PoseTestHitch)
+	{
+		bHasLast = false; // a hitch is not a pop
+	}
+	Measure(*Character);
+
+	// continuous drive: walking and sprinting forward, the fast turn
+	if (Stage == EPoseStage::Walk || Stage == EPoseStage::Sprint)
+	{
+		Character->AddMovementInput(Character->GetActorForwardVector(), 1.0f);
+	}
+	if (Stage == EPoseStage::LookUp || Stage == EPoseStage::LookDown || Stage == EPoseStage::Level)
+	{
+		if (APlayerController* Player = Cast<APlayerController>(Character->GetController()))
+		{
+			FRotator View = Player->GetControlRotation();
+			View.Pitch = FMath::FixedTurn(FRotator::NormalizeAxis(View.Pitch), TargetPitch, PoseTestLookRate * DeltaTime);
+			Player->SetControlRotation(View);
+		}
+	}
+	if (Stage == EPoseStage::Turn)
+	{
+		if (APlayerController* Player = Cast<APlayerController>(Character->GetController()))
+		{
+			FRotator View = Player->GetControlRotation();
+			View.Yaw += PoseTestTurnRate * DeltaTime;
+			Player->SetControlRotation(View);
+		}
+	}
+	if (Stage == EPoseStage::Fire && StageTime > 0.35f)
+	{
+		if (AShooterWeapon* Weapon = Character->GetInventory()->GetHeldWeapon())
+		{
+			Weapon->StopFiring();
+		}
+	}
+
+	const FPoseStage& Row = PoseStages[StageIndex];
+	if (NextShot < UE_ARRAY_COUNT(Row.Shots) && Row.Shots[NextShot] >= 0.0f && StageTime >= Row.Shots[NextShot]
+		&& !FScreenshotRequest::IsScreenshotRequested())
+	{
+		const FString File = Folder / FString::Printf(TEXT("%02d_%s_%d.png"), StageIndex, Row.Name, NextShot);
+		FScreenshotRequest::RequestScreenshot(File, /*bShowUI*/ false, /*bAddFilenameSuffix*/ false);
+		++NextShot;
+		LogShotState(*Character, FPaths::GetBaseFilename(File));
+	}
+
+	if (StageTime >= Row.Duration)
+	{
+		LeaveStage();
+		if (++StageIndex >= static_cast<int32>(EPoseStage::Count))
+		{
+			Finish(TEXT("done"));
+			return;
+		}
+		EnterStage();
+	}
+}
+
+void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
+{
+	// everything from the components, in one consistent frame: the camera component still carries last frame's rotation
+	// here, so the rendered view is rebuilt from its location and this frame's control rotation
+	const APlayerController* Player = Cast<APlayerController>(Character.GetController());
+	const UCameraComponent* Camera = Character.GetFirstPersonCameraComponent();
+	if (!Player || !Camera)
+	{
+		return;
+	}
+	++Stats.Frames;
+	const FTransform View(Player->GetControlRotation(), Camera->GetComponentLocation());
+	const bool bSettled = StageTime >= PoseStages[StageIndex].Duration * 0.5f;
+
+	// camera from the capsule's base, world axes: a pop is a step much larger than the previous frame's step
+	FVector Base = Character.GetActorLocation();
+	Base.Z -= Character.GetSimpleCollisionHalfHeight();
+	const FVector CameraInActor = View.GetLocation() - Base;
+	if (bHasLast)
+	{
+		const FVector Step = CameraInActor - LastCameraInActor;
+		const float Pop = static_cast<float>((Step - LastCameraStep).Size());
+		if (Pop > Stats.CameraPop && Pop > 5.0f)
+		{
+			UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   cam pop %.1f cm at %.2f s: step %s, crouched %d"), Pop, StageTime, *Step.ToCompactString(), Character.bIsCrouched ? 1 : 0);
+		}
+		Stats.CameraPop = FMath::Max(Stats.CameraPop, Pop);
+		LastCameraStep = Step;
+	}
+	LastCameraInActor = CameraInActor;
+
+	const AShooterWeapon* Weapon = Character.GetInventory()->GetHeldWeapon();
+	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
+	const UKochTrueFirstPersonComponent* TrueFp = Character.FindComponentByClass<UKochTrueFirstPersonComponent>();
+	const USceneComponent* Pivot = TrueFp ? TrueFp->GetWeaponPivot() : nullptr;
+	if (Gun && Pivot && Gun->GetAttachParent() == Pivot)
+	{
+		// the gun as it will be rendered this frame
+		const FTransform GunView = Gun->GetRelativeTransform() * Pivot->GetRelativeTransform();
+		const FTransform GunWorld = GunView * View;
+		const FTransform ToGun = GunWorld.GetRelativeTransform(Gun->GetComponentTransform());
+		if (bSettled)
+		{
+			const FVector Bore = ToGun.TransformVectorNoScale(Weapon->GetMuzzleTransform().GetRotation().GetForwardVector());
+			Stats.AimDegrees = FMath::Max(Stats.AimDegrees, static_cast<float>(FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(View.GetRotation().GetForwardVector() | Bore, -1.0, 1.0)))));
+			const UKochStanceComponent* Stance = Character.FindComponentByClass<UKochStanceComponent>();
+			if (Stance && Stance->GetAimAlpha() > 0.99f)
+			{
+				const FVector Sight = View.InverseTransformPosition(ToGun.TransformPosition(Weapon->GetSightLocation()));
+				Stats.SightDegrees = FMath::Max(Stats.SightDegrees, static_cast<float>(FMath::RadiansToDegrees(FMath::Atan2(FVector2D(Sight.Y, Sight.Z).Size(), Sight.X))));
+			}
+			FKochGunHold Hold;
+			const USkeletalMeshComponent* Body = Character.GetMesh();
+			if (Body && TrueFp->GetArmIKTargets(Hold))
+			{
+				const FVector& LeftGrip = Hold.LeftGrip;
+				const FVector WantRight = (Hold.GunRelHand.Inverse() * GunWorld).GetLocation();
+				Stats.HandRight = FMath::Max(Stats.HandRight, static_cast<float>(FVector::Dist(WantRight, Body->GetSocketLocation(TEXT("hand_r")))));
+				Stats.HandLeft = FMath::Max(Stats.HandLeft, static_cast<float>(FVector::Dist(GunWorld.TransformPosition(LeftGrip), Body->GetSocketLocation(TEXT("middle_01_l")))));
+			}
+		}
+		if (bHasLast)
+		{
+			Stats.GunPop = FMath::Max(Stats.GunPop, static_cast<float>((GunView.GetLocation() - LastGunInView).Size()));
+		}
+		LastGunInView = GunView.GetLocation();
+	}
+	bHasLast = true;
+}
+
+void UKochPoseTestSubsystem::LogShotState(AShooterCharacter& Character, const FString& Shot) const
+{
+	const AShooterWeapon* Weapon = Character.GetInventory()->GetHeldWeapon();
+	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
+	const UKochTrueFirstPersonComponent* TrueFp = Character.FindComponentByClass<UKochTrueFirstPersonComponent>();
+	const USceneComponent* Pivot = TrueFp ? TrueFp->GetWeaponPivot() : nullptr;
+	const USceneComponent* Parent = Gun ? Gun->GetAttachParent() : nullptr;
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   shot %s: gun on %s/%s, pivot %s %s, gun rel %s %s, crouched %d, pitch %.0f"), *Shot,
+		Parent ? *Parent->GetName() : TEXT("-"), Gun ? *Gun->GetAttachSocketName().ToString() : TEXT("-"),
+		Pivot ? *Pivot->GetRelativeLocation().ToCompactString() : TEXT("-"), Pivot ? *Pivot->GetRelativeRotation().ToCompactString() : TEXT("-"),
+		Gun ? *Gun->GetRelativeLocation().ToCompactString() : TEXT("-"), Gun ? *Gun->GetRelativeRotation().ToCompactString() : TEXT("-"),
+		Character.bIsCrouched ? 1 : 0, Character.GetControlRotation().Pitch);
+
+	// support hand in view space (X ahead, Y right, Z up): fingers (wrist -> middle knuckle) and palm normal
+	const USkeletalMeshComponent* Body = Character.GetMesh();
+	const UCameraComponent* Camera = Character.GetFirstPersonCameraComponent();
+	if (Body && Camera && Gun)
+	{
+		const FQuat View = Character.GetControlRotation().Quaternion();
+		const FVector Wrist = Body->GetSocketLocation(TEXT("hand_l"));
+		const FVector Fingers = View.UnrotateVector(Body->GetSocketLocation(TEXT("middle_01_l")) - Wrist).GetSafeNormal();
+		const FVector Across = View.UnrotateVector(Body->GetSocketLocation(TEXT("index_01_l")) - Body->GetSocketLocation(TEXT("pinky_01_l")));
+		const FVector Palm = FVector::CrossProduct(Across, Fingers).GetSafeNormal();
+		const FVector GunAt = View.UnrotateVector(Gun->GetComponentLocation() - Camera->GetComponentLocation());
+		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   hand L: fingers %s palm %s wrist %s gun %s (view space)"), *Fingers.ToCompactString(),
+			*Palm.ToCompactString(), *View.UnrotateVector(Wrist - Camera->GetComponentLocation()).ToCompactString(), *GunAt.ToCompactString());
+		const FTransform& GunT = Gun->GetComponentTransform();
+		UE_LOG(LogKochSimulator, Display, TEXT("PoseTest   hand R in gun space: wrist %s knuckle %s, index tip side %s"),
+			*GunT.InverseTransformPosition(Body->GetSocketLocation(TEXT("hand_r"))).ToCompactString(),
+			*GunT.InverseTransformPosition(Body->GetSocketLocation(TEXT("middle_01_r"))).ToCompactString(),
+			*GunT.InverseTransformPosition(Body->GetSocketLocation(TEXT("index_03_r"))).ToCompactString());
+	}
+}
+
+void UKochPoseTestSubsystem::Finish(const TCHAR* Reason)
+{
+	bRunning = false;
+	const FString File = Folder / TEXT("summary.csv");
+	FFileHelper::SaveStringToFile(FString::Join(Summary, TEXT("\n")), *File);
+	UE_LOG(LogKochSimulator, Display, TEXT("PoseTest: %s, summary %s"), Reason, *File);
+	if (bQuitWhenDone)
+	{
+		// one more frame so the last screenshot is written
+		GetWorld()->GetTimerManager().SetTimerForNextTick([]() { FPlatformMisc::RequestExit(false, TEXT("PoseTest")); });
+	}
+}

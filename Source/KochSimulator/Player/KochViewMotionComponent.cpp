@@ -43,6 +43,10 @@ void UKochViewMotionComponent::BeginPlay()
 
 void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 {
+	if (HoldPivot && Weapon && Weapon != CurrentWeapon)
+	{
+		DrawAlpha = 0.0f; // a newly drawn gun comes up from below
+	}
 	CurrentWeapon = Weapon;
 	bHasLastViewRotation = false;
 	HandlingTarget = FVector::ZeroVector;   // a reload cut short by a switch must not leave the next gun dipped
@@ -56,6 +60,12 @@ void UKochViewMotionComponent::SetWeapon(AShooterWeapon* Weapon)
 
 	// with no weapon the tick runs on until everything is back at rest
 	SetComponentTickEnabled(true);
+}
+
+void UKochViewMotionComponent::SetHoldPivot(USceneComponent* Pivot)
+{
+	HoldPivot = Pivot;
+	HoldPose = FTransform::Identity;
 }
 
 void UKochViewMotionComponent::SetHandlingOffset(const FVector& OffsetCm, float Frequency)
@@ -143,15 +153,23 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 	FMath::SpringDamper(Handling.Y, HandlingRate.Y, HandlingTarget.Y, 0.0, DeltaTime, HandlingFrequency, 1.0f);
 	FMath::SpringDamper(Handling.Z, HandlingRate.Z, HandlingTarget.Z, 0.0, DeltaTime, HandlingFrequency, 1.0f);
 
-	// sprint carry: the gun comes down and in, out of the line of sight (arms rig only; a body rig animates it)
-	const bool bSprinting = Stance && Stance->IsSprinting() && !bBodyRig;
+	// sprint carry: the gun comes down and in, out of the line of sight (arms rig or pivot; a body rig animates it)
+	const bool bSprinting = Stance && Stance->IsSprinting() && (!bBodyRig || HoldPivot);
 	SprintAlpha = FMath::FInterpTo(SprintAlpha, bSprinting ? 1.0f : 0.0f, DeltaTime, 7.0f);
 
 	// where the weapon should appear to go, view space: X away from the eye, Y right, Z up
-	const FVector WeaponOffset = FVector(
+	const FVector MotionOffset(
 		-Impulse.X + Handling.X,
 		(BobSideNow - Sway.X) * Loose + Handling.Y,
-		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath + Handling.Z) + SprintLower * SprintAlpha;
+		(BobUpNow - Sway.Y - Impulse.Y) * Loose + Breath + Handling.Z);
+
+	if (HoldPivot)
+	{
+		UpdateHoldPivot(DeltaTime, AimAlpha, Loose, MotionOffset);
+		return;
+	}
+
+	const FVector WeaponOffset = MotionOffset + SprintLower * SprintAlpha;
 
 	// the camera goes the other way
 	FVector CameraOffset = -WeaponOffset * WeaponAlpha;
@@ -178,6 +196,42 @@ void UKochViewMotionComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
 		Sway = SwayRate = Impulse = ImpulseRate = FVector2D::ZeroVector;
 		Handling = HandlingRate = HandlingTarget = FVector::ZeroVector;
 		Camera->SetRelativeLocation(RestLocation);
+		SetComponentTickEnabled(false);
+	}
+}
+
+void UKochViewMotionComponent::UpdateHoldPivot(float DeltaTime, float AimAlpha, float Loose, const FVector& MotionOffset)
+{
+	const bool bHasWeapon = CurrentWeapon != nullptr;
+	DrawAlpha = bHasWeapon ? FMath::Min(1.0f, DrawAlpha + DeltaTime / DrawTime) : 0.0f;
+	ReloadAlpha = FMath::FInterpTo(ReloadAlpha, bHasWeapon && CurrentWeapon->IsReloading() ? 1.0f : 0.0f, DeltaTime, 7.0f);
+
+	// base pose: hip -> aimed, then sprint carry (not while aiming), reload tilt, and the draw raise on top
+	FVector Sight = FMath::Lerp(HipSight, AimSight, AimAlpha);
+	FQuat Rotation = FQuat::Identity;
+	const float Sprint = SprintAlpha * (1.0f - AimAlpha);
+	Sight = FMath::Lerp(Sight, SprintSight, Sprint);
+	Rotation = FQuat::Slerp(Rotation, SprintRotation.Quaternion(), Sprint);
+	Sight = FMath::Lerp(Sight, ReloadSight, ReloadAlpha);
+	Rotation = FQuat::Slerp(Rotation, ReloadRotation.Quaternion(), ReloadAlpha);
+	const float Draw = FMath::SmoothStep(0.0f, 1.0f, DrawAlpha);
+	Sight = FMath::Lerp(DrawSight, Sight, Draw);
+	Rotation = FQuat::Slerp(DrawRotation.Quaternion(), Rotation, Draw);
+
+	// motion: the same offsets the camera mode uses, plus the muzzle lagging a turn and climbing on a shot
+	const FRotator Turn(
+		Impulse.X * KickPitchPerCm - Sway.Y * SwayDegreesPerCm * Loose,
+		-Sway.X * SwayDegreesPerCm * Loose,
+		0.0);
+	HoldPose = FTransform(Rotation * Turn.Quaternion(), Sight + MotionOffset);
+	HoldPivot->SetRelativeTransform(HoldPose);
+	Camera->SetRelativeLocation(RestLocation);
+
+	if (!bHasWeapon && WeaponAlpha < 1.e-3f)
+	{
+		WeaponAlpha = 0.0f;
+		Sway = SwayRate = Impulse = ImpulseRate = FVector2D::ZeroVector;
+		Handling = HandlingRate = HandlingTarget = FVector::ZeroVector;
 		SetComponentTickEnabled(false);
 	}
 }

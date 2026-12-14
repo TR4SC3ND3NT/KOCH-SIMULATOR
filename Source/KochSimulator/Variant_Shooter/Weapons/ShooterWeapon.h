@@ -320,6 +320,9 @@ public:
 	/** True while reloading */
 	bool IsReloading() const { return bReloading; }
 
+	/** 0..1 through a magazine reload (first-person hand choreography); negative when not reloading or loading by the round. */
+	float GetReloadProgress() const;
+
 	/** True while the trigger is held or a burst / queued shot is still to come */
 	bool IsFiring() const { return bIsFiring || bShotQueued || BurstShotsLeft > 0; }
 
