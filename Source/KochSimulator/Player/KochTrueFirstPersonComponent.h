@@ -47,6 +47,8 @@ struct FKochGunHold
 	FVector PistolGripCentre = FVector::ZeroVector;
 	FVector PistolGripAxis = FVector::DownVector;
 	float PistolGripRadius = 0.0f;
+	/** Trigger point, gun space (zero: none). */
+	FVector TriggerPoint = FVector::ZeroVector;
 };
 class USceneComponent;
 class USkeletalMeshComponent;

@@ -47,6 +47,11 @@ struct FKochArmIK
 	FVector RightWrapCentre = FVector::ZeroVector;
 	FVector RightWrapAxis = FVector::DownVector;
 	float RightWrapRadius = 0.0f;
+	/** Trigger (component space; axis across the gun) for the right index finger, and the left thumb's direction. */
+	FVector TriggerCentre = FVector::ZeroVector;
+	FVector TriggerAxis = FVector::RightVector;
+	bool bTrigger = false;
+	FVector LeftThumb = FVector::ZeroVector;
 };
 
 USTRUCT()
@@ -122,6 +127,10 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
 	FVector LeftPalmDirection = FVector(0.0, -0.3, 0.95);
+
+	/** Where the support hand's thumb points, in the gun's axes: forward along the handguard's left side. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	FVector LeftThumbDirection = FVector(0.9, -0.15, 0.25);
 
 	/** Firing hand on the pistol grip, in the gun's axes: knuckles forward and up round the grip's front, palm toward
 	 *  the gun's left (used when the weapon data gives FKochWeaponGrip::RightKnuckle). */

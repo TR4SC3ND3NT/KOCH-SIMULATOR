@@ -163,6 +163,10 @@ struct FKochWeaponGrip
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip", meta=(Units="cm"))
 	float PistolGripRadius = 0.0f;
+
+	/** The trigger, gun mesh space (cm): the right index finger closes on it instead of the grip. Zero: no trigger finger. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Grip")
+	FVector TriggerPoint = FVector::ZeroVector;
 };
 
 /** Procedural first-person handling for guns without (enough) clips: the weapon dips and shifts during a reload,

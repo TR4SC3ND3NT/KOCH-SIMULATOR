@@ -887,6 +887,8 @@ def feel_pass(rifle):
     grip.set_editor_property("pistol_grip_centre", unreal.Vector(0.0, -6.9, -9.3))
     grip.set_editor_property("pistol_grip_axis", unreal.Vector(0.0, -0.28, -0.96))
     grip.set_editor_property("pistol_grip_radius", 1.5)
+    # the trigger blade, just ahead of the grip (the right index finger rests on it)
+    grip.set_editor_property("trigger_point", unreal.Vector(0.0, -4.3, -5.5))
     ak.set_editor_property("grip", grip)
     ak.set_editor_property("recoil", recoil_spec(0.75, 0.3, 0.6, 0.1, 10.0, 1.15, 0.3, 2.8, 5.0))
     ak.set_editor_property("view_kick", 1.6)

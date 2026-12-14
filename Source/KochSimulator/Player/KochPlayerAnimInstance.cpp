@@ -167,6 +167,30 @@ namespace
 	}
 }
 
+namespace
+{
+	constexpr float TriggerRadius = 0.3f; // cm: the trigger blade as a thin bar across the gun
+
+	/** Swings a thumb (three joints) about its base so it points along Want (component space), segments unchanged. */
+	void AimThumb(FCSPose<FCompactPose>& Pose, const FCompactPoseBoneIndex Joints[3], const FVector& Want, TArray<FBoneTransform, TInlineAllocator<32>>& Out)
+	{
+		FTransform T[3] = { Pose.GetComponentSpaceTransform(Joints[0]), Pose.GetComponentSpaceTransform(Joints[1]), Pose.GetComponentSpaceTransform(Joints[2]) };
+		const FVector Base = T[0].GetLocation();
+		const FVector Current = (T[2].GetLocation() - Base).GetSafeNormal();
+		if (Current.IsNearlyZero() || Want.IsNearlyZero())
+		{
+			return;
+		}
+		const FQuat Swing = FQuat::FindBetweenNormals(Current, Want.GetSafeNormal());
+		for (int32 I = 0; I < 3; ++I)
+		{
+			T[I].SetRotation((Swing * T[I].GetRotation()).GetNormalized());
+			T[I].SetLocation(Base + Swing.RotateVector(T[I].GetLocation() - Base));
+			Out.Emplace(Joints[I], T[I]);
+		}
+	}
+}
+
 bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnimNode_Base* InRootNode)
 {
 	if (InRootNode != GetRootNode() || ArmIK.Alpha <= 0.0f)
@@ -214,7 +238,18 @@ void FKochPlayerAnimInstanceProxy::WrapFingers(FPoseContext& Output) const
 			const FCompactPoseBoneIndex Joints[3] = { Bone(Finger, 1), Bone(Finger, 2), Bone(Finger, 3) };
 			if (Joints[0] != INDEX_NONE && Joints[1] != INDEX_NONE && Joints[2] != INDEX_NONE)
 			{
-				WrapFinger(Pose, Joints, Palm, Centre, Axis, Radius, Curled);
+				// the firing hand's index finger rests on the trigger, the rest close on the grip
+				const bool bTriggerFinger = !bLeft && ArmIK.bTrigger && FCString::Strcmp(Finger, TEXT("index")) == 0;
+				WrapFinger(Pose, Joints, Palm, bTriggerFinger ? ArmIK.TriggerCentre : Centre, bTriggerFinger ? ArmIK.TriggerAxis : Axis,
+					bTriggerFinger ? TriggerRadius : Radius, Curled);
+			}
+		}
+		if (bLeft && !ArmIK.LeftThumb.IsZero())
+		{
+			const FCompactPoseBoneIndex Thumb[3] = { Bone(TEXT("thumb"), 1), Bone(TEXT("thumb"), 2), Bone(TEXT("thumb"), 3) };
+			if (Thumb[0] != INDEX_NONE && Thumb[1] != INDEX_NONE && Thumb[2] != INDEX_NONE)
+			{
+				AimThumb(Pose, Thumb, ArmIK.LeftThumb, Curled);
 			}
 		}
 	};
@@ -373,6 +408,10 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 	ArmIK.RightWrapRadius = Hold.PistolGripRadius;
 	ArmIK.RightWrapCentre = ArmIK.GunCS.TransformPosition(Hold.PistolGripCentre);
 	ArmIK.RightWrapAxis = ArmIK.GunCS.TransformVectorNoScale(Hold.PistolGripAxis).GetSafeNormal();
+	ArmIK.bTrigger = !Hold.TriggerPoint.IsZero();
+	ArmIK.TriggerCentre = ArmIK.GunCS.TransformPosition(Hold.TriggerPoint);
+	ArmIK.TriggerAxis = GunRight;
+	ArmIK.LeftThumb = LeftGripAlpha > 0.5f ? GunAxes(LeftThumbDirection) : FVector::ZeroVector;
 
 	// elbows down, out to the side and a little back, in the body's component space
 	const FRotator Facing(0.0, Pawn->GetControlRotation().Yaw, 0.0);

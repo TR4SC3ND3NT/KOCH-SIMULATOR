@@ -330,6 +330,7 @@ bool UKochTrueFirstPersonComponent::GetArmIKTargets(FKochGunHold& Out) const
 		Out.PistolGripCentre = Data->Grip.PistolGripCentre;
 		Out.PistolGripAxis = Data->Grip.PistolGripAxis.GetSafeNormal();
 		Out.PistolGripRadius = Data->Grip.PistolGripRadius;
+		Out.TriggerPoint = Data->Grip.TriggerPoint;
 	}
 	// the camera component still has last frame's rotation here; the view this frame will use is the control rotation
 	const FTransform View(Owner->GetControlRotation(), Camera->GetComponentLocation());
