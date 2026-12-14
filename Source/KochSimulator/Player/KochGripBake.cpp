@@ -11,10 +11,9 @@ namespace
 	constexpr float BakePalmStep = 0.25f;      // cm the palm is moved out of the gun per try
 	constexpr int32 BakePalmTries = 24;        // so at most 6 cm
 	constexpr double BakeRayLength = 300.0;    // cm, longer than any gun, for the inside test
-	constexpr float BakeFingerOpen = -35.0f;   // degrees a finger's knuckle may open before closing on the gun
-	constexpr float BakeFingerOpenMore = -60.0f; // tried when the finger starts inside the gun
-	constexpr float BakeFingerClose = 100.0f;  // degrees a joint may flex at most
-	constexpr float BakeFingerStep = 4.0f;     // degrees per search step before bisection
+	constexpr float BakeFingerOpen = -35.0f;   // degrees a joint may open from the authored pose to come out of the gun
+	constexpr float BakeFingerClose = 18.0f;   // degrees a joint may close from the authored pose to reach the surface
+	constexpr float BakeFingerStep = 2.0f;     // degrees per search step before bisection
 	constexpr float BakeTipShare = 0.85f;      // no tip bone: the last segment is taken as this share of the middle one
 
 	const TCHAR* const BakeDigits[] = { TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky") };
@@ -211,46 +210,46 @@ bool KochGrip::BakeHand(const USkeletalMeshComponent& Body, const FTransform& Gu
 			}
 			return false;
 		};
+		// the authored finger is kept as far as possible: a joint opens just enough to come out of the gun, or closes a
+		// little to rest on its surface; nothing more
 		for (int32 K = 0; K < 3; ++K)
 		{
-			float Start = K == 0 ? BakeFingerOpen : 0.0f;
-			if (Touches(K, Start))
+			float Turned = 0.0f;
+			if (Touches(K, 0.0f))
 			{
-				if (K != 0 || Touches(K, BakeFingerOpenMore))
+				float Clear = 0.0f;
+				for (float Degrees = -BakeFingerStep; Degrees >= BakeFingerOpen; Degrees -= BakeFingerStep)
+				{
+					if (!Touches(K, Degrees))
+					{
+						Clear = Degrees;
+						break;
+					}
+				}
+				if (Clear == 0.0f)
 				{
 					Out.Report.Append(TEXT(" in"));
-					continue; // in contact from here on (or stuck inside): leave this joint
+					continue; // cannot come out from this joint: the next joint tries
 				}
-				Start = BakeFingerOpenMore;
+				Turned = Clear;
 			}
-			float Open = Start;
-			float Closed = Start;
-			bool bContact = false;
-			for (float Degrees = Start + BakeFingerStep; Degrees <= BakeFingerClose; Degrees += BakeFingerStep)
+			else
 			{
-				if (Touches(K, Degrees))
+				for (float Degrees = BakeFingerStep; Degrees <= BakeFingerClose; Degrees += BakeFingerStep)
 				{
-					Closed = Degrees;
-					bContact = true;
-					break;
+					if (Touches(K, Degrees))
+					{
+						break;
+					}
+					Turned = Degrees;
 				}
-				Open = Degrees;
-			}
-			if (!bContact && K == 0)
-			{
-				Out.Report.Append(TEXT(" -"));
-				break; // this digit does not reach the gun: it keeps the clip's pose
-			}
-			if (bContact)
-			{
-				for (int32 Step = 0; Step < 6; ++Step)
+				if (Turned >= BakeFingerClose)
 				{
-					const float Mid = (Open + Closed) * 0.5f;
-					(Touches(K, Mid) ? Closed : Open) = Mid;
+					Turned = 0.0f; // nothing within reach: the authored angle stays
 				}
 			}
-			Out.Report.Appendf(TEXT(" %.0f"), Open);
-			const FQuat Turn(Axis, FMath::DegreesToRadians(Open));
+			Out.Report.Appendf(TEXT(" %.0f"), Turned);
+			const FQuat Turn(Axis, FMath::DegreesToRadians(Turned));
 			for (int32 I = K + 1; I < 4; ++I)
 			{
 				P[I] = P[K] + Turn.RotateVector(P[I] - P[K]);

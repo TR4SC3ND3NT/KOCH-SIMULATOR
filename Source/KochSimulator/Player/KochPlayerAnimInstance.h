@@ -60,6 +60,8 @@ struct FKochArmIK
 	float LeftBakeAlpha = 0.0f;
 	/** The firing hand moved this far (gun space, cm) to keep its palm out of the gun (clip-hold mode only). */
 	FVector RightPalmOffset = FVector::ZeroVector;
+	/** Hands keep the clip's (animator-authored) angle on the gun; only their position moves onto this gun's grips. */
+	bool bClipHandAngles = true;
 };
 
 USTRUCT()
@@ -138,6 +140,12 @@ public:
 
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
 	FVector LeftPalmDirection = FVector(0.0, -0.3, 0.95);
+
+	/** Hands keep the clip's angle relative to its gun and are only moved onto this gun's grips. Off (default): the hand
+	 *  frames below orient the hands (the clip's support-hand angle swings the forearm across the view on this gun).
+	 *  Either way the fingers keep the clip's authored shape; the grip bake only nudges them out of / onto the gun. */
+	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")
+	bool bClipHandAngles = false;
 
 	/** Where the support hand's thumb points, in the gun's axes: forward along the handguard's left side. */
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Player")

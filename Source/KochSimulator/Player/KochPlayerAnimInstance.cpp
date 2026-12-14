@@ -172,6 +172,7 @@ namespace
 namespace
 {
 	constexpr float TriggerRadius = 0.3f; // cm: the trigger blade as a thin bar across the gun
+	constexpr bool bCylinderFingerWrap = false; // kept for guns without a readable model; authored fingers + bake win
 
 	/** Swings a thumb (three joints) about its base so it points along Want (component space), segments unchanged. */
 	void AimThumb(FCSPose<FCompactPose>& Pose, const FCompactPoseBoneIndex Joints[3], const FVector& Want, TArray<FBoneTransform, TInlineAllocator<32>>& Out)
@@ -201,7 +202,8 @@ bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnim
 	}
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	ApplyArmIK(Output);
-	if ((ArmIK.LeftWrapRadius > 0.0f && ArmIK.LeftBake.IsEmpty()) || (ArmIK.RightWrapRadius > 0.0f && ArmIK.RightBake.IsEmpty()))
+	// no procedural finger curl: the fingers keep the clip's authored shape and the grip bake starts from it
+	if (bCylinderFingerWrap && ((ArmIK.LeftWrapRadius > 0.0f && ArmIK.LeftBake.IsEmpty()) || (ArmIK.RightWrapRadius > 0.0f && ArmIK.RightBake.IsEmpty())))
 	{
 		WrapFingers(Output);
 	}
@@ -335,8 +337,10 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 	{
 		// firing hand wrapped round the pistol grip (the clip's hold belongs to another rifle)
 		FVector KnuckleInHand;
-		const FQuat Grip = ArmIKHandRotation(Pose, Pose.GetComponentSpaceTransform(HandR), KnuckleR, IndexR, PinkyR,
+		const FQuat Procedural = ArmIKHandRotation(Pose, Pose.GetComponentSpaceTransform(HandR), KnuckleR, IndexR, PinkyR,
 			ArmIK.RightFingers, ArmIK.RightPalm, false, KnuckleInHand);
+		// authored: the clip's hold on its gun (GunRelHand), only moved so the knuckle sits on this gun's grip
+		const FQuat Grip = ArmIK.bClipHandAngles ? RightTarget.GetRotation() : Procedural;
 		RightTarget.SetRotation(Grip);
 		RightTarget.SetLocation(ArmIK.GunCS.TransformPosition(ArmIK.RightGrip) - Grip.RotateVector(KnuckleInHand));
 	}
@@ -350,7 +354,9 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 	if (ArmIK.LeftGripAlpha > 0.0f && KnuckleL != INDEX_NONE && IndexL != INDEX_NONE && PinkyL != INDEX_NONE)
 	{
 		FVector KnuckleInHand;
-		const FQuat GripRotation = ArmIKHandRotation(Pose, ClipLeft, KnuckleL, IndexL, PinkyL, ArmIK.LeftFingers, ArmIK.LeftPalm, true, KnuckleInHand);
+		const FQuat Procedural = ArmIKHandRotation(Pose, ClipLeft, KnuckleL, IndexL, PinkyL, ArmIK.LeftFingers, ArmIK.LeftPalm, true, KnuckleInHand);
+		// authored: the clip's support hand angle relative to its gun, carried over to this gun
+		const FQuat GripRotation = ArmIK.bClipHandAngles ? LeftTarget.GetRotation() : Procedural;
 		const FVector Wrist = ArmIK.GunCS.TransformPosition(ArmIK.LeftGrip) - GripRotation.RotateVector(KnuckleInHand);
 		const double GripAlpha = ArmIK.LeftGripAlpha;
 		LeftTarget.SetLocation(FMath::Lerp(LeftTarget.GetLocation(), Wrist, GripAlpha));
@@ -441,6 +447,7 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 		ArmIK.LeftGrip = Hold.LeftGrip + Hold.Forward * Offset.X + GunRightLocal * Offset.Y + Hold.Up * Offset.Z;
 	}
 	ArmIK.ForearmTwistShare = ForearmTwistShare;
+	ArmIK.bClipHandAngles = bClipHandAngles;
 	ArmIK.bRightGrip = Hold.bRightGrip;
 	ArmIK.RightGrip = Hold.RightGrip;
 
@@ -470,7 +477,7 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 	ArmIK.bTrigger = !Hold.TriggerPoint.IsZero();
 	ArmIK.TriggerCentre = ArmIK.GunCS.TransformPosition(Hold.TriggerPoint);
 	ArmIK.TriggerAxis = GunRight;
-	ArmIK.LeftThumb = LeftGripAlpha > 0.5f ? GunAxes(LeftThumbDirection) : FVector::ZeroVector;
+	ArmIK.LeftThumb = FVector::ZeroVector; // the authored thumb reads better than any swing
 
 	// elbows down, out to the side and a little back, in the body's component space
 	const FRotator Facing(0.0, Pawn->GetControlRotation().Yaw, 0.0);
