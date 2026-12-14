@@ -41,7 +41,7 @@ namespace
 	constexpr double ArmIKPoleDistance = 10.0;     // cm the right elbow hint is pushed down and out from the clip's elbow
 	constexpr double ArmIKLeftPoleDistance = 40.0; // cm the left elbow hint sits below and outside the arm's midpoint
 	constexpr double ArmIKStretchStart = 0.97;     // the arm may stretch from 97% of its length...
-	constexpr double ArmIKStretchMax = 1.04;       // ...to 4% longer (unseen) before the hand stops short of the gun
+	constexpr double ArmIKStretchMax = 1.06;       // ...to 6% longer (unseen) before the hand stops short of the gun
 
 	FCompactPoseBoneIndex ArmIKBone(const FBoneContainer& Bones, const FName Name)
 	{
@@ -201,11 +201,51 @@ bool FKochPlayerAnimInstanceProxy::Evaluate_WithRoot(FPoseContext& Output, FAnim
 	}
 	EvaluateAnimationNode_WithRoot(Output, InRootNode);
 	ApplyArmIK(Output);
-	if (ArmIK.LeftWrapRadius > 0.0f || ArmIK.RightWrapRadius > 0.0f)
+	if ((ArmIK.LeftWrapRadius > 0.0f && ArmIK.LeftBake.IsEmpty()) || (ArmIK.RightWrapRadius > 0.0f && ArmIK.RightBake.IsEmpty()))
 	{
 		WrapFingers(Output);
 	}
+	if (!ArmIK.LeftBake.IsEmpty() || !ArmIK.RightBake.IsEmpty())
+	{
+		ApplyBakedFingers(Output);
+	}
 	return true;
+}
+
+void FKochPlayerAnimInstanceProxy::ApplyBakedFingers(FPoseContext& Output) const
+{
+	const FBoneContainer& Bones = Output.Pose.GetBoneContainer();
+	FCSPose<FCompactPose> Pose;
+	Pose.InitPose(Output.Pose);
+	TArray<FBoneTransform, TInlineAllocator<32>> Fitted;
+	auto Replay = [&](const FName HandName, const TArray<FName>& Names, const TArray<FTransform>& Relative, float Alpha)
+	{
+		const FCompactPoseBoneIndex Hand = ArmIKBone(Bones, HandName);
+		if (Hand == INDEX_NONE || Alpha <= 0.0f)
+		{
+			return;
+		}
+		const FTransform HandCS = Pose.GetComponentSpaceTransform(Hand);
+		for (int32 I = 0; I < Names.Num() && I < Relative.Num(); ++I)
+		{
+			const FCompactPoseBoneIndex Bone = ArmIKBone(Bones, Names[I]);
+			if (Bone != INDEX_NONE)
+			{
+				FTransform Blended;
+				Blended.Blend(Pose.GetComponentSpaceTransform(Bone), Relative[I] * HandCS, Alpha);
+				Fitted.Emplace(Bone, Blended);
+			}
+		}
+	};
+	Replay(ArmIKHandL, ArmIK.LeftBakeBones, ArmIK.LeftBake, ArmIK.LeftBakeAlpha);
+	Replay(ArmIKHandR, ArmIK.RightBakeBones, ArmIK.RightBake, 1.0f);
+	if (Fitted.IsEmpty())
+	{
+		return;
+	}
+	Fitted.Sort(FCompareBoneTransformIndex());
+	Pose.LocalBlendCSBoneTransforms(Fitted, ArmIK.Alpha);
+	FCSPose<FCompactPose>::ConvertComponentPosesToLocalPoses(MoveTemp(Pose), Output.Pose);
 }
 
 void FKochPlayerAnimInstanceProxy::WrapFingers(FPoseContext& Output) const
@@ -255,8 +295,8 @@ void FKochPlayerAnimInstanceProxy::WrapFingers(FPoseContext& Output) const
 			}
 		}
 	};
-	WrapHand(TEXT("l"), true, ArmIK.LeftWrapCentre, ArmIK.LeftWrapAxis, ArmIK.LeftWrapRadius * ArmIK.LeftGripAlpha);
-	WrapHand(TEXT("r"), false, ArmIK.RightWrapCentre, ArmIK.RightWrapAxis, ArmIK.RightWrapRadius);
+	WrapHand(TEXT("l"), true, ArmIK.LeftWrapCentre, ArmIK.LeftWrapAxis, ArmIK.LeftBake.IsEmpty() ? ArmIK.LeftWrapRadius * ArmIK.LeftGripAlpha : 0.0f);
+	WrapHand(TEXT("r"), false, ArmIK.RightWrapCentre, ArmIK.RightWrapAxis, ArmIK.RightBake.IsEmpty() ? ArmIK.RightWrapRadius : 0.0f);
 	if (Curled.IsEmpty())
 	{
 		return;
@@ -287,6 +327,7 @@ void FKochPlayerAnimInstanceProxy::ApplyArmIK(FPoseContext& Output) const
 	const FTransform ClipGun = ArmIK.GunRelHand * Pose.GetComponentSpaceTransform(HandR);
 	const FTransform ClipLeft = Pose.GetComponentSpaceTransform(HandL);
 	FTransform RightTarget = ArmIK.GunRelHand.Inverse() * ArmIK.GunCS;
+	RightTarget.AddToTranslation(ArmIK.GunCS.TransformVectorNoScale(ArmIK.RightPalmOffset));
 	const FCompactPoseBoneIndex KnuckleR = ArmIKBone(Bones, ArmIKKnuckleR);
 	const FCompactPoseBoneIndex IndexR = ArmIKBone(Bones, ArmIKIndexR);
 	const FCompactPoseBoneIndex PinkyR = ArmIKBone(Bones, ArmIKPinkyR);
@@ -402,6 +443,22 @@ void UKochPlayerAnimInstance::UpdateArmIK(float DeltaSeconds)
 	ArmIK.ForearmTwistShare = ForearmTwistShare;
 	ArmIK.bRightGrip = Hold.bRightGrip;
 	ArmIK.RightGrip = Hold.RightGrip;
+
+	// fingers fitted to this gun: copied only when a new bake arrives; the palms move by the bake's offsets
+	if (Hold.BakeVersion != CopiedBakeVersion)
+	{
+		CopiedBakeVersion = Hold.BakeVersion;
+		ArmIK.LeftBakeBones = Hold.LeftBake ? Hold.LeftBake->Bones : TArray<FName>();
+		ArmIK.LeftBake = Hold.LeftBake ? Hold.LeftBake->RelativeToHand : TArray<FTransform>();
+		ArmIK.RightBakeBones = Hold.RightBake ? Hold.RightBake->Bones : TArray<FName>();
+		ArmIK.RightBake = Hold.RightBake ? Hold.RightBake->RelativeToHand : TArray<FTransform>();
+	}
+	const FVector LeftPalmOffset = Hold.LeftBake ? Hold.LeftBake->PalmOffset : FVector::ZeroVector;
+	const FVector RightPalmOffset = Hold.RightBake ? Hold.RightBake->PalmOffset : FVector::ZeroVector;
+	ArmIK.LeftGrip += LeftPalmOffset;
+	ArmIK.RightGrip += RightPalmOffset;
+	ArmIK.RightPalmOffset = ArmIK.bRightGrip ? FVector::ZeroVector : RightPalmOffset;
+	ArmIK.LeftBakeAlpha = bMagazineChange ? 0.0f : LeftGripAlpha;
 	ArmIK.RightFingers = GunAxes(RightFingerDirection);
 	ArmIK.RightPalm = GunAxes(RightPalmDirection);
 	ArmIK.LeftWrapRadius = Hold.HandguardRadius;

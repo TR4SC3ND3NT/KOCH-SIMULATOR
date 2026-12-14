@@ -131,7 +131,7 @@ protected:
 	/** Pivot mode: where the gun's sight sits in view space (cm: X away from the eye, Y right, Z up). The bore is
 	 *  parallel to the view, so the gun points at the screen centre. */
 	UPROPERTY(EditAnywhere, Category="Hold")
-	FVector HipSight = FVector(32.0, 9.0, -9.0);
+	FVector HipSight = FVector(30.0, 9.0, -9.0);
 
 	/** Aimed: the sight on the view axis, this far in front of the eye. */
 	UPROPERTY(EditAnywhere, Category="Hold")

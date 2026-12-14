@@ -56,8 +56,10 @@ UKochTrueFirstPersonComponent::UKochTrueFirstPersonComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
 	PrimaryComponentTick.bStartWithTickEnabled = false;
-	// after animation (bones final) and before the camera manager reads the camera
-	PrimaryComponentTick.TickGroup = TG_PostUpdateWork;
+	// BEFORE the body animates (prerequisite set in SetupBodyAndCamera): the camera is placed from last frame's head, so
+	// the arm IK this frame aims at exactly the gun the player will see. Placing it after the animation left the hands a
+	// frame behind the gun whenever the view moved (hands sinking into the gun while looking around).
+	PrimaryComponentTick.TickGroup = TG_PrePhysics;
 	Appearance = TSoftObjectPtr<UKochHeroAppearance>(FSoftObjectPath(TEXT("/Game/KochSimulator/Characters/Hero/DA_Hero.DA_Hero")));
 }
 
@@ -121,7 +123,7 @@ void UKochTrueFirstPersonComponent::SetupBodyAndCamera()
 	WeaponPivot->SetupAttachment(Camera);
 	WeaponPivot->RegisterComponent();
 
-	AddTickPrerequisiteComponent(Body);
+	Body->PrimaryComponentTick.AddPrerequisite(this, PrimaryComponentTick);
 	bActive = true;
 	SetComponentTickEnabled(true);
 }
@@ -139,6 +141,9 @@ void UKochTrueFirstPersonComponent::BeginPlay()
 		if (ViewMotion && CVarKochWeaponHold.GetValueOnGameThread() != 0)
 		{
 			ViewMotion->SetHoldPivot(WeaponPivot);
+			// the pivot's pose too must be this frame's when the arms reach for it
+			ViewMotion->SetTickGroup(TG_PrePhysics);
+			Body->PrimaryComponentTick.AddPrerequisite(ViewMotion, ViewMotion->PrimaryComponentTick);
 		}
 	}
 }
@@ -240,6 +245,7 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	{
 		PlaceWatch();
 	}
+	BakeGrip();
 	if (ArmRig->IsVisible())
 	{
 		ArmRig->SetVisibility(false, false); // weapon code may show the rig again on equip
@@ -280,6 +286,9 @@ void UKochTrueFirstPersonComponent::UpdateHeldGun()
 			Previous->AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, HeldGunSocket);
 		}
 		HeldGun = nullptr;
+		BakedLeft = KochGrip::FBakedHand();
+		BakedRight = KochGrip::FBakedHand();
+		++BakeVersion;
 	}
 	if (!Gun || Gun == HeldGun.Get() || Gun->GetAttachParent() != Body)
 	{
@@ -303,6 +312,31 @@ void UKochTrueFirstPersonComponent::UpdateHeldGun()
 	Gun->SetWorldLocationAndRotation(WeaponPivot->GetComponentLocation() - Delta.RotateVector(SightFromGun), Delta * Gun->GetComponentQuat());
 	HeldGun = Gun;
 	HeldWeapon = Weapon;
+	KochGrip::GatherTriangles(Gun, GunTriangles);
+	bGripBaked = false;
+	GunAdoptedTime = GetWorld()->GetTimeSeconds();
+}
+
+void UKochTrueFirstPersonComponent::BakeGrip()
+{
+	constexpr double SettleSeconds = 0.4; // the arm IK has blended fully onto a freshly drawn gun by then
+	const AShooterWeapon* Weapon = HeldWeapon.Get();
+	if (bGripBaked || !HeldGun.IsValid() || !Weapon || !Inventory || Weapon->IsReloading()
+		|| Inventory->GetHandsState() != EKochHandsState::Ready || GetWorld()->GetTimeSeconds() - GunAdoptedTime < SettleSeconds)
+	{
+		return;
+	}
+	bGripBaked = true;
+	FKochGunHold Hold;
+	if (GunTriangles.IsEmpty() || !GetArmIKTargets(Hold))
+	{
+		return; // no readable model: the cylinder wrap from the weapon data stays
+	}
+	KochGrip::BakeHand(*Body, Hold.GunWorld, GunTriangles, TEXT("l"), BakedLeft);
+	KochGrip::BakeHand(*Body, Hold.GunWorld, GunTriangles, TEXT("r"), BakedRight);
+	++BakeVersion;
+	UE_LOG(LogKochSimulator, Log, TEXT("Grip bake %s: %d triangles; left palm %s:%s; right palm %s:%s"), *Weapon->GetName(), GunTriangles.Boxes.Num(),
+		*BakedLeft.PalmOffset.ToCompactString(), *BakedLeft.Report, *BakedRight.PalmOffset.ToCompactString(), *BakedRight.Report);
 }
 
 bool UKochTrueFirstPersonComponent::GetArmIKTargets(FKochGunHold& Out) const
@@ -320,6 +354,9 @@ bool UKochTrueFirstPersonComponent::GetArmIKTargets(FKochGunHold& Out) const
 	Out.Forward = GunNow.InverseTransformVectorNoScale(Muzzle.GetForwardVector());
 	Out.Up = GunNow.InverseTransformVectorNoScale(Muzzle.GetUpVector());
 	Out.ReloadProgress = Weapon->GetReloadProgress();
+	Out.LeftBake = BakedLeft.bValid ? &BakedLeft : nullptr;
+	Out.RightBake = BakedRight.bValid ? &BakedRight : nullptr;
+	Out.BakeVersion = BakeVersion;
 	const UKochWeaponData* Data = Weapon->GetWeaponData();
 	Out.bRightGrip = Data && !Data->Grip.RightKnuckle.IsZero();
 	Out.RightGrip = Out.bRightGrip ? Data->Grip.RightKnuckle : FVector::ZeroVector;

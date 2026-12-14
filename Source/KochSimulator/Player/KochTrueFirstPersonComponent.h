@@ -15,6 +15,7 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Player/KochGripBake.h"
 #include "KochTrueFirstPersonComponent.generated.h"
 
 class ACharacter;
@@ -49,6 +50,10 @@ struct FKochGunHold
 	float PistolGripRadius = 0.0f;
 	/** Trigger point, gun space (zero: none). */
 	FVector TriggerPoint = FVector::ZeroVector;
+	/** Hands fitted to this gun's geometry (KochGrip::BakeHand), null until baked; BakeVersion changes with every bake. */
+	const KochGrip::FBakedHand* LeftBake = nullptr;
+	const KochGrip::FBakedHand* RightBake = nullptr;
+	int32 BakeVersion = 0;
 };
 class USceneComponent;
 class USkeletalMeshComponent;
@@ -111,6 +116,9 @@ private:
 	/** Fits the wristwatch to the posed left forearm (once, on the first animated frame) and pins it to the twist bone. */
 	void PlaceWatch();
 
+	/** Once the held gun is ready (drawn, not reloading) and the arms have settled on it: fits both hands to its triangles. */
+	void BakeGrip();
+
 	UPROPERTY(Transient)
 	TObjectPtr<UKochHeroAppearance> LoadedAppearance;
 
@@ -140,6 +148,14 @@ private:
 	TWeakObjectPtr<AShooterWeapon> HeldWeapon;
 	FName HeldGunSocket;
 	FTransform GunRelHand = FTransform::Identity;
+
+	/** The held gun's triangles and the hands fitted to them (see KochGripBake.h). */
+	KochGrip::FTriangles GunTriangles;
+	KochGrip::FBakedHand BakedLeft;
+	KochGrip::FBakedHand BakedRight;
+	int32 BakeVersion = 0;
+	bool bGripBaked = false;
+	double GunAdoptedTime = 0.0;
 
 	TWeakObjectPtr<UAnimInstance> BoundRigAnim;
 	TWeakObjectPtr<ACharacter> Character;

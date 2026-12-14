@@ -52,6 +52,14 @@ struct FKochArmIK
 	FVector TriggerAxis = FVector::RightVector;
 	bool bTrigger = false;
 	FVector LeftThumb = FVector::ZeroVector;
+	/** Fingers fitted to this gun (KochGrip): joints relative to each hand, replayed after the arm IK (empty: none). */
+	TArray<FName> LeftBakeBones;
+	TArray<FTransform> LeftBake;
+	TArray<FName> RightBakeBones;
+	TArray<FTransform> RightBake;
+	float LeftBakeAlpha = 0.0f;
+	/** The firing hand moved this far (gun space, cm) to keep its palm out of the gun (clip-hold mode only). */
+	FVector RightPalmOffset = FVector::ZeroVector;
 };
 
 USTRUCT()
@@ -71,8 +79,11 @@ protected:
 private:
 	void ApplyArmIK(FPoseContext& Output) const;
 
-	/** Closes each finger of a hand on a cylinder (after the arm IK): see WrapFinger in the .cpp. */
+	/** Closes each finger of a hand on a cylinder (after the arm IK): see WrapFinger in the .cpp. Fallback until baked. */
 	void WrapFingers(FPoseContext& Output) const;
+
+	/** Replays the fingers fitted to the gun's geometry (FKochArmIK::LeftBake / RightBake) relative to the placed hands. */
+	void ApplyBakedFingers(FPoseContext& Output) const;
 };
 class UAnimSequenceBase;
 
@@ -174,6 +185,7 @@ private:
 	TWeakObjectPtr<UKochTrueFirstPersonComponent> TrueFirstPerson;
 	float ArmIKAlpha = 0.0f;
 	float LeftGripAlpha = 0.0f;
+	int32 CopiedBakeVersion = -1;
 	bool bWasInAir = false;
 	float AirTime = 0.0f;
 };

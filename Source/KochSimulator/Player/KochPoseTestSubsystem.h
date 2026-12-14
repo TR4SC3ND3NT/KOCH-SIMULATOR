@@ -54,7 +54,7 @@ private:
 	void LogShotState(AShooterCharacter& Hero, const FString& Shot) const;
 
 	/** Finger segments (palm to tip, both hands) that cross the visible gun model's triangles; names in OutNames if given. */
-	static int32 CountFingerCuts(const AShooterCharacter& Hero, FString* OutNames);
+	static int32 CountFingerCuts(const AShooterCharacter& Hero, FString* OutNames, const FTransform* RenderedGun = nullptr);
 	void Finish(const TCHAR* Reason);
 
 	TWeakObjectPtr<AShooterCharacter> Hero;

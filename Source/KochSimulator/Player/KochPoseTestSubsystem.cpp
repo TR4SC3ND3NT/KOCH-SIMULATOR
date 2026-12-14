@@ -276,7 +276,8 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 	}
 	++Stats.Frames;
 	const FTransform View(Player->GetControlRotation(), Camera->GetComponentLocation());
-	const bool bSettled = StageTime >= PoseStages[StageIndex].Duration * 0.5f;
+	// settled half of the stage, and not a hitch frame (the camera component lags the view by a whole long frame there)
+	const bool bSettled = StageTime >= PoseStages[StageIndex].Duration * 0.5f && GetWorld()->GetDeltaSeconds() <= PoseTestHitch;
 
 	// camera from the capsule's base, world axes: a pop is a step much larger than the previous frame's step
 	FVector Base = Character.GetActorLocation();
@@ -325,7 +326,7 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 					? static_cast<float>(FVector::Dist(GunWorld.TransformPosition(Hold.RightGrip), Body->GetSocketLocation(TEXT("middle_01_r"))))
 					: static_cast<float>(FVector::Dist((Hold.GunRelHand.Inverse() * GunWorld).GetLocation(), Body->GetSocketLocation(TEXT("hand_r"))));
 				Stats.HandRight = FMath::Max(Stats.HandRight, RightError);
-				Stats.FingerCuts = FMath::Max(Stats.FingerCuts, CountFingerCuts(Character, nullptr));
+				Stats.FingerCuts = FMath::Max(Stats.FingerCuts, CountFingerCuts(Character, nullptr, &GunWorld));
 				Stats.HandLeft = FMath::Max(Stats.HandLeft, static_cast<float>(FVector::Dist(GunWorld.TransformPosition(LeftGrip), Body->GetSocketLocation(TEXT("middle_01_l")))));
 			}
 		}
@@ -338,7 +339,7 @@ void UKochPoseTestSubsystem::Measure(AShooterCharacter& Character)
 	bHasLast = true;
 }
 
-int32 UKochPoseTestSubsystem::CountFingerCuts(const AShooterCharacter& Character, FString* OutNames)
+int32 UKochPoseTestSubsystem::CountFingerCuts(const AShooterCharacter& Character, FString* OutNames, const FTransform* RenderedGun)
 {
 	const AShooterWeapon* Weapon = Character.GetInventory()->GetHeldWeapon();
 	const USkeletalMeshComponent* Gun = Weapon ? Weapon->GetGameplayMesh() : nullptr;
@@ -362,7 +363,11 @@ int32 UKochPoseTestSubsystem::CountFingerCuts(const AShooterCharacter& Character
 		const FStaticMeshRenderData* Render = Mesh ? Mesh->GetRenderData() : nullptr;
 		if (Render && Render->LODResources.Num() > 0 && Render->LODResources[0].IndexBuffer.GetNumIndices() > 0)
 		{
-			Models.Add({ Model->GetComponentTransform(), &Render->LODResources[0] });
+			// where the model will be drawn: the gun component may still carry last frame's camera rotation here
+			const FTransform ModelWorld = RenderedGun
+				? Model->GetComponentTransform().GetRelativeTransform(Gun->GetComponentTransform()) * *RenderedGun
+				: Model->GetComponentTransform();
+			Models.Add({ ModelWorld, &Render->LODResources[0] });
 		}
 	}
 	auto Crosses = [&](const FVector& A, const FVector& B)
