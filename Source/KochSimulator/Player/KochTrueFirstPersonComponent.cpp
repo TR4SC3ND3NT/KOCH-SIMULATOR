@@ -762,13 +762,13 @@ void UKochTrueFirstPersonComponent::UpdateCaseArms()
 			{
 				bCaseDraw = true;
 				CaseFirst = Case->GetOpenTime();
-				CaseSecond = Primary->GetDrawTime();
+				CaseSecond = Case->GetPullTime();
 				CaseProgress = 0.0f;
 			}
 			else if (State == EKochHandsState::Holstering && Inventory->IsPacking())
 			{
 				bCaseDraw = false;
-				CaseFirst = Primary->GetHolsterTime();
+				CaseFirst = Case->GetStowTime();
 				CaseSecond = Case->GetCloseTime();
 				CaseProgress = 1.0f;
 			}
@@ -822,7 +822,8 @@ void UKochTrueFirstPersonComponent::UpdateCaseArms()
 	const FKochPathKey CaseKeys[] =
 	{
 		{ 0.0f,  FVector(25.0, 35.0, -80.0),   KochTurnZX(FVector(0.1, 0.5, 0.86), FVector(0.9, 0.0, -0.4)) },
-		{ 0.16f, FVector(44.0, 8.0, -61.0),    Held },
+		{ 0.12f, FVector(44.5, 6.5, -58.5),    KochTurnZX(FVector(-0.18, -0.2, 0.96), FVector(0.98, 0.0, 0.18)) },   // overshoot
+		{ 0.18f, FVector(44.0, 8.0, -61.0),    Held },
 		{ 0.66f, FVector(45.0, 8.0, -62.0),    Held },
 		{ 0.8f,  FVector(30.0, -25.0, -80.0),  Away },
 		{ 0.95f, FVector(12.0, -35.0, -100.0), Away },
@@ -849,6 +850,7 @@ void UKochTrueFirstPersonComponent::UpdateCaseArms()
 			{ CaseSplit, InCase.GetLocation(), From },
 			{ CaseLetGo, InCase.GetLocation() + HeldCase.TransformVectorNoScale(FVector(-5.0, 0.0, 22.0)), FQuat::Slerp(From, To, 0.1f) },
 			{ 0.84f,     AuthoredPivot.GetLocation() + FVector(-4.0, -2.0, -8.0), FQuat::Slerp(From, To, 0.8f) },
+			{ 0.93f,     AuthoredPivot.GetLocation() + FVector(0.0, 0.0, -1.2), To },   // settles into the hold
 			{ 1.0f,      AuthoredPivot.GetLocation(), To },
 		};
 		Pivot = KochPath(RifleKeys, UE_ARRAY_COUNT(RifleKeys), P);

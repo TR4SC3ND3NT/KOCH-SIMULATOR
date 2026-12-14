@@ -3,6 +3,7 @@
 #include "Weapons/KochGuitarCaseComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
 #include "Sound/SoundBase.h"
 
@@ -20,11 +21,21 @@ UKochGuitarCaseComponent::UKochGuitarCaseComponent()
 
 	// on the back, neck up behind the left shoulder: 22 cm behind the spine, centre at chest height, tilted ~12 degrees
 	BackTransform = FTransform(FRotator(0.0, 0.0, -12.0), FVector(-22.0, 0.0, 34.0));
+	auto Sound = [](const TCHAR* Path) { return TSoftObjectPtr<USoundBase>(FSoftObjectPath(Path)); };
+	OpenSequenceSound = Sound(TEXT("/Game/KochSimulator/Weapons/Audio/SC_Case_Open.SC_Case_Open"));
+	PullSound = Sound(TEXT("/Game/KochSimulator/Weapons/Audio/SC_Case_RifleOut.SC_Case_RifleOut"));
+	StowSound = Sound(TEXT("/Game/KochSimulator/Weapons/Audio/SC_Case_RifleIn.SC_Case_RifleIn"));
+	CloseSequenceSound = Sound(TEXT("/Game/KochSimulator/Weapons/Audio/SC_Case_Close.SC_Case_Close"));
 }
 
 void UKochGuitarCaseComponent::BeginPlay()
 {
 	Super::BeginPlay();
+
+	LoadedOpen = OpenSequenceSound.LoadSynchronous();
+	LoadedPull = PullSound.LoadSynchronous();
+	LoadedStow = StowSound.LoadSynchronous();
+	LoadedClose = CloseSequenceSound.LoadSynchronous();
 
 	// placed in actor space, then attached to the spine keeping that placement, so it follows the body's animation
 	// without depending on the bone's axis convention
@@ -41,19 +52,39 @@ void UKochGuitarCaseComponent::BeginPlay()
 
 void UKochGuitarCaseComponent::PlayOpen()
 {
-	PlayAtCase(OpenSound);
+	PlayAtCase(LoadedOpen ? LoadedOpen.Get() : OpenSound.Get());
+}
+
+void UKochGuitarCaseComponent::PlayPull()
+{
+	PlayAtCase(LoadedPull);
+}
+
+void UKochGuitarCaseComponent::PlayStow()
+{
+	PlayAtCase(LoadedStow);
 }
 
 void UKochGuitarCaseComponent::PlayClose()
 {
-	PlayAtCase(CloseSound);
+	PlayAtCase(LoadedClose ? LoadedClose.Get() : CloseSound.Get());
 }
 
 void UKochGuitarCaseComponent::PlayAtCase(USoundBase* Sound) const
 {
-	if (Sound)
+	if (!Sound)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, Sound, GetComponentLocation(), FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f,
-			nullptr, nullptr, GetOwner());
+		return;
 	}
+	// the player handles the case in front of the chest (UKochTrueFirstPersonComponent): heard there, not from the back
+	FVector Where = GetComponentLocation();
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	if (Pawn && Pawn->IsLocallyControlled())
+	{
+		FVector Eyes;
+		FRotator View;
+		Pawn->GetActorEyesViewPoint(Eyes, View);
+		Where = Eyes + View.RotateVector(FVector(40.0, 0.0, -30.0));
+	}
+	UGameplayStatics::PlaySoundAtLocation(this, Sound, Where, FRotator::ZeroRotator, 1.0f, 1.0f, 0.0f, nullptr, nullptr, GetOwner());
 }

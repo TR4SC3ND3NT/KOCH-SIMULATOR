@@ -90,9 +90,10 @@ AKochKnife::AKochKnife()
 	BladeMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/Items/M_KochKnifeBlade.M_KochKnifeBlade")));
 	// blade forward, edge down, tipped a little up and inward
 	RestOffset = FTransform(FRotator(8.0, -10.0, -15.0), FVector(30.0, 14.0, -15.0));
-	// hammer grip pointing the blade forward: the forearm comes from below, so the wrist is on the spine side and the
-	// index finger behind the guard (handle: x -5.5..5.5 cm, axis 0.3 cm below the origin; see Scripts/Blender/make_hand_items.py)
-	HandGrip = FTransform(FRotationMatrix::MakeFromXZ(FVector::UpVector, FVector::ForwardVector).ToQuat(), FVector(2.0, 0.0, -0.3));
+	// hammer grip pointing the blade forward: the shoulder is higher than the hand, so the wrist sits above and behind the
+	// handle and the fingers close round its edge side (palm to the left, as a right hand's); the index finger behind the
+	// guard (handle: x -5.5..5.5 cm, axis 0.3 cm below the origin; see Scripts/Blender/make_hand_items.py)
+	HandGrip = FTransform(FRotationMatrix::MakeFromXZ(-FVector::UpVector, FVector::ForwardVector).ToQuat(), FVector(2.0, 0.0, -0.3));
 }
 
 void AKochKnife::StartPrimaryUse()

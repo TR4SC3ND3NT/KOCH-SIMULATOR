@@ -8,6 +8,10 @@
 #   <Gun>_TailIn_01..04  wet-only convolution of the close shot with a synthetic concrete-corridor impulse response
 #                        (early reflections + flutter between parallel walls + two-band exponential decay, RT60 ~1 s)
 #   Case_Unzip, Case_Zip  procedural zipper (teeth clicks at the pull rate over a friction bed) + fabric flap
+#   Case_Open, Case_RifleOut, Case_RifleIn, Case_Close  the first-person guitar-case sequence's foley, timed to its beats
+#                        (UKochGuitarCaseComponent: open 0.8 s, pull 0.6 s, stow 0.55 s, close 0.7 s): fabric swing,
+#                        strap buckles, zipper, hand into the fabric, the rifle scraping out / in, swishes, a bump.
+#                        Only these: ... make_gun_audio.py case <out dir>
 #   Frag_Blast, Flash_Bang, Ear_Ringing, Grenade_Bounce_01..03, Grenade_Throw, Shell_Tink_01..03, Hit_Confirm(_Head),
 #   Kill_Confirm  synthesized (no recording needed)
 # Imported by setup_player_weapons.py. Run:
@@ -373,6 +377,80 @@ def kill_confirm():
     return fades(stereo(1.3 * thump + 0.6 * click, 2), 0.0, 0.04)
 
 
+def fabric_rustle(n, start, dur, gain, grains=40):
+    """Nylon rustle: short high crinkle grains scattered over [start, start + dur] s."""
+    out = np.zeros(n)
+    for _ in range(grains):
+        i = int((start + RNG.uniform(0.0, dur)) * RATE)
+        m = int(RNG.uniform(0.004, 0.022) * RATE)
+        if i + m < n:
+            out[i: i + m] += RNG.uniform(0.3, 1.0) * RNG.standard_normal(m) * np.exp(-np.arange(m) / (0.004 * RATE))
+    return gain * biquad(biquad(out, "band", 3800.0, 0.8), "high", 1200.0)
+
+
+def swish(n, center, width, freq, gain):
+    """Air moved by something swung past: band noise under a bell envelope (center, width in s)."""
+    t = np.arange(n) / RATE
+    return gain * biquad(RNG.standard_normal(n), "band", freq, 0.7) * np.exp(-((t - center) / width) ** 2)
+
+
+def bump(n, at, gain, freq=140.0):
+    """A dull soft hit (the case landing in the hands, the rifle bottoming in it)."""
+    out = np.zeros(n)
+    i, m = int(at * RATE), int(0.1 * RATE)
+    m = min(m, n - i)
+    out[i: i + m] = RNG.standard_normal(m) * np.exp(-np.arange(m) / (0.02 * RATE))
+    return gain * biquad(out, "low", freq)
+
+
+def ring(n, at, freq, gain, tau):
+    """A small metal part knocked: a decaying tone."""
+    out = np.zeros(n)
+    i = int(at * RATE)
+    t = np.arange(n - i) / RATE
+    out[i:] = np.sin(2 * np.pi * freq * t) * np.exp(-t / tau)
+    return gain * out
+
+
+def scrape(n, start, dur, gain):
+    """The rifle sliding against the nylon and the zipper teeth: stick-slip friction (band noise, jittered
+    amplitude) swelling over [start, start + dur] s, with a few teeth catching the metal."""
+    t = np.arange(n) / RATE
+    u = np.clip((t - start) / dur, 0.0, 1.0)
+    window = np.where((t >= start) & (t <= start + dur), np.sin(np.pi * u) ** 0.6, 0.0)
+    jitter = np.repeat(RNG.uniform(0.35, 1.0, n // 480 + 1), 480)[:n]   # 10 ms stick-slip steps
+    out = biquad(RNG.standard_normal(n), "band", 1700.0, 1.2) * jitter * window
+    for _ in range(6):
+        out += ring(n, start + RNG.uniform(0.1, 0.9) * dur, RNG.uniform(2400, 3600), 0.25, 0.004)
+    return gain * out
+
+
+def case_sequence(dst):
+    """The four foley parts of the first-person guitar-case sequence, each timed to its beats (see the header)."""
+    os.makedirs(dst, exist_ok=True)
+    n = int(0.85 * RATE)
+    swing = swish(n, 0.11, 0.07, 600.0, 0.8) + fabric_rustle(n, 0.0, 0.25, 0.6) + bump(n, 0.24, 0.5)
+    swing += ring(n, 0.07, 3200.0, 0.3, 0.01) + ring(n, 0.16, 4600.0, 0.25, 0.008)   # strap buckles
+    swing += fabric_rustle(n, 0.64, 0.16, 0.45, 25)                                  # the hand into the top
+    opened = stereo(swing, 12)
+    opened[: int(0.85 * RATE)] += 2.2 * zipper([(0.27, 0.35, 150, 270, 1.0)], 0.85)
+    save(os.path.join(dst, "Case_Open.wav"), fades(opened, 0.002, 0.05), -4.0)
+
+    n = int(0.6 * RATE)
+    out = scrape(n, 0.0, 0.2, 0.9) + ring(n, 0.2, 2600.0, 0.5, 0.03) + swish(n, 0.3, 0.09, 900.0, 0.7)
+    out += fabric_rustle(n, 0.0, 0.15, 0.3, 20)
+    save(os.path.join(dst, "Case_RifleOut.wav"), fades(stereo(out, 10), 0.002, 0.05), -5.0)
+
+    n = int(0.55 * RATE)
+    out = swish(n, 0.12, 0.08, 800.0, 0.6) + scrape(n, 0.3, 0.22, 0.85) + bump(n, 0.52, 0.7, 120.0)
+    save(os.path.join(dst, "Case_RifleIn.wav"), fades(stereo(out, 10), 0.002, 0.03), -5.0)
+
+    n = int(0.7 * RATE)
+    out = swish(n, 0.58, 0.08, 600.0, 0.7) + fabric_rustle(n, 0.5, 0.2, 0.5) + ring(n, 0.6, 3400.0, 0.3, 0.01)
+    closed = stereo(out, 12) + 2.2 * zipper([(0.13, 0.34, 220, 330, 1.0)], 0.7, tick_at=0.47)
+    save(os.path.join(dst, "Case_Close.wav"), fades(closed, 0.002, 0.05), -4.0)
+
+
 def main(lib, dst):
     os.makedirs(dst, exist_ok=True)
     ir = [corridor_ir() for _ in range(2)]
@@ -399,4 +477,7 @@ def main(lib, dst):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2])
+    if sys.argv[1] == "case":
+        case_sequence(sys.argv[2])
+    else:
+        main(sys.argv[1], sys.argv[2])

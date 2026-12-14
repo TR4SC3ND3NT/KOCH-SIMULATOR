@@ -20,13 +20,21 @@ public:
 
 	UKochGuitarCaseComponent();
 
-	/** Unzips the case (sound); the rifle can come out after GetOpenTime(). */
+	/** Swings the case round and unzips it (sound); the rifle can come out after GetOpenTime(). */
 	void PlayOpen();
 
-	/** Zips it shut over the rifle; done after GetCloseTime(). */
+	/** The rifle slides out of the opened case into the hands (sound); in hand after GetPullTime(). */
+	void PlayPull();
+
+	/** The rifle goes back into the case (sound); inside after GetStowTime(). */
+	void PlayStow();
+
+	/** Zips it shut over the rifle and swings it back (sound); done after GetCloseTime(). */
 	void PlayClose();
 
 	float GetOpenTime() const { return OpenTime; }
+	float GetPullTime() const { return PullTime; }
+	float GetStowTime() const { return StowTime; }
 	float GetCloseTime() const { return CloseTime; }
 
 protected:
@@ -49,6 +57,29 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Guitar Case", meta=(ClampMin=0, ClampMax=3, Units="s"))
 	float CloseTime = 0.7f;
 
+	/** Seconds from the opened case to the rifle in the hold (out of the top, stock first, pitched up). */
+	UPROPERTY(EditAnywhere, Category="Guitar Case", meta=(ClampMin=0.1, ClampMax=3, Units="s"))
+	float PullTime = 0.6f;
+
+	/** Seconds from the hold to the rifle back inside the case. */
+	UPROPERTY(EditAnywhere, Category="Guitar Case", meta=(ClampMin=0.1, ClampMax=3, Units="s"))
+	float StowTime = 0.55f;
+
+	/** Foley timed to the first-person case sequence (Scripts/Unreal/weapons/make_gun_audio.py "case"): swing round +
+	 *  unzip + hand in (OpenTime), rifle out (PullTime), rifle in (StowTime), zip + swing back (CloseTime). A missing
+	 *  one falls back to OpenSound / CloseSound (open, close) or silence. */
+	UPROPERTY(EditAnywhere, Category="Guitar Case")
+	TSoftObjectPtr<USoundBase> OpenSequenceSound;
+
+	UPROPERTY(EditAnywhere, Category="Guitar Case")
+	TSoftObjectPtr<USoundBase> PullSound;
+
+	UPROPERTY(EditAnywhere, Category="Guitar Case")
+	TSoftObjectPtr<USoundBase> StowSound;
+
+	UPROPERTY(EditAnywhere, Category="Guitar Case")
+	TSoftObjectPtr<USoundBase> CloseSequenceSound;
+
 	UPROPERTY(EditAnywhere, Category="Guitar Case")
 	TObjectPtr<USoundBase> OpenSound;
 
@@ -58,4 +89,17 @@ protected:
 private:
 
 	void PlayAtCase(USoundBase* Sound) const;
+
+	/** The sequence sounds, loaded at BeginPlay and held here (a soft pointer alone does not keep them loaded). */
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedOpen;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedPull;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedStow;
+
+	UPROPERTY(Transient)
+	TObjectPtr<USoundBase> LoadedClose;
 };

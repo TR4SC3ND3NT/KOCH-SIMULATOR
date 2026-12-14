@@ -618,6 +618,8 @@ void UKochInventoryComponent::RaiseActive()
 
 	float RaiseTime = 0.0f;
 	FKochInventorySlot& Slot = Slots[ActiveIndex];
+	// out of the opened guitar case: the case's own pull (UKochTrueFirstPersonComponent shows it on the same clock)
+	const bool bFromCase = ActiveIndex == static_cast<int32>(EKochItemSlot::Primary) && bPrimaryInCase && GuitarCase;
 	if (Slot.Weapon)
 	{
 		if (ActiveIndex == static_cast<int32>(EKochItemSlot::Primary))
@@ -631,6 +633,11 @@ void UKochInventoryComponent::RaiseActive()
 			Slot.Weapon->PlayHandlingSound(Data->Sounds.Draw);
 		}
 		RaiseTime = Slot.Weapon->GetDrawTime();
+		if (bFromCase)
+		{
+			GuitarCase->PlayPull();
+			RaiseTime = GuitarCase->GetPullTime();
+		}
 	}
 	else if (IKochEquippable* Equippable = GetEquippable(Slot.Item))
 	{
@@ -702,6 +709,12 @@ void UKochInventoryComponent::StartHolster(bool bPackIntoCase)
 			Slot.Weapon->PlayHandlingSound(Data->Sounds.Holster);
 		}
 		HolsterTime = Slot.Weapon->GetHolsterTime();
+		// back into the guitar case: the case's own stow (UKochTrueFirstPersonComponent shows it on the same clock)
+		if (bPacking)
+		{
+			GuitarCase->PlayStow();
+			HolsterTime = GuitarCase->GetStowTime();
+		}
 	}
 	else if (IKochEquippable* Equippable = GetEquippable(Slot.Item))
 	{
