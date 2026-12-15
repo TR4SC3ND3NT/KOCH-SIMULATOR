@@ -2,6 +2,9 @@
 
 #include "UI/KochLoadingScreen.h"
 #include "UI/KochFrameCapture.h"
+#if WITH_EDITOR
+#include "TextureCompiler.h"
+#endif
 #include "Save/KochSaveSubsystem.h"
 #include "UI/KochUISettings.h"
 #include "Engine/GameInstance.h"
@@ -206,6 +209,10 @@ void UKochLoadingScreenSubsystem::HandlePreLoadMap(const FString& MapName)
 	const FText Tip = Tips[NextTip++ % Tips.Num()];
 	if (ShownImage)
 	{
+#if WITH_EDITOR
+		// uncooked runs (-game from the editor binary) compile textures in the background and draw a grey stand-in
+		FTextureCompilingManager::Get().FinishCompilation({ ShownImage.Get() });
+#endif
 		ShownImage->SetForceMipLevelsToBeResident(30.0f); // a sharp still, not the first streamed mip
 		ShownImage->WaitForStreaming();
 	}

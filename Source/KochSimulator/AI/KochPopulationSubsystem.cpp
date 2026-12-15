@@ -817,6 +817,13 @@ void UKochPopulationSubsystem::Bark(uint8 Line, const AActor& Speaker)
 	{
 		return;
 	}
+	// the same line at most once per 25 s: a repeated shout reads as a loop, not a squad
+	static TMap<uint8, double> KochLastBarkByLine;
+	if (const double* Last = KochLastBarkByLine.Find(Line); Last && Now - *Last < 25.0 && Now >= *Last)
+	{
+		return;
+	}
+	KochLastBarkByLine.Add(Line, Now);
 	LastBarkTime = Now;
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{

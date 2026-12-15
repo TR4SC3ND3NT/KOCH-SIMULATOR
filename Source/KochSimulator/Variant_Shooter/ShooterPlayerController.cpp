@@ -65,7 +65,8 @@ void AShooterPlayerController::BeginPlay()
 	// so use PlayerDisplayName (config, later the settings menu) or the OS login name.
 	if (IsLocalPlayerController() && HasAuthority())
 	{
-		const FString Name = PlayerDisplayName.IsEmpty() ? FString(FPlatformProcess::UserName()) : PlayerDisplayName;
+		// never the OS login name (it is the player's real account name): a fixed in-game name unless one is set
+		const FString Name = PlayerDisplayName.IsEmpty() ? FString(TEXT("Hero")) : PlayerDisplayName;
 		if (AGameModeBase* GameMode = GetWorld()->GetAuthGameMode(); GameMode && !Name.IsEmpty())
 		{
 			GameMode->ChangeName(this, Name.Left(24), false);

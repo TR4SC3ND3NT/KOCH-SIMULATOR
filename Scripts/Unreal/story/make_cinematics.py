@@ -648,7 +648,8 @@ def build_opening(world):
     # The spawnable class here is only the editor preview. Keys are on his capsule centre and his actor yaw.
     guard_bp = unreal.load_asset(GUARD_BP)
     if guard_bp:
-        guard = add_actor(seq, sub, guard_bp.generated_class(), "Guard")
+        # an empty actor stands in for him: the real guard replaces it at run time (a guard spawnable would also spawn)
+        guard = add_actor(seq, sub, unreal.Actor, "Guard")
         if not unreal.KochCinematicData.tag_sequence_binding(seq, guard.get_id(), "Guard"):
             warn("guard binding not tagged")
         cdo = unreal.get_default_object(guard_bp.generated_class())
@@ -706,7 +707,7 @@ def build_opening(world):
         # the bus comes down the street: from the far lanes, low and wide, panning with it
         (0.0, 6.0, 24.0, 5.6, lambda t: (17600.0, 11450.0, ROAD_Z + 260.0), lambda t: plus(bus_at(t), (0.0, 0.0, -20.0))),
         # the door opens: on the sidewalk past the bus front, he steps down
-        (6.0, 10.6, 35.0, 2.8, lambda t: (16450.0, 12820.0, STREET_Z + 165.0), lambda t: plus(hero_at(t), (0.0, 0.0, 135.0))),
+        (6.0, 10.6, 40.0, 4.0, lambda t: (15250.0 + (t - 6.0) * 15.0, 12930.0, STREET_Z + 160.0), lambda t: plus(hero_at(t), (0.0, 0.0, 135.0))),
         # at the zebra and across: dollying back in front of him (north of him), eye level
         (10.6, 15.6, 45.0, 2.4, lambda t: plus(hero_at(t), (-40.0, -420.0, 155.0)), lambda t: plus(hero_at(t), (0.0, 0.0, 150.0))),
         # side tracking up to the gate canopy
@@ -720,7 +721,8 @@ def build_opening(world):
         (t_attack, t_free, 35.0, 4.0, lambda t: plus(mid, (-260.0, 300.0, 140.0)),
          lambda t: plus((GUARD_STOP[0], GUARD_STOP[1], GATE_Z), (0.0, 0.0, 135.0 if t < t_stab + 0.6 else 50.0))),
         # through the turnstile: from behind him into his eyes
-        (t_free, length_s, 28.0, 4.0, lambda t: plus(hero_at(t), (0.0, 330.0, 190.0)), "eye"),
+        # through the turnstile, away from us; the cut back to play is a short fade (CIN FadeOutSeconds)
+        (t_free, length_s, 32.0, 4.0, lambda t: plus(lane, (-90.0 + (t - t_free) * 10.0, 520.0, 175.0)), lambda t: plus(hero_at(t), (0.0, 0.0, 140.0))),
     ]
     # a soft fill that rides with him (camera side, above): the sun is behind him in most shots
     try:

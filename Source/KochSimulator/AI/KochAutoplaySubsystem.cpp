@@ -811,6 +811,29 @@ bool UKochAutoplaySubsystem::UpdateCombat(AShooterCharacter& Player, float Delta
 		return false;
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
+	// push on: after ~18 s of fighting, ignore enemies for a while and walk the route (directors keep sending squads;
+	// a run that only fights never reaches the boss). One autoplay at a time, so function statics are enough.
+	static double KochPushUntil = 0.0;
+	static float KochFightTime = 0.0f;
+	if (Now < KochPushUntil)
+	{
+		ReleaseInputs(Player);
+		Target.Reset();
+		return false;
+	}
+	if (Target.IsValid())
+	{
+		KochFightTime += DeltaTime;
+		if (KochFightTime > 18.0f)
+		{
+			KochFightTime = 0.0f;
+			KochPushUntil = Now + 9.0;
+			UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: pushing on."));
+			ReleaseInputs(Player);
+			Target.Reset();
+			return false;
+		}
+	}
 	if (Now >= NextTargetScanTime)
 	{
 		NextTargetScanTime = Now + 0.2;

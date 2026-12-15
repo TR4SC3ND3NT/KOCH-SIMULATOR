@@ -17,6 +17,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/DamageEvents.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
@@ -143,9 +144,14 @@ AKochCharger::AKochCharger()
 	PrimaryActorTick.bStartWithTickEnabled = false; // only while charging
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Slab(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Steel(TEXT("/Game/KochSimulator/Greybox/Materials/MI_Steel_Paint_Dark.MI_Steel_Paint_Dark"));
 	ShieldMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldMesh"));
 	ShieldMesh->SetupAttachment(GetCapsuleComponent());
 	ShieldMesh->SetStaticMesh(Slab.Object);
+	if (Steel.Succeeded())
+	{
+		ShieldMesh->SetMaterial(0, Steel.Object); // painted steel riot shield (the cube's own material is a grid)
+	}
 	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	ShieldMesh->SetCollisionObjectType(ECC_WorldDynamic);
 	ShieldMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -161,10 +167,6 @@ AKochCharger::AKochCharger()
 void AKochCharger::BeginPlay()
 {
 	Super::BeginPlay();
-	if (UMaterialInstanceDynamic* Paint = ShieldMesh->CreateAndSetMaterialInstanceDynamic(0))
-	{
-		Paint->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.025f, 0.04f));
-	}
 	DefaultMaxWalkSpeed = GetCharacterMovement()->MaxWalkSpeed;
 	DefaultAcceleration = GetCharacterMovement()->MaxAcceleration;
 	NextChargeTime = GetWorld()->GetTimeSeconds() + 2.0;
@@ -358,10 +360,16 @@ float AKochCharger::TakeDamage(float Damage, FDamageEvent const& DamageEvent, AC
 		}
 	}
 	const float Applied = Super::TakeDamage(Damage, DamageEvent, EventInstigator, DamageCauser);
-	if (!IsAlive())
+	if (!IsAlive() && ShieldMesh->GetAttachParent())
 	{
 		SetActorTickEnabled(false);
-		ShieldMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		// the shield falls out of his hands (a physics body), it does not stay standing where he was
+		ShieldMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+		ShieldMesh->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+		ShieldMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+		ShieldMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+		ShieldMesh->SetSimulatePhysics(true);
+		ShieldMesh->AddImpulse(GetActorForwardVector() * 120.0f + FVector(0.0, 0.0, 60.0), NAME_None, true);
 	}
 	return Applied;
 }

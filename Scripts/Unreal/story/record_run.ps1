@@ -5,6 +5,7 @@
 #   Scripts/Unreal/story/record_run.ps1 [-Out Saved/Video/run.mp4] [-Width 1280] [-Height 720] [-MaxMinutes 7]
 param(
     [switch]$Offscreen,
+    [string]$FramesDir = "",
     [string]$Out = "",
     [int]$Width = 1280,
     [int]$Height = 720,
@@ -15,14 +16,14 @@ $UE = if ($env:UE_ROOT) { $env:UE_ROOT } else { "D:\EG\UE_5.8" }
 $FFmpeg = if ($env:FFMPEG) { $env:FFMPEG } else { (Get-ChildItem "D:\EG\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName }
 if (-not $Out) { $Out = Join-Path $Root "Saved\Video\run.mp4" }
 New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
-$Frames = Join-Path $Root "Saved\VideoFrames"
+$Frames = if ($FramesDir) { $FramesDir } else { Join-Path $Root "Saved\VideoFrames" }
 if (Test-Path $Frames) { Remove-Item -Recurse -Force $Frames }
 
 # -showcase starts on the main menu, opens Settings, presses Play and autoplays the run (koch.AutoplayGod keeps the hero alive);
 # after the outro, end card and credits it is back on the menu and quits
 $Args = @("`"$Root\KochSimulator.uproject`"", "-game", "-windowed", "-ResX=$Width", "-ResY=$Height",
           "-unattended", "-benchmark", "-fps=30", "-capturevideo", "-capturefolder=$Frames", "-showcase", "-NoVerifyGC", "-log=RunVideo.log",
-          "-ExecCmds=`"koch.AutoplayGod 1, koch.DirectorDebug 1, t.MaxFPS 0`"")
+          "-ExecCmds=`"koch.AutoplayGod 1, koch.DirectorDebug 1, t.MaxFPS 0, r.MotionBlurQuality 0`"")
 if ($Offscreen) { $Args += "-RenderOffscreen" }
 $p = Start-Process -FilePath "$UE\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $Args -PassThru
 # frames come at whatever speed the PC renders; stop at the end of the run or after MaxMinutes of game time

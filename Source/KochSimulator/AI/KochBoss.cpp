@@ -23,6 +23,7 @@
 #include "Engine/DamageEvents.h"
 #include "Engine/Scene.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -50,6 +51,11 @@ AKochBoss::AKochBoss()
 	ShieldMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldMesh"));
 	ShieldMesh->SetupAttachment(GetCapsuleComponent());
 	ShieldMesh->SetStaticMesh(Slab.Object);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Steel(TEXT("/Game/KochSimulator/Greybox/Materials/MI_Steel_Paint_Dark.MI_Steel_Paint_Dark"));
+	if (Steel.Succeeded())
+	{
+		ShieldMesh->SetMaterial(0, Steel.Object); // painted steel (the cube's own material is a grid)
+	}
 	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	ShieldMesh->SetCollisionObjectType(ECC_WorldDynamic);
 	ShieldMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -80,10 +86,6 @@ void AKochBoss::BeginPlay()
 {
 	Super::BeginPlay();
 	VisorLight->SetLightColor(TelegraphColor);
-	if (UMaterialInstanceDynamic* Paint = ShieldMesh->CreateAndSetMaterialInstanceDynamic(0))
-	{
-		Paint->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.02f, 0.025f)); // black riot shield
-	}
 	GetAwareness()->SetPassive(true); // the fight loop below decides everything
 }
 
