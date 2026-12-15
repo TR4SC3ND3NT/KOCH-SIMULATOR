@@ -157,13 +157,15 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Flinch")
 	FName FlinchRootBone = FName("spine_02");
 
-	/** Impulse per point of damage (kg*cm/s) at the hit bone. */
-	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0))
-	float FlinchImpulsePerDamage = 55.0f;
+	/**
+	 * Speed the hit part gains per point of damage (cm/s), capped by MaxFlinchPush. A velocity change, not an impulse: the same
+	 * hit moves a 1 kg hand and a 20 kg chest alike (a raw impulse whipped hands and heads at tens of m/s).
+	 */
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="cm/s"))
+	float FlinchPushPerDamage = 4.0f;
 
-	/** Cap on one flinch impulse (kg*cm/s), so shotgun point-blank does not fold the spine. */
-	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0))
-	float MaxFlinchImpulse = 6000.0f;
+	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="cm/s"))
+	float MaxFlinchPush = 250.0f;
 
 	/** Seconds fully physical before blending back. */
 	UPROPERTY(EditAnywhere, Category="Flinch", meta=(ClampMin=0, Units="s"))
@@ -193,12 +195,24 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Death")
 	FName RagdollCollisionProfile = FName("Ragdoll");
 
-	/** Impulse per point of damage at the hit bone (kg*cm/s), capped by MaxDeathImpulse. */
-	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
-	float DeathImpulsePerDamage = 70.0f;
+	/** Speed the whole body gains along the killing shot (cm/s), times the hit's gore scale (calibre x closeness, 0.5..2). */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float DeathBodyPush = 60.0f;
 
+	/** Extra speed of the hit part (cm/s), times the gore scale, capped by MaxDeathHitPush (head: 0.6 of it). */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float DeathHitPush = 180.0f;
+
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float MaxDeathHitPush = 350.0f;
+
+	/** Joint friction of a dead body (damping of the joints' relative spin, 1/s): limbs swing and settle instead of flailing. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
-	float MaxDeathImpulse = 9000.0f;
+	float RagdollJointFriction = 3.0f;
+
+	/** Fastest a body may be pushed out of the floor, a gun or another body it overlaps (cm/s). Unlimited, feet were launched. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float RagdollMaxDepenetration = 120.0f;
 
 	/** Seconds the motors stay at full strength (the death clip reads), then they fade over DeathLimpTime. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
@@ -243,8 +257,18 @@ private:
 		Dead
 	};
 
-	/** Shared by StartDeath and StartDyingFall: ragdoll on, clip as motor target, impulse at the hit bone. */
+	/** Shared by StartDeath and StartDyingFall: ragdoll on, clip as motor target, push along the shot. */
 	void BeginRagdoll(const FKochDamageInfo& Info, bool bInstant, bool bTakedown);
+
+	/**
+	 * Makes the physics asset safe to simulate, whatever its author left in it: joints that close a loop (a pelvis -> calf joint
+	 * beside pelvis -> thigh -> calf) are removed, joint drives toward the reference pose become plain joint friction, overlaps
+	 * resolve slowly, small parts use CCD. Runs at BeginPlay and again before a ragdoll (physics state may have been rebuilt).
+	 */
+	void PrepareRagdoll() const;
+
+	/** Changes Bone's speed by Speed (cm/s) along Direction, applied at Location (off-centre hits also turn it). */
+	void PushBody(FName Bone, const FVector& Direction, float Speed, const FVector& Location) const;
 
 	/** Montage for this side; empty side falls back to Front. */
 	UAnimMontage* PickFlinch(EKochHitSide Side, bool bHeavy) const;

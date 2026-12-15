@@ -16,6 +16,8 @@
 #include "GameFramework/Character.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/PackageName.h"
+#include "PhysicsEngine/BodyInstance.h"
+#include "PhysicsEngine/ConstraintInstance.h"
 #include "PhysicsEngine/PhysicsAsset.h"
 #include "Sound/SoundBase.h"
 #include "TimerManager.h"
@@ -28,8 +30,8 @@ namespace
 		return Pool.Num() > 0 ? Pool[FMath::RandHelper(Pool.Num())].Get() : nullptr;
 	}
 
-	/** Mass-independent feel: head bodies are light, so a head push is scaled down to avoid a whiplash snap. */
-	constexpr float HitReactHeadImpulseScale = 0.35f;
+	/** A head is pushed less than the body part the same round would move: a snap, not a whiplash. */
+	constexpr float HitReactHeadPushScale = 0.6f;
 
 	const FName HitReactChestBone("spine_02");
 	const FName HitReactHeadBone("head");
@@ -60,6 +62,10 @@ namespace
 		UE_LOG(LogKochSimulator, Display, TEXT("koch.CombatStats: decals %d/128, pools %d/24, Niagara starts last second %d/24, ragdolls simulating %d (cap 6 + %d dying), frozen corpses %d (cap 24 total), dying %d/3, voices %d/4"),
 			Decals, Pools, RecentFX, Simulating, Dying, Frozen, Dying, Voices);
 	}
+
+	int32 GKochRagdollDebug = 0;
+	FAutoConsoleVariableRef GKochRagdollDebugCVar(TEXT("koch.RagdollDebug"), GKochRagdollDebug,
+		TEXT("1: log body speeds when a ragdoll starts (kill physics tuning)."));
 
 	FAutoConsoleCommandWithWorld GKochCombatStatsCommand(
 		TEXT("koch.CombatStats"),
@@ -122,12 +128,69 @@ void UKochHitReactionComponent::BeginPlay()
 	Mesh->SetCollisionResponseToChannel(Koch::BulletChannel, ECR_Block);
 	Mesh->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
 
+	PrepareRagdoll();
+
 	PhysicalAnimation = NewObject<UPhysicalAnimationComponent>(GetOwner(), TEXT("KochPhysicalAnimation"));
 	PhysicalAnimation->RegisterComponent();
 	PhysicalAnimation->SetSkeletalMeshComponent(Mesh);
 	// its own tick is replaced by ours (DrivePhysicalAnimation), which runs after the mesh and checks the mesh's pose first
 	PhysicalAnimation->SetComponentTickEnabled(false);
 	AddTickPrerequisiteComponent(Mesh);
+}
+
+void UKochHitReactionComponent::PrepareRagdoll() const
+{
+	for (FConstraintInstance* Joint : Mesh->Constraints)
+	{
+		if (!Joint || Joint->IsTerminated())
+		{
+			continue;
+		}
+		// ConstraintBone1 is the child, ConstraintBone2 the parent: the child's nearest ancestor with a body must be that parent
+		FName ParentBody = NAME_None;
+		for (FName Bone = Mesh->GetParentBone(Joint->ConstraintBone1); !Bone.IsNone(); Bone = Mesh->GetParentBone(Bone))
+		{
+			if (Mesh->GetBodyInstance(Bone))
+			{
+				ParentBody = Bone;
+				break;
+			}
+		}
+		if (ParentBody != Joint->ConstraintBone2)
+		{
+			// a loop: it fights the chain (stiff legs that never fold, then energy that throws the body)
+			Joint->TermConstraint();
+			continue;
+		}
+		// drives toward the reference pose hold a dead man up like a statue; what is left of a joint is friction
+		Joint->SetOrientationDriveSLERP(false);
+		Joint->SetOrientationDriveTwistAndSwing(false, false);
+		Joint->SetAngularDriveMode(EAngularDriveMode::SLERP);
+		Joint->SetAngularDriveAccelerationMode(true);
+		Joint->SetAngularVelocityTarget(FVector::ZeroVector);
+		Joint->SetAngularVelocityDriveSLERP(true);
+		Joint->SetAngularDriveParams(0.0f, RagdollJointFriction, 0.0f);
+	}
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (Body && Body->IsValidBodyInstance())
+		{
+			Body->SetMaxDepenetrationVelocity(RagdollMaxDepenetration);
+			// hands, feet, toes, head: small and fast enough to pass through the floor in one frame
+			if (Body->GetBodyMass() < 4.0f)
+			{
+				Body->SetUseCCD(true);
+			}
+		}
+	}
+}
+
+void UKochHitReactionComponent::PushBody(FName Bone, const FVector& Direction, float Speed, const FVector& Location) const
+{
+	if (const FBodyInstance* Body = Mesh->GetBodyInstance(Bone); Body && Speed > 0.0f)
+	{
+		Mesh->AddImpulseAtLocation(Direction * (Speed * Body->GetBodyMass()), Location, Bone);
+	}
 }
 
 void UKochHitReactionComponent::DrivePhysicalAnimation(float DeltaTime, ELevelTick TickType)
@@ -315,9 +378,10 @@ void UKochHitReactionComponent::PlayHitReaction(const FKochDamageInfo& Info)
 	Mesh->SetAllBodiesBelowPhysicsBlendWeight(Root, 1.0f, false, true);
 
 	// a hit below the simulated chain (pelvis, spine_01) still rocks it
-	const FName ImpulseBone = Mesh->IsSimulatingPhysics(Info.BoneName) ? Info.BoneName : Root;
-	const float Impulse = FMath::Min(Info.Damage * FlinchImpulsePerDamage, MaxFlinchImpulse) * (Info.Zone == EKochHitZone::Head ? HitReactHeadImpulseScale : 1.0f);
-	Mesh->AddImpulseAtLocation(Info.ShotDirection * Impulse, Info.HitLocation, ImpulseBone);
+	const bool bOnHitBone = Mesh->IsSimulatingPhysics(Info.BoneName);
+	const FName PushedBone = bOnHitBone ? Info.BoneName : Root;
+	const float Push = FMath::Min(Info.Damage * FlinchPushPerDamage, MaxFlinchPush) * (Info.Zone == EKochHitZone::Head ? HitReactHeadPushScale : 1.0f);
+	PushBody(PushedBone, Info.ShotDirection, Push, bOnHitBone ? Info.HitLocation : Mesh->GetSocketLocation(PushedBone));
 
 	State = EState::FlinchHold;
 	StateTime = 0.0f;
@@ -489,15 +553,35 @@ void UKochHitReactionComponent::BeginRagdoll(const FKochDamageInfo& Info, bool b
 		PhysicalAnimation->ApplyPhysicalAnimationSettingsBelow(RagdollRootBone, DeathDrive, true);
 		PhysicalAnimation->SetStrengthMultiplyer(1.0f);
 	}
+	PrepareRagdoll();
 	Mesh->SetSimulatePhysics(true);
 	Mesh->SetPhysicsBlendWeight(1.0f);
 	Mesh->WakeAllRigidBodies();
+	if (GKochRagdollDebug)
+	{
+		float Fastest = 0.0f;
+		FName FastBone;
+		for (const FBodyInstance* Body : Mesh->Bodies)
+		{
+			if (Body && Body->IsValidBodyInstance() && Body->GetUnrealWorldVelocity().Size() > Fastest)
+			{
+				Fastest = static_cast<float>(Body->GetUnrealWorldVelocity().Size());
+				FastBone = Mesh->GetBoneName(Body->InstanceBoneIndex);
+			}
+		}
+		UE_LOG(LogKochSimulator, Display, TEXT("koch.RagdollDebug %s: ragdoll on, fastest body %s %.0f cm/s before the push, instant %d"),
+			*GetOwner()->GetName(), *FastBone.ToString(), Fastest, bInstant ? 1 : 0);
+	}
 
 	if (!bTakedown && !Info.ShotDirection.IsNearlyZero())
 	{
-		const FName ImpulseBone = Mesh->IsSimulatingPhysics(Info.BoneName) ? Info.BoneName : RagdollRootBone;
-		const float Impulse = FMath::Min(Info.Damage * DeathImpulsePerDamage, MaxDeathImpulse) * (Info.IsHeadshot() ? HitReactHeadImpulseScale : 1.0f);
-		Mesh->AddImpulseAtLocation(Info.ShotDirection * Impulse, Info.HitLocation, ImpulseBone);
+		// the whole body goes with the shot a little, the hit part more; speeds, so light parts are not thrown
+		const float Gore = Info.GetGoreScale();
+		Mesh->SetAllPhysicsLinearVelocity(Info.ShotDirection * (DeathBodyPush * Gore), /*bAddToCurrent*/ true);
+		const bool bOnHitBone = Mesh->IsSimulatingPhysics(Info.BoneName);
+		const FName PushedBone = bOnHitBone ? Info.BoneName : RagdollRootBone;
+		const float Push = FMath::Min(DeathHitPush * Gore, MaxDeathHitPush) * (Info.IsHeadshot() ? HitReactHeadPushScale : 1.0f);
+		PushBody(PushedBone, Info.ShotDirection, Push, bOnHitBone ? Info.HitLocation : Mesh->GetSocketLocation(PushedBone));
 	}
 }
 

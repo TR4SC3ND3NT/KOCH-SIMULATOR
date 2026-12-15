@@ -138,6 +138,9 @@ public:
 	UKochStatusComponent* GetStatusComponent() const { return StatusComponent; }
 	UKochDyingComponent* GetDyingComponent() const { return DyingComponent; }
 
+	/** The gun he carries (in hand, or lying where he dropped it); null when he has none. */
+	AShooterWeapon* GetWeapon() const { return Weapon; }
+
 	/** Out of the fight: dead, or dying on the floor (then IsDying is also true). */
 	bool IsDead() const { return bIsDead; }
 
@@ -222,6 +225,12 @@ protected:
 	/** Hit that killed this NPC; drives the death reaction. */
 	FKochDamageInfo KillingHit;
 
+	/**
+	 * The gun mesh leaves the hand and falls under physics with Velocity (cm/s). It passes through bodies at first (it starts
+	 * inside the hand: a collision there threw gun and body apart) and touches them again after GunClearTime.
+	 */
+	void ReleaseGunMesh(USkeletalMeshComponent& Gun, const FVector& Velocity);
+
 private:
 
 	/** Flinch, stagger and (legs) knee buckle for a hit that did not kill. */
@@ -253,6 +262,10 @@ private:
 
 	FTimerHandle KneeBuckleTimer;
 	FTimerHandle PickupTimer;
+	FTimerHandle GunClearTimer;
+
+	/** ReleaseGunMesh: the dropped gun collides with bodies again. */
+	void LetGunTouchBodies();
 
 	UPROPERTY(Transient)
 	TObjectPtr<UKochVoiceSet> VoiceSet;

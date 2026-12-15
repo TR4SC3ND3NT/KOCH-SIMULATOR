@@ -87,4 +87,12 @@ private:
 
 	/** A bullet that would leave a wall with less than this share of its energy stays inside it. */
 	static constexpr float MinEnergyToExit = 0.05f;
+
+	/**
+	 * Most speed one round gives a simulating body (cm/s): props and dropped guns, and (a share of the round's push) ragdolls.
+	 * Without it the round's impulse threw light parts (a corpse's hand, a 3 kg gun) at tens of m/s.
+	 */
+	static constexpr float MaxBulletPush = 300.0f;
+	static constexpr float MaxRagdollBulletPush = 150.0f;
+	static constexpr float RagdollBulletShare = 0.5f;
 };

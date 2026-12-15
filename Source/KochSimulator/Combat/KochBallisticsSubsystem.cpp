@@ -4,6 +4,8 @@
 #include "Combat/KochImpactEffects.h"
 #include "Combat/KochPhysicalMaterial.h"
 #include "Components/PrimitiveComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "PhysicsEngine/BodyInstance.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "Kismet/GameplayStatics.h"
@@ -190,7 +192,14 @@ bool UKochBallisticsSubsystem::HandleImpact(FKochBullet& Bullet, const FHitResul
 
 	if (HitComponent && HitComponent->IsSimulatingPhysics(Hit.BoneName))
 	{
-		HitComponent->AddImpulseAtLocation(Direction * (Spec.PhysicsImpulse * HitEnergy), Hit.ImpactPoint, Hit.BoneName);
+		// mass-aware: one round changes a body's speed by at most MaxBulletPush; a man's body takes a share (he is not a crate)
+		const bool bRagdoll = bFlesh && HitComponent->IsA<USkeletalMeshComponent>();
+		float Impulse = Spec.PhysicsImpulse * HitEnergy * (bRagdoll ? RagdollBulletShare : 1.0f);
+		if (const FBodyInstance* Body = HitComponent->GetBodyInstance(Hit.BoneName); Body && Body->GetBodyMass() > 0.0f)
+		{
+			Impulse = FMath::Min(Impulse, Body->GetBodyMass() * (bRagdoll ? MaxRagdollBulletPush : MaxBulletPush));
+		}
+		HitComponent->AddImpulseAtLocation(Direction * Impulse, Hit.ImpactPoint, Hit.BoneName);
 	}
 
 	if (ShooterPawn)

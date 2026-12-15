@@ -328,9 +328,7 @@ void AKochEnemyCharacter::DropWeapon()
 	// The weapon actor stays (StartShooting expects one); only its visible mesh leaves the hand.
 	if (GunMesh->GetPhysicsAsset())
 	{
-		GunMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-		GunMesh->SetCollisionProfileName(TEXT("PhysicsActor"));
-		GunMesh->SetSimulatePhysics(true);
+		ReleaseGunMesh(*GunMesh, FVector::ZeroVector);
 	}
 	else
 	{

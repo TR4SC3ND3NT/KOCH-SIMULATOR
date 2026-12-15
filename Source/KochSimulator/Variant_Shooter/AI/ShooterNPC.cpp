@@ -22,6 +22,15 @@
 #include "Combat/KochStatusComponent.h"
 #include "Combat/KochVoice.h"
 #include "Misc/PackageName.h"
+#include "PhysicsEngine/BodyInstance.h"
+
+namespace
+{
+	/** s after a drop before the gun touches bodies again: out of the hand and on the floor by then. */
+	constexpr float GunClearTime = 0.8f;
+	/** A gun overlapping something is eased out at this speed (cm/s), never thrown. */
+	constexpr float GunMaxDepenetration = 40.0f;
+}
 
 namespace
 {
@@ -92,6 +101,42 @@ void AShooterNPC::EndPlay(const EEndPlayReason::Type EndPlayReason)
 
 	GetWorld()->GetTimerManager().ClearTimer(KneeBuckleTimer);
 	GetWorld()->GetTimerManager().ClearTimer(PickupTimer);
+	GetWorld()->GetTimerManager().ClearTimer(GunClearTimer);
+}
+
+void AShooterNPC::ReleaseGunMesh(USkeletalMeshComponent& Gun, const FVector& Velocity)
+{
+	StopShooting();
+	bGunDropped = true;
+	GunCollisionProfile = Gun.GetCollisionProfileName();
+	Gun.DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	Gun.SetCollisionProfileName(FName("PhysicsActor"));
+	Gun.SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
+	Gun.SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Ignore);
+	Gun.SetSimulatePhysics(true);
+	for (FBodyInstance* Body : Gun.Bodies)
+	{
+		if (Body && Body->IsValidBodyInstance())
+		{
+			Body->SetMaxDepenetrationVelocity(GunMaxDepenetration);
+			Body->SetUseCCD(true); // thin and fast: it would fall through the floor
+			Body->LinearDamping = 0.1f;
+			Body->AngularDamping = 0.8f; // a rifle tumbles once or twice, not like a propeller
+			Body->UpdateDampingProperties();
+		}
+	}
+	Gun.SetAllPhysicsLinearVelocity(Velocity);
+	Gun.SetAllPhysicsAngularVelocityInDegrees(FVector(FMath::FRandRange(-120.0f, 120.0f), FMath::FRandRange(-120.0f, 120.0f), FMath::FRandRange(-60.0f, 60.0f)));
+	GetWorld()->GetTimerManager().SetTimer(GunClearTimer, this, &AShooterNPC::LetGunTouchBodies, GunClearTime, false);
+}
+
+void AShooterNPC::LetGunTouchBodies()
+{
+	USkeletalMeshComponent* Gun = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
+	if (Gun && bGunDropped && Gun->IsSimulatingPhysics())
+	{
+		Gun->SetCollisionResponseToChannel(ECC_PhysicsBody, ECR_Block);
+	}
 }
 
 void AShooterNPC::SetMaxHealth(float NewMaxHealth, bool bKeepFraction)
@@ -276,17 +321,8 @@ void AShooterNPC::DropWeapon(const FVector& Push, bool bAutoPickUp)
 		return;
 	}
 
-	StopShooting();
-	bGunDropped = true;
-	GunCollisionProfile = Gun->GetCollisionProfileName();
-	Gun->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-	Gun->SetCollisionProfileName(FName("PhysicsActor"));
-	Gun->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-	Gun->SetSimulatePhysics(true);
 	// out of the hand along the shot, tumbling a little
-	const FVector Fling = (Push.GetSafeNormal2D() + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * 220.0f;
-	Gun->AddImpulse(Fling, NAME_None, true);
-	Gun->AddAngularImpulseInDegrees(FVector(FMath::FRandRange(-300.0f, 300.0f), FMath::FRandRange(-300.0f, 300.0f), 0.0f), NAME_None, true);
+	ReleaseGunMesh(*Gun, (Push.GetSafeNormal2D() + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * 220.0f);
 
 	StatusComponent->SetDisarmed(Weapon);
 	PickupTries = 0;
@@ -338,6 +374,7 @@ void AShooterNPC::FinishPickUp()
 		return;
 	}
 
+	GetWorld()->GetTimerManager().ClearTimer(GunClearTimer);
 	Gun->SetSimulatePhysics(false);
 	Gun->SetCollisionProfileName(GunCollisionProfile);
 	AttachWeaponMeshes(Weapon);
@@ -605,17 +642,10 @@ void AShooterNPC::Die(bool bSlowly)
 
 void AShooterNPC::StartDeathPhysics()
 {
-	if (Weapon && !bGunDropped)
+	if (USkeletalMeshComponent* Gun = Weapon && !bGunDropped ? Weapon->GetThirdPersonMesh() : nullptr)
 	{
-		StopShooting();
-		bGunDropped = true;
-
-		// the gun falls out of the dead hand
-		USkeletalMeshComponent* Gun = Weapon->GetThirdPersonMesh();
-		Gun->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
-		Gun->SetCollisionProfileName(FName("PhysicsActor"));
-		Gun->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
-		Gun->SetSimulatePhysics(true);
+		// the gun falls out of the dead hand, drifting a little with the shot
+		ReleaseGunMesh(*Gun, KillingHit.ShotDirection.GetSafeNormal2D() * 60.0f);
 	}
 
 	HitReactionComponent->StartDeath(KillingHit);
