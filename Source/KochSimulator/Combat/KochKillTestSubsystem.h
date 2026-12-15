@@ -68,7 +68,7 @@ private:
 	void Measure();
 	void EndCase();
 	void Finish(const TCHAR* Reason);
-	void Screenshot(const TCHAR* Label);
+	void Screenshot(const TCHAR* Label, bool bShowUI = false);
 	void LogRagdoll(const USkeletalMeshComponent& Body) const;
 	/** Floor height under a point (trace down, ignoring the target and the hero). */
 	float FindFloor(const FVector& At) const;

@@ -28,6 +28,9 @@ namespace
 	constexpr float HudBossChipHold = 0.5f;       // s the boss damage trail waits
 	constexpr float HudBossChipDrain = 0.6f;      // fraction per s the trail drains
 	const FLinearColor HudSearchOrange(FColor(255, 122, 28));
+	constexpr float HudMarkerLength = 10.0f;     // px, one stroke of the hit marker's X
+	constexpr float HudMarkerThickness = 2.0f;   // px
+	constexpr float HudMarkerOffset = 9.0f;      // px from the screen centre to each stroke's middle (the crosshair stays clear)
 
 	UCanvasPanelSlot* HudPlace(UCanvasPanel* Canvas, UWidget* Widget, const FAnchors& Anchors, const FVector2D& Alignment, const FVector2D& Position)
 	{
@@ -57,6 +60,32 @@ void UKochHUDWidget::NativeOnInitialized()
 
 	UCanvasPanel* Canvas = WidgetTree->ConstructWidget<UCanvasPanel>();
 	WidgetTree->RootWidget = Canvas;
+
+	// --- hit marker, screen centre (R3): the four strokes of an X around the crosshair, hidden until a round lands
+	{
+		UCanvasPanel* Marker = WidgetTree->ConstructWidget<UCanvasPanel>();
+		for (int32 Index = 0; Index < 4; ++Index)
+		{
+			UBorder* Bar = WidgetTree->ConstructWidget<UBorder>();
+			Bar->SetBrushColor(FLinearColor::White);
+			UCanvasPanelSlot* BarSlot = Marker->AddChildToCanvas(Bar);
+			const FVector2D Diagonal(Index % 2 == 0 ? 1.0 : -1.0, Index < 2 ? 1.0 : -1.0);
+			BarSlot->SetAnchors(FAnchors(0.5f));
+			BarSlot->SetAlignment(FVector2D(0.5, 0.5));
+			BarSlot->SetSize(FVector2D(HudMarkerLength, HudMarkerThickness));
+			BarSlot->SetPosition(Diagonal * HudMarkerOffset);
+			// each stroke points away from the centre along its diagonal (screen y grows downward)
+			Bar->SetRenderTransformAngle(Diagonal.X * Diagonal.Y > 0.0 ? 45.0f : -45.0f);
+			HitMarkerBars.Add(Bar);
+		}
+		UCanvasPanelSlot* MarkerSlot = Canvas->AddChildToCanvas(Marker);
+		MarkerSlot->SetAnchors(FAnchors(0.5f));
+		MarkerSlot->SetAlignment(FVector2D(0.5, 0.5));
+		MarkerSlot->SetSize(FVector2D(64.0, 64.0));
+		Marker->SetVisibility(ESlateVisibility::HitTestInvisible);
+		Marker->SetRenderOpacity(0.0f);
+		HitMarker = Marker;
+	}
 
 	// Layout follows the team's CP4 UI mockup: alert top left, objective top centre, health bottom left, ammo bottom right.
 
@@ -446,6 +475,21 @@ void UKochHUDWidget::HideDeath()
 {
 	bDeathShown = false;
 	DeathPlate->SetVisibility(ESlateVisibility::Collapsed);
+}
+
+void UKochHUDWidget::ShowHitMarker(bool bKill)
+{
+	if (!HitMarker)
+	{
+		return;
+	}
+	const FLinearColor Color = bKill ? KochUI::Danger : FLinearColor(1.0f, 1.0f, 1.0f, 0.9f);
+	for (UBorder* Bar : HitMarkerBars)
+	{
+		Bar->SetBrushColor(Color);
+	}
+	HitMarker->SetRenderScale(FVector2D(bKill ? 1.4f : 1.0f));
+	Fade(HitMarker, 1.0f, 0.0f, bKill ? 0.45f : 0.2f);
 }
 
 void UKochHUDWidget::Fade(UWidget* Widget, float From, float To, float Seconds)

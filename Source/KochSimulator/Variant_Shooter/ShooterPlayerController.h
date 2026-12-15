@@ -152,6 +152,12 @@ protected:
 	UFUNCTION()
 	void OnPawnDamaged(float LifePercent);
 
+public:
+	/** One of the pawn's rounds landed (AShooterCharacter::NotifyDamageDealt): the HUD's hit marker, red for a kill. */
+	void ShowHitMarker(bool bKill);
+
+protected:
+
 	/** Returns true if the player should use UMG touch controls */
 	bool ShouldUseTouchControls() const;
 

@@ -413,11 +413,11 @@ void UKochKillTestSubsystem::Measure()
 	}
 }
 
-void UKochKillTestSubsystem::Screenshot(const TCHAR* Label)
+void UKochKillTestSubsystem::Screenshot(const TCHAR* Label, bool bShowUI)
 {
 	const FKillCase& Case = KillCases[CaseIndex];
 	const FString File = Folder / FString::Printf(TEXT("%02d_%s_%s.png"), CaseIndex, Case.Name, Label);
-	FScreenshotRequest::RequestScreenshot(File, /*bShowUI*/ false, /*bAddFilenameSuffix*/ false);
+	FScreenshotRequest::RequestScreenshot(File, bShowUI, /*bAddFilenameSuffix*/ false);
 
 	int32 Decals = 0, Pools = 0, RecentFX = 0;
 	if (const UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>())
@@ -471,7 +471,7 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 		// the first hit's reaction (a flinch where it went in), before the next round
 		if (Stats.Shots == 1 && NextScreenshot == 0 && PhaseTime >= KillTestHitShot && !FScreenshotRequest::IsScreenshotRequested())
 		{
-			Screenshot(TEXT("hit"));
+			Screenshot(TEXT("hit"), /*bShowUI*/ true); // with the HUD: the hit marker
 			NextScreenshot = -1;
 		}
 		if (PhaseTime >= NextShotTime)

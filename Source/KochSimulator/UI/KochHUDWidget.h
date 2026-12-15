@@ -1,5 +1,5 @@
 // In-game HUD: alert meter (top left), objective (top centre), subtitles (bottom centre), health (bottom
-// left), ammo (bottom right) and the death screen. Listens to UKochNarrativeSubsystem and UKochAlertSubsystem; the
+// left), ammo (bottom right), the hit marker (centre, R3 kill feel) and the death screen. Listens to UKochNarrativeSubsystem and UKochAlertSubsystem; the
 // player controller feeds health/ammo/death. Boss bar (top centre) from UKochNarrativeSubsystem::OnBossHealthChanged.
 // Event driven (timers only while something fades). Built in C++.
 // The interaction prompt and kill feed stay separate widgets. Owner: R4 UI.
@@ -22,6 +22,9 @@ class KOCHSIMULATOR_API UKochHUDWidget : public UUserWidget
 	GENERATED_BODY()
 
 public:
+	/** The player's round landed: a small white X around the crosshair, a bigger red one when it killed. */
+	void ShowHitMarker(bool bKill);
+
 	/** 0..1 of max health; a drop flashes the bar. */
 	void SetHealth(float LifePercent);
 
@@ -115,6 +118,12 @@ private:
 	/** Trailing white bar that drains after a hit, so the damage reads */
 	UPROPERTY()
 	TObjectPtr<UProgressBar> BossChipBar;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UWidget> HitMarker;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UBorder>> HitMarkerBars;
 
 	struct FFade
 	{

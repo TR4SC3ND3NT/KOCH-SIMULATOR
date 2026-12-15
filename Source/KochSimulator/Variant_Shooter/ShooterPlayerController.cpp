@@ -331,6 +331,14 @@ void AShooterPlayerController::OnBulletCountUpdated(int32 MagazineSize, int32 Bu
 	}
 }
 
+void AShooterPlayerController::ShowHitMarker(bool bKill)
+{
+	if (HUDWidget)
+	{
+		HUDWidget->ShowHitMarker(bKill);
+	}
+}
+
 void AShooterPlayerController::OnPawnDamaged(float LifePercent)
 {
 	if (IsValid(BulletCounterUI))

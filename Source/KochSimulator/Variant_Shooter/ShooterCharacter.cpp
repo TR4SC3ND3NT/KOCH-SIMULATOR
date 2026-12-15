@@ -29,6 +29,7 @@
 #include "Kismet/GameplayStatics.h"
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Variant_Shooter/ShooterPlayerController.h"
 #include "Combat/KochCombatTypes.h"
 
 static TAutoConsoleVariable<int32> CVarKochGod(TEXT("koch.God"), 0, TEXT("1 = the player takes no damage (testing)."));
@@ -236,7 +237,11 @@ void AShooterCharacter::NotifyDamageDealt(const FKochDamageInfo& Info)
 		UGameplayStatics::PlaySound2D(this, Sound);
 		LastHitConfirmTime = Now;
 	}
-	const APlayerController* Player = Cast<APlayerController>(GetController());
+	APlayerController* Player = Cast<APlayerController>(GetController());
+	if (AShooterPlayerController* ShooterPlayer = Cast<AShooterPlayerController>(Player))
+	{
+		ShooterPlayer->ShowHitMarker(Info.bKilled);
+	}
 	if (Player && Player->PlayerCameraManager)
 	{
 		const float Punch = Info.bKilled ? KillPunchScale * (Info.IsHeadshot() || Info.GetGoreScale() >= 1.2f ? 1.5f : 1.0f)
