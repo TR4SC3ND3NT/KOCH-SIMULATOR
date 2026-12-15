@@ -224,7 +224,7 @@ protected:
 	 * straight legs until he topples.
 	 */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
-	float DeathKneeBuckle = 120.0f;
+	float DeathKneeBuckle = 200.0f;
 
 	/** Joint friction of a dead body (damping of the joints' relative spin, 1/s): limbs swing and settle instead of flailing. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
@@ -251,7 +251,7 @@ protected:
 
 	/** Seconds the motors stay at full strength (the death clip reads), then they fade over DeathLimpTime. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
-	float DeathHoldTime = 0.15f;
+	float DeathHoldTime = 0.1f;
 
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0.01, Units="s"))
 	float DeathLimpTime = 0.35f;

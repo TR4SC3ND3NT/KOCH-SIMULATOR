@@ -94,8 +94,8 @@ UKochHitReactionComponent::UKochHitReactionComponent()
 	// joint space, orientation only: the limbs keep the death clip's shape while their strength fades, but nothing holds the body
 	// where the clip is (world-space position motors dragged it metres along the clip's own motion)
 	DeathDrive.bIsLocalSimulation = true;
-	DeathDrive.OrientationStrength = 600.0f;
-	DeathDrive.AngularVelocityStrength = 60.0f;
+	DeathDrive.OrientationStrength = 250.0f;
+	DeathDrive.AngularVelocityStrength = 25.0f;
 	DeathDrive.PositionStrength = 0.0f;
 	DeathDrive.VelocityStrength = 0.0f;
 }

@@ -128,7 +128,8 @@ void AShooterNPC::ReleaseGunMesh(USkeletalMeshComponent& Gun, const FVector& Vel
 		}
 	}
 	Gun.SetAllPhysicsLinearVelocity(Velocity);
-	Gun.SetAllPhysicsAngularVelocityInDegrees(FVector(FMath::FRandRange(-120.0f, 120.0f), FMath::FRandRange(-120.0f, 120.0f), FMath::FRandRange(-60.0f, 60.0f)));
+	// a dead hand opens: the gun turns over as it goes
+	Gun.SetAllPhysicsAngularVelocityInDegrees(FMath::VRand() * FMath::FRandRange(150.0f, 300.0f));
 	GetWorld()->GetTimerManager().SetTimer(GunClearTimer, this, &AShooterNPC::LetGunTouchBodies, GunClearTime, false);
 }
 
@@ -677,8 +678,10 @@ void AShooterNPC::StartDeathPhysics()
 {
 	if (USkeletalMeshComponent* Gun = Weapon && !bGunDropped ? Weapon->GetThirdPersonMesh() : nullptr)
 	{
-		// the gun falls out of the dead hand, drifting a little with the shot
-		ReleaseGunMesh(*Gun, KillingHit.ShotDirection.GetSafeNormal2D() * 60.0f);
+		// the gun leaves the dead hand with the shot, to one side and a little up, so it falls clear of the body
+		const FVector Shot = KillingHit.ShotDirection.GetSafeNormal2D();
+		const FVector Side = FVector::CrossProduct(Shot, FVector::UpVector) * (FMath::RandBool() ? 1.0 : -1.0);
+		ReleaseGunMesh(*Gun, (Shot + Side * 0.6 + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * 110.0f);
 	}
 
 	HitReactionComponent->StartDeath(KillingHit);

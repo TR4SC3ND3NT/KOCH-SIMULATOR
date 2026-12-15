@@ -7,8 +7,6 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
-#include "GameFramework/PlayerController.h"
-#include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Misc/PackageName.h"
 #include "TimerManager.h"
@@ -133,24 +131,20 @@ void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVec
 	FTracerState& State = States[Index];
 	State.Start = Start;
 	State.Direction = Unit;
-	State.Travelled = 0.0;
 	State.Distance = Distance;
-	State.Speed = FMath::Min(Speed, TracerVisualSpeed);
-	State.Length = Effects.TracerLength;
-	State.Width = Effects.TracerWidth;
+	State.Width = FMath::Max(Effects.TracerWidth, TracerMinWidth);
+	State.Age = 0.0f;
 	State.bActive = true;
 	++ActiveTracers;
-	Streak->SetWorldRotation(FRotationMatrix::MakeFromZ(Unit).Rotator());
-	Streak->SetHiddenInGame(true);
+	// the whole path at once (the engine cylinder is 100 cm along Z, centred)
+	Streak->SetWorldLocationAndRotation(Start + Unit * (Distance * 0.5), FRotationMatrix::MakeFromZ(Unit).Rotator());
+	Streak->SetWorldScale3D(FVector(State.Width / 100.0, State.Width / 100.0, Distance / 100.0));
+	Streak->SetHiddenInGame(false);
 }
 
 void UKochGunFxSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
-
-	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
-	const bool bHasCamera = Player && Player->PlayerCameraManager;
-	const FVector Camera = bHasCamera ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
 
 	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
@@ -160,15 +154,8 @@ void UKochGunFxSubsystem::Tick(float DeltaTime)
 			continue;
 		}
 		UStaticMeshComponent* Streak = Pool[Index];
-		State.Travelled += State.Speed * DeltaTime;
-
-		// a real tracer is a dot smeared by the eye over one frame: the streak covers about half a frame's travel
-		const double Length = FMath::Max<double>(State.Length, State.Speed * DeltaTime * 0.5);
-		// the head stops where the round does; the tail keeps going until it gets there (clamped to the head, it never did,
-		// and every tracer stayed in flight)
-		const double Head = FMath::Min(State.Travelled, State.Distance);
-		const double Tail = FMath::Clamp(State.Travelled - Length, 0.0, State.Distance);
-		if (Tail >= State.Distance - 1.0 || !Streak)
+		State.Age += DeltaTime;
+		if (State.Age >= TracerLife || !Streak)
 		{
 			State.bActive = false;
 			--ActiveTracers;
@@ -178,11 +165,9 @@ void UKochGunFxSubsystem::Tick(float DeltaTime)
 			}
 			continue;
 		}
-		const FVector Middle = State.Start + State.Direction * ((Head + Tail) * 0.5);
-		const double Width = FMath::Max<double>(FMath::Max(State.Width, TracerMinWidth), bHasCamera ? FVector::Dist(Camera, Middle) * TracerWidthPerDistance : 0.0);
-		Streak->SetWorldLocation(Middle);
-		Streak->SetWorldScale3D(FVector(Width / 100.0, Width / 100.0, (Head - Tail) / 100.0));
-		Streak->SetHiddenInGame(false);
+		// thins away (the material is opaque: no fade)
+		const double Width = State.Width * (1.0 - State.Age / TracerLife);
+		Streak->SetWorldScale3D(FVector(Width / 100.0, Width / 100.0, State.Distance / 100.0));
 	}
 }
 

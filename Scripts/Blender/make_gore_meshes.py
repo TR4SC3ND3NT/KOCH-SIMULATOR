@@ -1,5 +1,5 @@
 # Blender 5.2 batch (R3 gore): procedural gore meshes for dismemberment, exported as FBX for Scripts/Unreal/Combat/setup_gore.py.
-#   SM_Gore_Chunk_01..04  meat chunks, 6-12 cm, lumpy (slot Flesh)
+#   SM_Gore_Chunk_01..04  torn meat, 7-14 cm long and flat (slot Flesh)
 #   SM_Gore_Bone_01..02   bone shards, 9-14 cm, a knob at one end and a splintered break at the other (slot Bone)
 #   SM_Gore_Stump         stump cap, 10 cm across, normal +Z: torn flesh dome with the bone end in the middle (slots Flesh, Bone)
 #   SM_Gore_Guts_01..02   intestine coils, 3.5 cm thick: a lump of loops and a loose, kinked strand (slot Guts)
@@ -61,8 +61,9 @@ def chunk(index, seed):
     bm = bmesh.new()
     bmesh.ops.create_icosphere(bm, subdivisions=3, radius=1.0)
     bm.normal_update()
-    lumpy(bm, 1.6, 0.35, seed)
-    size = Vector((random.uniform(0.03, 0.06), random.uniform(0.025, 0.045), random.uniform(0.02, 0.04)))
+    lumpy(bm, 2.4, 0.6, seed)
+    # torn slabs and strips, not balls: one long side, one flat side
+    size = Vector((random.uniform(0.035, 0.07), random.uniform(0.018, 0.035), random.uniform(0.01, 0.022)))
     for v in bm.verts:
         v.co = Vector((v.co.x * size.x, v.co.y * size.y, v.co.z * size.z))
     mesh = bpy.data.meshes.new("chunk")

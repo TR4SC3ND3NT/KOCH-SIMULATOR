@@ -188,8 +188,10 @@ def blood_decals():
         mi = L(f"/Game/KochSimulator/Combat/Materials/{name}")
         if not mi:
             continue
-        mel.set_material_instance_vector_parameter_value(mi, "ThinColor", unreal.LinearColor(0.11, 0.006, 0.005, 1.0))
-        mel.set_material_instance_vector_parameter_value(mi, "ThickColor", unreal.LinearColor(0.025, 0.0, 0.0, 1.0))
+        mel.set_material_instance_vector_parameter_value(mi, "ThinColor", unreal.LinearColor(0.06, 0.003, 0.003, 1.0))
+        mel.set_material_instance_vector_parameter_value(mi, "ThickColor", unreal.LinearColor(0.015, 0.0, 0.0, 1.0))
+        # a little rougher: a mirror-smooth pool reflected the sky and read pink at its edges
+        mel.set_material_instance_scalar_parameter_value(mi, "Roughness", 0.18)
         mel.update_material_instance(mi)
         save(mi)
     log("blood decals recoloured")

@@ -11,6 +11,7 @@
 #include "ShooterWeapon.h"
 #include "Weapons/KochGunFx.h"
 #include "Weapons/KochInventoryComponent.h"
+#include "Player/KochStanceComponent.h"
 #include "Weapons/KochWeaponData.h"
 #include "KochSimulator.h"
 #include "Components/CapsuleComponent.h"
@@ -129,6 +130,9 @@ void UKochKillTestSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	if (FParse::Param(FCommandLine::Get(), TEXT("killtest")))
 	{
 		bQuitWhenDone = FParse::Param(FCommandLine::Get(), TEXT("killtestquit"));
+		// for a video: the hero fires his own AK (flash, recoil, tracers, hit marker) at guards who fight back; no screenshot stalls
+		bRealFire = FParse::Param(FCommandLine::Get(), TEXT("killtestrealfire"));
+		bNoShots = FParse::Param(FCommandLine::Get(), TEXT("killtestnoshots"));
 		InWorld.GetTimerManager().SetTimer(AutoStartTimer, this, &UKochKillTestSubsystem::Start, KillTestAutoStartDelay, false);
 	}
 }
@@ -247,9 +251,16 @@ void UKochKillTestSubsystem::SpawnEnemy()
 		UE_LOG(LogKochSimulator, Warning, TEXT("KillTest %s: could not spawn %s"), Case.Name, *EnemyClass->GetName());
 		return;
 	}
-	// no AI: he stands still, the same every run
-	Enemy->AutoPossessAI = EAutoPossessAI::Disabled;
+	// no AI: he stands still, the same every run (real fire: he fights back)
+	if (!bRealFire)
+	{
+		Enemy->AutoPossessAI = EAutoPossessAI::Disabled;
+	}
 	Enemy->FinishSpawning(Spawn);
+	if (bRealFire && !Enemy->GetController())
+	{
+		Enemy->SpawnDefaultController();
+	}
 	Target = Enemy;
 
 	// face him from the eyes
@@ -290,6 +301,14 @@ void UKochKillTestSubsystem::Shoot(FName Bone, const UKochWeaponData& Data)
 	if (APlayerController* Player = Cast<APlayerController>(Character->GetController()))
 	{
 		Player->SetControlRotation(Direction.Rotation());
+	}
+	// real fire: one round from the hero's own AK down the sights (the shotgun cases stay simulated rounds)
+	AShooterWeapon* Held = Character->GetInventory() ? Character->GetInventory()->GetHeldWeapon() : nullptr;
+	if (bRealFire && Held && Data.Pellets <= 1)
+	{
+		Held->StartFiring();
+		bReleaseTrigger = true;
+		return;
 	}
 	FRandomStream Spread(CaseIndex * 100 + Stats.Shots + CorpseShots * 10);
 	for (int32 Pellet = 0; Pellet < FMath::Max(Data.Pellets, 1); ++Pellet)
@@ -426,7 +445,10 @@ void UKochKillTestSubsystem::Screenshot(const TCHAR* Label, bool bShowUI)
 {
 	const FKillCase& Case = KillCases[CaseIndex];
 	const FString File = Folder / FString::Printf(TEXT("%02d_%s_%s.png"), CaseIndex, Case.Name, Label);
-	FScreenshotRequest::RequestScreenshot(File, bShowUI, /*bAddFilenameSuffix*/ false);
+	if (!bNoShots)
+	{
+		FScreenshotRequest::RequestScreenshot(File, bShowUI, /*bAddFilenameSuffix*/ false);
+	}
 
 	int32 Decals = 0, Pools = 0, RecentFX = 0;
 	if (const UKochImpactSubsystem* Impacts = GetWorld()->GetSubsystem<UKochImpactSubsystem>())
@@ -450,11 +472,24 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 		Finish(TEXT("hero gone"));
 		return;
 	}
+	if (bReleaseTrigger)
+	{
+		// one round per Shoot: the trigger goes up the frame after
+		if (AShooterWeapon* Held = Hero->GetInventory() ? Hero->GetInventory()->GetHeldWeapon() : nullptr)
+		{
+			Held->StopFiring();
+		}
+		bReleaseTrigger = false;
+	}
 	if (DrawTimeLeft > 0.0f)
 	{
 		DrawTimeLeft -= DeltaTime;
 		if (DrawTimeLeft <= 0.0f)
 		{
+			if (UKochStanceComponent* Stance = bRealFire ? Hero->FindComponentByClass<UKochStanceComponent>() : nullptr)
+			{
+				Stance->StartAim();
+			}
 			StartCase();
 		}
 		return;

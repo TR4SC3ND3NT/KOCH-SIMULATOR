@@ -24,7 +24,7 @@ class KOCHSIMULATOR_API UKochGunFxSubsystem : public UTickableWorldSubsystem
 
 public:
 
-	/** A streak flying from Start along Direction at Speed (cm/s) until the first thing in its way (one trace). */
+	/** A trail from Start along Direction to the first thing in its way (one trace), thinning away over TracerLife. Speed > 0 only gates it. */
 	void SpawnTracer(const FKochGunEffects& Effects, const FVector& Start, const FVector& Direction, float Speed, const AActor* Shooter);
 
 	/** The first data-driven gun registers its effects; guns without data use them (enemy flashes and tracers). */
@@ -44,17 +44,13 @@ public:
 	static constexpr int32 MaxTracers = 48;
 
 	/**
-	 * Fastest a tracer is drawn (cm/s). A 715 m/s round crosses 20 m in under two frames and is never seen; on camera real
-	 * tracers read as slower, longer streaks. Only the streak is slowed: the round itself hits at its real speed.
+	 * A tracer is a trail over the round's whole path (muzzle to impact) that thins away over TracerLife (s): a round crosses
+	 * 20 m in under two frames, so a moving streak was never seen at fighting range; a trail shows where every shot came from.
 	 */
-	static constexpr float TracerVisualSpeed = 25000.0f;
+	static constexpr float TracerLife = 0.12f;
 
-	/**
-	 * Streak width: at least TracerMinWidth (cm), growing with distance from the camera (cm per cm) so a far tracer stays about
-	 * 3 px wide at 1080p. Thinner streaks (the data's 0.6 cm) were wiped out by temporal anti-aliasing and never seen.
-	 */
+	/** Trail width at its start (cm); the data's 0.6 cm was wiped out by temporal anti-aliasing and never seen. */
 	static constexpr float TracerMinWidth = 2.5f;
-	static constexpr float TracerWidthPerDistance = 0.003f;
 
 
 	/** Tracers stop at the first hit within this range (cm). */
@@ -70,12 +66,9 @@ private:
 	{
 		FVector Start = FVector::ZeroVector;
 		FVector Direction = FVector::ForwardVector;
-		double Travelled = 0.0;
 		double Distance = 0.0;
-		float Speed = 0.0f;
-		float Length = 0.0f;
 		float Width = 0.0f;
-		double StartTime = 0.0;
+		float Age = 0.0f;  // s
 		bool bActive = false;
 	};
 

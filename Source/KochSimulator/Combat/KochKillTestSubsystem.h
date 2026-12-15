@@ -95,6 +95,11 @@ private:
 	int32 CorpseShots = 0;
 	/** s left for the hero to draw the AK before the first case. */
 	float DrawTimeLeft = 0.0f;
+
+	/** -killtestrealfire: the hero's own AK fires (released the next frame); -killtestnoshots: no screenshots (a recording). */
+	bool bRealFire = false;
+	bool bNoShots = false;
+	bool bReleaseTrigger = false;
 	FCaseStats Stats;
 
 	/** At the moment of death (world space). */
