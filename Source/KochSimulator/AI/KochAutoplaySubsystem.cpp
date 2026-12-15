@@ -1,6 +1,8 @@
 // See KochAutoplaySubsystem.h.
 
 #include "AI/KochAutoplaySubsystem.h"
+#include "Narrative/KochCinematicSubsystem.h"
+#include "AI/KochDirectorSubsystem.h"
 #include "AI/KochAwarenessComponent.h"
 #include "AI/KochEnemyCharacter.h"
 #include "AI/KochGateEncounter.h"
@@ -336,6 +338,18 @@ void UKochAutoplaySubsystem::Restart(AShooterCharacter& Player)
 	AddAhead(Points, FVector(15650.0, 6800.0, KochAutoplayNoZ), false);
 	AddAhead(Points, FVector(16000.0, 2500.0, 535.0), false);             // yard
 	AddAhead(Points, FVector(19100.0, -700.0, 640.0), false);             // Block C hall
+	// the garden chapter (Scripts/Unreal/ai/setup_campaign.py) runs back south-west: added unfiltered after the hall,
+	// skipping the points behind a respawn further along it
+	const bool bPastHall = Location.X < 17000.0 && Location.Y < 3200.0 && Location.Y > -500.0;
+	if (!bPastHall)
+	{
+		Points.Add({ FVector(16000.0, 2300.0, 535.0), false });              // back through the yard
+	}
+	if (!bPastHall || Location.X > 13300.0)
+	{
+		Points.Add({ FVector(13300.0, 2300.0, 535.0), false });              // the gazebos: the hold-out
+	}
+	Points.Add({ FVector(10200.0, 2300.0, 535.0), false });                  // the west exit (opens after the hold-out)
 	SetRoute(MoveTemp(Points), true);
 	SetStep(EStep::DrawRifle);
 }
@@ -348,6 +362,18 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 	if (!Player || !Player->GetController() || Player->IsDead())
 	{
 		return; // dead or not spawned yet: the respawned pawn is picked up below
+	}
+	// a cutscene moves and hides the player (the opening ends inside the gate): wait, then plan from where he stands
+	static bool bKochAutoplayInCinematic = false;
+	if (UKochCinematicSubsystem::IsCinematicPlaying(World))
+	{
+		bKochAutoplayInCinematic = true;
+		return;
+	}
+	if (bKochAutoplayInCinematic)
+	{
+		bKochAutoplayInCinematic = false;
+		Restart(*Player);
 	}
 	if (Player != Pawn.Get())
 	{
@@ -523,6 +549,15 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::Done:
+	{
+		// a hold-out keeps the exit shut: stand and fight until the doors open ("Finale.Won" ends the run)
+		UpdateCombat(*Player, DeltaTime);
+		const UKochDirectorSubsystem* Director = UKochDirectorSubsystem::Get(World);
+		if (Director && Director->IsFinaleRunning())
+		{
+			break;
+		}
+	}
 		if (InStep > KochAutoplayEndWait)
 		{
 			StopAutoplay(TEXT("hall reached, no Prologue.End"));

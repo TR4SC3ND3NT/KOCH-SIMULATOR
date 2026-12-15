@@ -44,6 +44,9 @@ public:
 
 	AKochEnemyCharacter* GetGuard() const { return Guard.Get(); }
 
+	/** Save restore past the gate (UKochSaveSubsystem): no guard, passage open, green light; no sound, line or story event. */
+	void RestoreWon();
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
@@ -197,6 +200,8 @@ private:
 	bool bWarned = false;
 	bool bLastHitByGun = false;
 	bool bIncapacitated = false;
+	/** Won by a save restore: the turnstile may stream in later, so Update keeps its collision off. */
+	bool bRestoredWon = false;
 	FVector ApproachSpot = FVector::ZeroVector;
 	FVector ApproachSpotPlayerLocation = FVector::ZeroVector;
 	bool bHasApproachSpot = false;

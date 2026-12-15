@@ -64,6 +64,9 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UKochInkDialogue> Dialogue;
 
+	/** Waiting for the Prologue.End outro cutscene before the end card. */
+	FDelegateHandle OutroHandle;
+
 	bool bActive = false;
 	bool bIntroPending = false;
 	bool bIntroDone = false;

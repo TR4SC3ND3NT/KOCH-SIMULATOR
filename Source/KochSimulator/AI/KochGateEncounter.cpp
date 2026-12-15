@@ -159,6 +159,7 @@ void AKochGateEncounter::SpawnGuard()
 	NewGuard->ApplyCrowdOptimizations();
 	NewGuard->SetAnchorLocation(GuardPost->GetComponentLocation());
 	NewGuard->OnEnemyDamaged.AddUObject(this, &AKochGateEncounter::HandleGuardDamaged);
+	NewGuard->Tags.AddUnique(FName("KochGateGuard")); // the opening cutscene binds him by this tag (UKochCinematicData::BindingSourceTag)
 	UKochAwarenessComponent* Awareness = NewGuard->GetAwareness();
 	Awareness->SetPassive(true);
 	Awareness->OnProvoked.AddUObject(this, &AKochGateEncounter::HandleGuardProvoked);
@@ -304,6 +305,11 @@ void AKochGateEncounter::Update()
 			StandIn->SetActorHiddenInGame(true);
 			StandIn->SetActorEnableCollision(false);
 		}
+	}
+
+	if (bRestoredWon)
+	{
+		SetPassageOpen(true); // no-op for actors already open (SetActorEnableCollision skips unchanged)
 	}
 
 	AKochEnemyCharacter* CurrentGuard = Guard.Get();
@@ -505,6 +511,16 @@ void AKochGateEncounter::Win(bool bLoud)
 			Controller->ClearFocus(EAIFocusPriority::Gameplay);
 		}
 	}
+}
+
+void AKochGateEncounter::RestoreWon()
+{
+	GetWorldTimerManager().ClearTimer(DrawTimer);
+	DestroyGuard();
+	SetState(EKochGateState::Won);
+	SetPassageOpen(true);
+	SetLight(OpenColor, true);
+	bRestoredWon = true;
 }
 
 void AKochGateEncounter::ResetEncounter()

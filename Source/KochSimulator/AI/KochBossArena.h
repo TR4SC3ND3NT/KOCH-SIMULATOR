@@ -52,6 +52,9 @@ protected:
 
 private:
 	void StartBoss(APawn& Player);
+
+	/** After the intro cutscene (or at once without one): the boss engages the player. */
+	void BeginFight();
 	void CheckBoss();
 	void HandlePlayerRespawned(APawn* NewPawn);
 	void RemoveBoss();

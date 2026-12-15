@@ -6,6 +6,8 @@
 #include "AI/KochPopulationSubsystem.h"
 #include "World/KochCheckpointSubsystem.h"
 #include "Narrative/KochNarrativeSubsystem.h"
+#include "Narrative/KochCinematicSubsystem.h"
+#include "GameFramework/PlayerController.h"
 #include "CollisionQueryParams.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -18,10 +20,12 @@
 namespace
 {
 	TAutoConsoleVariable<int32> CVarKochBoss(
-		TEXT("koch.Boss"), 0,
-		TEXT("1: the boss fight runs when the player enters the boss arena (Checkpoint 3: off by default)."),
+		TEXT("koch.Boss"), 1,
+		TEXT("1: the boss fight runs when the player enters the boss arena (part of the run since the full-game branch); 0: off."),
 		ECVF_Default);
 
+	const FName KochArenaBossIntro(TEXT("Boss.Intro"));   // cutscene trigger (UKochCinematicSubsystem)
+	const FName KochArenaBossTag(TEXT("KochBoss"));       // the intro cutscene binds the real boss by this tag
 	const FName KochArenaBossStart(TEXT("Boss.Start"));
 	const FName KochArenaBossDefeated(TEXT("Boss.Defeated"));
 	constexpr float KochArenaCheckInterval = 0.5f; // s
@@ -112,14 +116,38 @@ void AKochBossArena::StartBoss(APawn& Player)
 	{
 		NewBoss->SpawnDefaultController();
 	}
-	NewBoss->StartFight(&Player);
+	NewBoss->Tags.AddUnique(KochArenaBossTag);
 	Boss = NewBoss;
+	GetWorldTimerManager().SetTimer(CheckTimer, this, &AKochBossArena::CheckBoss, KochArenaCheckInterval, true);
+
+	// his intro cutscene first (once per run); he stays dormant until it ends or is skipped
+	UKochCinematicSubsystem* Cinematics = UKochCinematicSubsystem::Get(this);
+	if (Cinematics && Cinematics->PlayForEvent(KochArenaBossIntro, FSimpleDelegate::CreateUObject(this, &AKochBossArena::BeginFight)))
+	{
+		return;
+	}
+	BeginFight();
+}
+
+void AKochBossArena::BeginFight()
+{
+	AKochBoss* Current = Boss.Get();
+	APlayerController* PC = GetWorld()->GetFirstPlayerController();
+	APawn* Player = PC ? PC->GetPawn() : nullptr;
+	if (!Current || !Current->IsAlive() || !Player)
+	{
+		return;
+	}
+	Current->StartFight(Player);
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{
-		Narrative->ShowSubtitle(IntroSpeaker, IntroLine, 0.0f);
+		// the cutscene (if any) carried the intro line already
+		if (!UKochCinematicSubsystem::Get(this) || !UKochCinematicSubsystem::Get(this)->WasPlayed(KochArenaBossIntro))
+		{
+			Narrative->ShowSubtitle(IntroSpeaker, IntroLine, 0.0f);
+		}
 		Narrative->NotifyStoryEvent(KochArenaBossStart);
 	}
-	GetWorldTimerManager().SetTimer(CheckTimer, this, &AKochBossArena::CheckBoss, KochArenaCheckInterval, true);
 }
 
 void AKochBossArena::CheckBoss()

@@ -172,7 +172,39 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Look")
 	TObjectPtr<UKochImpactEffectSet> ImpactEffects;
 
+	// Phases (story events "Boss.Phase2" and "Boss.Enraged" for the PA, music and the director).
+
+	/** Health share at which the shield breaks off (phase 2): nothing is blocked any more and his tempo rises. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases", meta = (ClampMin = 0, ClampMax = 1))
+	float ShieldBreakHealth = 0.5f;
+
+	/** Share of damage he takes without the shield, so phase 2 lasts about as long as phase 1. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases", meta = (ClampMin = 0.05, ClampMax = 1))
+	float BrokenShieldDamageScale = 0.55f;
+
+	/** Phase 2 scales his reposition and telegraph times by this (lower = faster). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases", meta = (ClampMin = 0.3, ClampMax = 1))
+	float Phase2TempoScale = 0.75f;
+
+	/** Health share at which he enrages: longer carbine bursts and more dashes. */
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases", meta = (ClampMin = 0, ClampMax = 1))
+	float EnrageHealth = 0.2f;
+
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases")
+	int32 EnragedExtraCarbineShots = 2;
+
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Phases", meta = (ClampMin = 0, ClampMax = 1))
+	float EnragedDashChance = 0.75f;
+
+	/** Plays when the shield breaks (falls back to the block clang, pitched down). */
+	UPROPERTY(EditAnywhere, Category = "Koch|Boss|Sound")
+	TObjectPtr<USoundBase> ShieldBreakSound;
+
 private:
+	void BreakShield(const FVector& HitDirection);
+	void Enrage();
+	float Tempo() const { return bShieldBroken ? Phase2TempoScale : 1.0f; }
+	void NotifyBossEvent(FName EventName) const;
 	void SetBossState(EKochBossState NewState, float Duration);
 	void BeginReposition();
 	void UpdateReposition(float DeltaSeconds);
@@ -201,4 +233,6 @@ private:
 	bool bShotgunAttack = false;
 	bool bDashed = false;
 	bool bStateTreeStopped = false;
+	bool bShieldBroken = false;
+	bool bEnraged = false;
 };

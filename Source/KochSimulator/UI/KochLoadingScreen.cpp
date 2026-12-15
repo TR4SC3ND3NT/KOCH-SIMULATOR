@@ -1,12 +1,18 @@
 // See KochLoadingScreen.h. Pattern: ShooterGame / Lyra CommonLoadingScreen (PreLoadMap -> IGameMoviePlayer::SetupLoadingScreen).
 
 #include "UI/KochLoadingScreen.h"
+#include "Save/KochSaveSubsystem.h"
+#include "UI/KochUISettings.h"
+#include "Engine/GameInstance.h"
+#include "Engine/Texture2D.h"
 #include "MoviePlayer.h"
 #include "Styling/CoreStyle.h"
 #include "UObject/UObjectGlobals.h"
+#include "Widgets/Images/SImage.h"
 #include "Widgets/Images/SThrobber.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
+#include "Widgets/Layout/SScaleBox.h"
 #include "Widgets/SBoxPanel.h"
 #include "Widgets/SOverlay.h"
 #include "Widgets/Text/STextBlock.h"
@@ -16,6 +22,13 @@
 namespace
 {
 	constexpr float LoadingMinSeconds = 2.0f; // long enough to read a tip
+
+	// stills made by Scripts/Unreal/story/import_loading_images.py (never streamed, UI compression); missing ones are skipped
+	const TCHAR* const LoadingKeyArt[] = {
+		TEXT("/Game/KochSimulator/UI/Loading/T_Loading_KeyArt.T_Loading_KeyArt"),
+		TEXT("/Game/KochSimulator/UI/Loading/T_Loading_Yard.T_Loading_Yard"),
+		TEXT("/Game/KochSimulator/UI/Loading/T_Loading_BlockCHall.T_Loading_BlockCHall"),
+	};
 
 	FSlateFontInfo LoadingFont(const FName Typeface, int32 Size, int32 Spacing = 0)
 	{
@@ -35,6 +48,7 @@ namespace
 			LOCTEXT("TipUse", "E reads notes and emails and talks to KOCH staff."),
 			LOCTEXT("TipAlert", "The KOCH ALERT meter shows what security knows. Stay out of sight to keep it calm."),
 			LOCTEXT("TipPause", "Esc or P pauses. Field of view, sensitivity and subtitles are in Settings."),
+			LOCTEXT("TipSave", "Checkpoints save the game. Continue and Chapters in the main menu pick up from them."),
 		};
 	}
 }
@@ -45,6 +59,43 @@ void SKochLoadingScreen::Construct(const FArguments& InArgs)
 	const FLinearColor TextDim(FColor(150, 146, 138));
 	const FLinearColor Amber(FColor(255, 176, 0));
 
+	UTexture2D* Image = InArgs._Image;
+	const EVisibility ImageVisibility = Image ? EVisibility::HitTestInvisible : EVisibility::Collapsed;
+	if (Image)
+	{
+		ImageBrush.SetResourceObject(Image);
+		ImageBrush.ImageSize = FVector2D(Image->GetSizeX(), Image->GetSizeY());
+		ImageBrush.DrawAs = ESlateBrushDrawType::Image;
+	}
+
+	TSharedRef<SVerticalBox> TextColumn = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()
+		[
+			SNew(STextBlock).Text(LOCTEXT("Brand", "KOCH")).Font(LoadingFont("Black", 64, 420)).ColorAndOpacity(Text)
+		]
+		+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(4.0f, 2.0f, 0.0f, 22.0f))
+		[
+			SNew(SBox).WidthOverride(80.0f).HeightOverride(3.0f)
+			[
+				SNew(SBorder).BorderImage(&AmberBrush)
+			]
+		];
+	if (!InArgs._Caption.IsEmpty())
+	{
+		TextColumn->AddSlot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 18.0f))
+		[
+			SNew(STextBlock).Text(InArgs._Caption.ToUpper()).Font(LoadingFont("BoldCondensed", 30, 300)).ColorAndOpacity(Text)
+		];
+	}
+	TextColumn->AddSlot().AutoHeight()
+	[
+		SNew(STextBlock).Text(LOCTEXT("TipHeading", "TIP")).Font(LoadingFont("BoldCondensed", 15, 350)).ColorAndOpacity(Amber)
+	];
+	TextColumn->AddSlot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
+	[
+		SNew(STextBlock).Text(InArgs._Tip).Font(LoadingFont("Regular", 19)).ColorAndOpacity(TextDim).WrapTextAt(720.0f)
+	];
+
 	ChildSlot
 	[
 		SNew(SOverlay)
@@ -52,28 +103,28 @@ void SKochLoadingScreen::Construct(const FArguments& InArgs)
 		[
 			SNew(SBorder).BorderImage(&BackBrush)
 		]
+		// the still fills the screen (cropped, never letterboxed); two dark layers keep the text readable over it
+		+ SOverlay::Slot()
+		[
+			SNew(SScaleBox).Stretch(EStretch::ScaleToFill).Visibility(ImageVisibility)
+			[
+				SNew(SImage).Image(&ImageBrush)
+			]
+		]
+		+ SOverlay::Slot()
+		[
+			SNew(SBorder).BorderImage(&DimBrush).Visibility(ImageVisibility)
+		]
+		+ SOverlay::Slot().VAlign(VAlign_Bottom)
+		[
+			SNew(SBox).HeightOverride(420.0f).Visibility(ImageVisibility)
+			[
+				SNew(SBorder).BorderImage(&BandBrush)
+			]
+		]
 		+ SOverlay::Slot().HAlign(HAlign_Left).VAlign(VAlign_Bottom).Padding(FMargin(72.0f, 0.0f, 0.0f, 72.0f))
 		[
-			SNew(SVerticalBox)
-			+ SVerticalBox::Slot().AutoHeight()
-			[
-				SNew(STextBlock).Text(LOCTEXT("Brand", "KOCH")).Font(LoadingFont("Black", 64, 420)).ColorAndOpacity(Text)
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(4.0f, 2.0f, 0.0f, 22.0f))
-			[
-				SNew(SBox).WidthOverride(80.0f).HeightOverride(3.0f)
-				[
-					SNew(SBorder).BorderImage(&AmberBrush)
-				]
-			]
-			+ SVerticalBox::Slot().AutoHeight()
-			[
-				SNew(STextBlock).Text(LOCTEXT("TipHeading", "TIP")).Font(LoadingFont("BoldCondensed", 15, 350)).ColorAndOpacity(Amber)
-			]
-			+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 4.0f, 0.0f, 0.0f))
-			[
-				SNew(STextBlock).Text(InArgs._Tip).Font(LoadingFont("Regular", 19)).ColorAndOpacity(TextDim).WrapTextAt(720.0f)
-			]
+			TextColumn
 		]
 		+ SOverlay::Slot().HAlign(HAlign_Right).VAlign(VAlign_Bottom).Padding(FMargin(0.0f, 0.0f, 72.0f, 76.0f))
 		[
@@ -106,6 +157,21 @@ void UKochLoadingScreenSubsystem::Deinitialize()
 	Super::Deinitialize();
 }
 
+UTexture2D* UKochLoadingScreenSubsystem::PickKeyArt()
+{
+	constexpr int32 Count = UE_ARRAY_COUNT(LoadingKeyArt);
+	for (int32 Try = 0; Try < Count; ++Try)
+	{
+		const TCHAR* Path = LoadingKeyArt[NextImage++ % Count];
+		// blocking is fine here: the map load that follows blocks anyway
+		if (UTexture2D* Texture = TSoftObjectPtr<UTexture2D>(FSoftObjectPath(Path)).LoadSynchronous())
+		{
+			return Texture;
+		}
+	}
+	return nullptr;
+}
+
 void UKochLoadingScreenSubsystem::HandlePreLoadMap(const FString& MapName)
 {
 	IGameMoviePlayer* MoviePlayer = IsMoviePlayerEnabled() ? GetMoviePlayer() : nullptr;
@@ -113,12 +179,30 @@ void UKochLoadingScreenSubsystem::HandlePreLoadMap(const FString& MapName)
 	{
 		return;
 	}
+
+	// Continue / a chapter: that place's own screenshot; otherwise a key-art still, named only when entering the prologue
+	FText Caption;
+	ShownImage = nullptr;
+	if (const UKochSaveSubsystem* Saves = GetGameInstance()->GetSubsystem<UKochSaveSubsystem>(); Saves && Saves->IsRestoring())
+	{
+		ShownImage = Saves->GetPendingLoadImage();
+		Caption = Saves->GetPendingLoadCaption();
+	}
+	if (!ShownImage)
+	{
+		ShownImage = PickKeyArt();
+	}
+	if (Caption.IsEmpty() && MapName == GetDefault<UKochUISettings>()->PrologueMap.GetLongPackageName())
+	{
+		Caption = LOCTEXT("Prologue", "Prologue");
+	}
+
 	const TArray<FText> Tips = LoadingTips();
 	FLoadingScreenAttributes Attributes;
 	Attributes.bAutoCompleteWhenLoadingCompletes = true;
 	Attributes.bMoviesAreSkippable = false;
 	Attributes.MinimumLoadingScreenDisplayTime = LoadingMinSeconds;
-	Attributes.WidgetLoadingScreen = SNew(SKochLoadingScreen).Tip(Tips[NextTip++ % Tips.Num()]);
+	Attributes.WidgetLoadingScreen = SNew(SKochLoadingScreen).Tip(Tips[NextTip++ % Tips.Num()]).Caption(Caption).Image(ShownImage.Get());
 	MoviePlayer->SetupLoadingScreen(Attributes);
 }
 

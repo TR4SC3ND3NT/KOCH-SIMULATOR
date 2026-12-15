@@ -1,6 +1,8 @@
 // See KochMainMenuWidget.h.
 
 #include "UI/KochMainMenuWidget.h"
+#include "Save/KochSaveSubsystem.h"
+#include "UI/KochChaptersWidget.h"
 #include "UI/KochMenuButton.h"
 #include "UI/KochCreditsWidget.h"
 #include "Components/Button.h"
@@ -100,13 +102,21 @@ void UKochMainMenuWidget::NativeOnInitialized()
 	UCanvasPanelSlot* ButtonsSlot = Canvas->AddChildToCanvas(Buttons);
 	ButtonsSlot->SetAnchors(FAnchors(0.08f, 0.56f));
 	ButtonsSlot->SetAutoSize(true);
-	const TPair<FText, void (UKochMainMenuWidget::*)()> Entries[] =
+	const UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(this);
+	const bool bHasSave = Saves && Saves->HasSave();
+	TArray<TPair<FText, void (UKochMainMenuWidget::*)()>, TInlineAllocator<6>> Entries;
+	if (bHasSave)
 	{
-		{ LOCTEXT("Play", "PLAY"), &UKochMainMenuWidget::HandlePlay },
-		{ LOCTEXT("Settings", "SETTINGS"), &UKochMainMenuWidget::HandleSettings },
-		{ LOCTEXT("Credits", "CREDITS"), &UKochMainMenuWidget::HandleCredits },
-		{ LOCTEXT("Quit", "QUIT"), &UKochMainMenuWidget::HandleQuit },
-	};
+		Entries.Emplace(LOCTEXT("Continue", "CONTINUE"), &UKochMainMenuWidget::HandleContinue);
+	}
+	Entries.Emplace(bHasSave ? LOCTEXT("NewGame", "NEW GAME") : LOCTEXT("Play", "PLAY"), &UKochMainMenuWidget::HandlePlay);
+	if (Saves && !Saves->GetChapters().IsEmpty())
+	{
+		Entries.Emplace(LOCTEXT("Chapters", "CHAPTERS"), &UKochMainMenuWidget::HandleChapters);
+	}
+	Entries.Emplace(LOCTEXT("Settings", "SETTINGS"), &UKochMainMenuWidget::HandleSettings);
+	Entries.Emplace(LOCTEXT("Credits", "CREDITS"), &UKochMainMenuWidget::HandleCredits);
+	Entries.Emplace(LOCTEXT("Quit", "QUIT"), &UKochMainMenuWidget::HandleQuit);
 	for (const TPair<FText, void (UKochMainMenuWidget::*)()>& Entry : Entries)
 	{
 		UKochMenuButton* Button = WidgetTree->ConstructWidget<UKochMenuButton>(UKochMenuButton::StaticClass());
@@ -117,6 +127,11 @@ void UKochMainMenuWidget::NativeOnInitialized()
 		{
 			FirstButton = Button;
 		}
+	}
+
+	if (bHasSave)
+	{
+		BuildContinueCard(Canvas);
 	}
 
 	// loading plate (Play): stays on the last frame while the campus map loads
@@ -146,17 +161,124 @@ void UKochMainMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 	}
 }
 
-void UKochMainMenuWidget::HandlePlay()
+void UKochMainMenuWidget::BuildContinueCard(UCanvasPanel* Canvas)
+{
+	UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(this);
+	const FKochSavedChapter* Last = Saves ? Saves->GetLastChapter() : nullptr;
+	if (!Last)
+	{
+		return;
+	}
+	ContinueCard = WidgetTree->ConstructWidget<UVerticalBox>();
+	UCanvasPanelSlot* CardSlot = Canvas->AddChildToCanvas(ContinueCard);
+	CardSlot->SetAnchors(FAnchors(0.3f, 0.56f));
+	CardSlot->SetAutoSize(true);
+
+	ContinueCard->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("LastCheckpoint", "LAST CHECKPOINT"), KochUI::Font("BoldCondensed", 15, 350), KochUI::Amber))
+		->SetPadding(FMargin(0.0f, 6.0f, 0.0f, 6.0f));
+	if (UTexture2D* Image = Saves->GetChapterImage(Last->Run.CheckpointId))
+	{
+		UImage* Thumb = WidgetTree->ConstructWidget<UImage>();
+		Thumb->SetBrushFromTexture(Image, false);
+		USizeBox* ThumbSize = WidgetTree->ConstructWidget<USizeBox>();
+		ThumbSize->SetWidthOverride(384.0f); // 16:9
+		ThumbSize->SetHeightOverride(216.0f);
+		ThumbSize->SetContent(Thumb);
+		ContinueCard->AddChildToVerticalBox(ThumbSize);
+	}
+	ContinueCard->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, Last->Caption.ToUpper(), KochUI::Font("BoldCondensed", 26, 120), KochUI::Text))
+		->SetPadding(FMargin(0.0f, 8.0f, 0.0f, 0.0f));
+	ContinueCard->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, UKochChaptersWidget::FormatDate(Last->SavedAt), KochUI::Font("Regular", 15), KochUI::TextDim, false));
+}
+
+void UKochMainMenuWidget::StartLoading(TFunction<void()> Load)
 {
 	LoadingPlate->SetVisibility(ESlateVisibility::HitTestInvisible);
 	Buttons->SetVisibility(ESlateVisibility::HitTestInvisible);
+	if (ContinueCard)
+	{
+		ContinueCard->SetVisibility(ESlateVisibility::Collapsed);
+	}
+	PendingLoad = MoveTemp(Load);
 	// one frame later so the plate is on screen before the blocking load
 	GetWorld()->GetTimerManager().SetTimer(OpenTimer, this, &UKochMainMenuWidget::OpenPrologue, 0.1f, false);
 }
 
+void UKochMainMenuWidget::HandlePlay()
+{
+	StartLoading([this]()
+	{
+		if (UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(this))
+		{
+			Saves->NewGame();
+		}
+		else
+		{
+			UGameplayStatics::OpenLevelBySoftObjectPtr(this, GetDefault<UKochUISettings>()->PrologueMap);
+		}
+	});
+}
+
+void UKochMainMenuWidget::HandleContinue()
+{
+	StartLoading([this]()
+	{
+		if (UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(this))
+		{
+			Saves->ContinueGame();
+		}
+	});
+}
+
+void UKochMainMenuWidget::HandleChapters()
+{
+	if (Chapters)
+	{
+		return;
+	}
+	Chapters = CreateWidget<UKochChaptersWidget>(GetOwningPlayer(), UKochChaptersWidget::StaticClass());
+	Chapters->OnClosed.AddUObject(this, &UKochMainMenuWidget::HandleChaptersClosed);
+	Chapters->OnChapterChosen.AddUObject(this, &UKochMainMenuWidget::HandleChapterChosen);
+	Chapters->AddToViewport(10);
+	Chapters->FocusFirst();
+	Buttons->SetVisibility(ESlateVisibility::Hidden);
+}
+
+void UKochMainMenuWidget::HandleChaptersClosed()
+{
+	if (Chapters)
+	{
+		Chapters->RemoveFromParent();
+		Chapters = nullptr;
+	}
+	Buttons->SetVisibility(ESlateVisibility::Visible);
+	FocusDefault();
+}
+
+void UKochMainMenuWidget::HandleChapterChosen(FName CheckpointId)
+{
+	if (Chapters)
+	{
+		Chapters->RemoveFromParent();
+		Chapters = nullptr;
+	}
+	StartLoading([this, CheckpointId]()
+	{
+		if (UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(this))
+		{
+			Saves->StartChapter(CheckpointId);
+		}
+	});
+}
+
 void UKochMainMenuWidget::OpenPrologue()
 {
-	UGameplayStatics::OpenLevelBySoftObjectPtr(this, GetDefault<UKochUISettings>()->PrologueMap);
+	if (PendingLoad)
+	{
+		TFunction<void()> Load = MoveTemp(PendingLoad);
+		PendingLoad = nullptr;
+		Load();
+	}
 }
 
 void UKochMainMenuWidget::HandleSettings()

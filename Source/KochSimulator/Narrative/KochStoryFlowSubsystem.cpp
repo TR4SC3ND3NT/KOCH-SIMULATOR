@@ -2,7 +2,9 @@
 
 #include "Narrative/KochStoryFlowSubsystem.h"
 #include "Narrative/KochInkDialogue.h"
+#include "Narrative/KochCinematicSubsystem.h"
 #include "Narrative/KochNarrativeSubsystem.h"
+#include "Save/KochSaveSubsystem.h"
 #include "UI/KochUISettings.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -78,7 +80,9 @@ void UKochStoryFlowSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	}
 	Dialogue = NewObject<UKochInkDialogue>(this);
 	Dialogue->Start(&InWorld);
-	bIntroPending = true;
+	// Continue / a chapter resumes mid-run: no intro card or opening scene
+	const UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(&InWorld);
+	bIntroPending = !(Saves && Saves->IsRestoring());
 }
 
 void UKochStoryFlowSubsystem::Deinitialize()
@@ -110,6 +114,11 @@ void UKochStoryFlowSubsystem::IntroFinished()
 	}
 	bIntroDone = true;
 	bIntroPending = false;
+	// a restored run already had its Prologue.Start (in the save's events); firing it again would replay its line
+	if (const UKochSaveSubsystem* Saves = UKochSaveSubsystem::Get(GetWorld()); Saves && Saves->IsRestoring())
+	{
+		return;
+	}
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(GetWorld()))
 	{
 		Narrative->NotifyStoryEvent(StoryEventPrologueStart);
@@ -170,6 +179,25 @@ void UKochStoryFlowSubsystem::HandleStoryEvent(FName EventName)
 		if (Dialogue)
 		{
 			Dialogue->Stop();
+		}
+		// an outro cutscene on the same event plays first; the card follows when it ends (or is skipped)
+		UKochCinematicSubsystem* Cinematics = UKochCinematicSubsystem::Get(this);
+		if (Cinematics && (Cinematics->GetActiveTrigger() == StoryEventPrologueEnd || Cinematics->WouldPlayFor(StoryEventPrologueEnd)))
+		{
+			Cinematics->OnStateChanged.Remove(OutroHandle);
+			OutroHandle = Cinematics->OnStateChanged.AddWeakLambda(this, [this](bool bPlaying, FName Trigger)
+			{
+				if (!bPlaying && Trigger == StoryEventPrologueEnd)
+				{
+					if (UKochCinematicSubsystem* Done = UKochCinematicSubsystem::Get(this))
+					{
+						Done->OnStateChanged.Remove(OutroHandle);
+					}
+					OutroHandle.Reset();
+					OnCardRequested.Broadcast(EKochStoryCard::PrologueEnd);
+				}
+			});
+			return;
 		}
 		OnCardRequested.Broadcast(EKochStoryCard::PrologueEnd);
 		return;

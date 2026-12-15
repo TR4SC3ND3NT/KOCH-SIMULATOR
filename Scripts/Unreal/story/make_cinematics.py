@@ -1,0 +1,712 @@
+# UE 5.8 editor script (R2 performances, R4 story): builds the in-game cutscenes that UKochCinematicSubsystem plays.
+# For each scene it makes, under /Game/KochSimulator/Narrative/Cinematics:
+#   LS_<Name>   Level Sequence: spawnable cine cameras (keyed moves, manual focus, shallow depth of field) and the hero as a
+#               spawnable AKochCinematicCharacter (DA_Hero look, guitar case on his back) with walk/idle clips and a
+#               keyed path; the last shot ends at the player's eyes where the scene's mark stands.
+#   CIN_<Name>  UKochCinematicData: trigger event, finished event, mark tag, subtitle lines and caption (TODO_LORE).
+# and places one TargetPoint mark per scene in L_GreyboxTest (tag KochCine:<Name> plus KochCine, folder Cinematics,
+# not spatially loaded). Heights come from ground traces after loading the World Partition cells around each spot.
+# Acting: the clips are the template's unarmed walk/idle until mocap takes exist (Epic's MetaHuman markerless mocap
+# plugin, phone video -> MetaHuman skeleton); swap the clip paths in SCENES and run again.
+# Idempotent (rebuilds every asset and mark). Save the open level first; not during PIE. Run (Output Log, Cmd = Python):
+#   py "<repo>/Scripts/Unreal/story/make_cinematics.py"
+import math
+
+import unreal
+
+LEVEL = "/Game/KochSimulator/Maps/L_GreyboxTest"
+FOLDER = "/Game/KochSimulator/Narrative/Cinematics"
+FPS = 30
+MARK_TAG = "KochCine"
+EYE = 160.0                    # cm above the feet: the hero's eye height in first person
+CAPSULE_LIFT = 2.0
+CLIP_WALK = "/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd"
+CLIP_IDLE = "/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle"
+WALK_SPEED = 150.0             # cm/s of the walk clip (in place); the path is keyed at this pace so feet do not slide
+CASE_MESH = "/Game/KochSimulator/Weapons/GuitarCase/SM_KochGuitarCase"
+# guitar case on his back in MetaHuman mesh space (+Y forward): the gameplay case's BackTransform (actor space,
+# (-22, 0, 34) above the capsule centre, roll -12) turned into the mesh's frame, feet at 0 (capsule half height 92)
+CASE_TRANSFORM = unreal.Transform(location=unreal.Vector(0.0, -22.0, 126.0),
+                                  rotation=unreal.Rotator(roll=-12.0, pitch=0.0, yaw=90.0),
+                                  scale=unreal.Vector(1.0, 1.0, 1.0))
+
+# Scene spots (UE cm, +X east, +Y south). From setup_opening (street start), setup_boss (arena), setup_prologue_ai (hall).
+STREET_START = (15500.0, 13000.0, -90.0)   # x, y, facing yaw of PlayerStart_Prologue (capsule centre z 789)
+BOSS_MARK = (16300.0, 2550.0, -90.0)       # arena edge, facing the boss's spawn (16300, 900)
+BOSS_SPOT = (16300.0, 900.0)
+GARDEN_EXIT = (10500.0, 2300.0, 180.0)     # AI_CP_GardenExit (setup_campaign.py), walking west out of the garden
+# Ground heights (cm) when the editor trace misses unloaded cells: street 697 (PlayerStart 789 - 92 half height),
+# yard and garden 535 (same terrace as A and C; setup_prologue_ai notes yard 535, hall 640).
+GROUND = {"Arrival": 697.0, "BossIntro": 535.0, "BossDefeated": 535.0, "Outro": 535.0}
+BOSS_GROUND = 535.0
+
+# Scenes. Shots: (start s, end s, focal mm, aperture, [(t, cam_from_feet_local), ...], look_at "hero"|"eye"|(x,y,z_off))
+# cam positions are LOCAL to the mark: (forward cm, right cm, up cm) in the mark's facing frame.
+SCENES = [
+    {
+        "name": "BossIntro", "trigger": "Boss.Intro", "finished": "Cinematic.BossIntro.Done", "mark": BOSS_MARK,
+        "length": 9.0,
+        "caption": "",
+        "lines": [(2.0, 0.0, "TODO_LORE: security chief name", "TODO_LORE: the security chief steps in and challenges him")],
+        "walk_from": 0.0, "walk_seconds": 0.0,
+        "shots": [
+            # low and wide on the chief, a slow push
+            (0.0, 3.5, 35.0, 2.8, [(0.0, (900.0, 350.0, 40.0)), (3.5, (1100.0, 250.0, 50.0))], "boss"),
+            # close on his visor
+            (3.5, 6.0, 85.0, 1.8, [(3.5, (1350.0, 60.0, 180.0)), (6.0, (1380.0, 40.0, 175.0))], "boss_head"),
+            # over the hero's shoulder, into his eyes
+            (6.0, 9.0, 30.0, 2.8, [(6.0, (-160.0, 70.0, 175.0)), (9.0, (0.0, 0.0, EYE))], "eye"),
+        ],
+    },
+    {
+        "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_MARK,
+        "length": 7.0,
+        "caption": "",
+        "lines": [(1.5, 0.0, "", "TODO_LORE: a line after the security chief falls")],
+        "walk_from": -300.0, "walk_seconds": 3.0,
+        "shots": [
+            (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (260.0, -110.0, 120.0))], "hero"),
+            (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (0.0, 0.0, EYE))], "eye"),
+        ],
+    },
+    {
+        # the end of the current run: he walks out of the west garden after the hold-out
+        "name": "Outro", "trigger": "Prologue.End", "finished": "Cinematic.Outro.Done", "mark": GARDEN_EXIT,
+        "length": 12.0,
+        "caption": "TODO_LORE: ending caption",
+        "lines": [(4.0, 0.0, "", "TODO_LORE: his last line of the prologue")],
+        "walk_from": -100.0, "walk_seconds": 0.0,
+        "walk_out": 1800.0,   # 12 s at the walk clip's 150 cm/s
+        "shots": [
+            # low, in front of him as he comes through the hedges
+            (0.0, 5.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (5.0, (560.0, -90.0, 70.0))], "hero"),
+            # crane up behind him as he walks away into the campus
+            (5.0, 12.0, 24.0, 4.0, [(5.0, (-250.0, 80.0, 180.0)), (12.0, (-500.0, 150.0, 900.0))], "hero"),
+        ],
+    },
+
+]
+
+
+def log(msg):
+    unreal.log("make_cinematics: " + msg)
+
+
+def warn(msg):
+    unreal.log_warning("make_cinematics: " + msg)
+
+
+# ---------------------------------------------------------------- level helpers (as in setup_prologue_ai.py)
+
+def _box(cx, cy, half_xy, z0=-2000.0, z1=4000.0):
+    b = unreal.Box()
+    b.set_editor_property("min", unreal.Vector(cx - half_xy, cy - half_xy, z0))
+    b.set_editor_property("max", unreal.Vector(cx + half_xy, cy + half_xy, z1))
+    b.set_editor_property("is_valid", True)
+    return b
+
+
+def load_area(cx, cy, half_xy=1500.0):
+    try:
+        res = unreal.WorldPartitionBlueprintLibrary.get_intersecting_actor_descs(_box(cx, cy, half_xy))
+    except Exception as e:
+        warn("actor descs unavailable (%s)" % e)
+        return
+    if isinstance(res, tuple):
+        res = res[-1]
+    guids = [d.get_editor_property("guid") for d in (res or [])]
+    if guids:
+        unreal.WorldPartitionBlueprintLibrary.load_actors(guids)
+
+
+def ground_z(world, x, y, fallback, top=2500.0):
+    hit = unreal.SystemLibrary.line_trace_single(world, unreal.Vector(x, y, top), unreal.Vector(x, y, -1000.0),
+                                                 unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [],
+                                                 unreal.DrawDebugTrace.NONE, True)
+    if hit is None or not hit.to_tuple()[0]:
+        warn("no ground at (%.0f, %.0f); using z %.0f" % (x, y, fallback))
+        return fallback
+    return hit.to_tuple()[4].z
+
+
+def remove_marks():
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    old = [a for a in eas.get_all_level_actors() if MARK_TAG in [str(t) for t in a.get_editor_property("tags")]]
+    for a in old:
+        eas.destroy_actor(a)
+    log("removed %d old marks" % len(old))
+
+
+def place_mark(name, feet, yaw):
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    a = eas.spawn_actor_from_class(unreal.TargetPoint, unreal.Vector(*feet), unreal.Rotator(roll=0.0, pitch=0.0, yaw=yaw))
+    a.set_actor_label("CINE_Mark_" + name)
+    a.set_folder_path("Cinematics")
+    a.set_editor_property("tags", [MARK_TAG, "KochCine:" + name])
+    try:
+        a.set_editor_property("is_spatially_loaded", False)  # the subsystem looks it up whenever the scene starts
+    except Exception as e:
+        warn("mark %s: is_spatially_loaded not set (%s)" % (name, e))
+    log("mark %s at (%.0f, %.0f, %.0f) yaw %.0f" % (name, feet[0], feet[1], feet[2], yaw))
+
+
+# ---------------------------------------------------------------- math
+
+def local_to_world(feet, yaw, local):
+    f, r, u = local
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    # forward = (c, s), right = (-s, c) in UE's left-handed XY (yaw +90 turns +X to +Y)
+    return (feet[0] + f * c - r * s, feet[1] + f * s + r * c, feet[2] + u)
+
+
+def look(src, dst):
+    return unreal.MathLibrary.find_look_at_rotation(unreal.Vector(*src), unreal.Vector(*dst))
+
+
+def channels_by_name(section):
+    chans = section.get_all_channels()
+    named = {str(ch.get_editor_property("channel_name")): ch for ch in chans}
+    order = ["Location.X", "Location.Y", "Location.Z", "Rotation.X", "Rotation.Y", "Rotation.Z"]
+    return [named.get(n, chans[i]) for i, n in enumerate(order)]
+
+
+def key_transform(section, keys, linear=False):
+    """keys: [(frame, (x, y, z), Rotator)]; linear for walking (auto tangents ease in and out: sliding feet)"""
+    lx, ly, lz, roll, pitch, yaw = channels_by_name(section)
+    for frame, pos, rot in keys:
+        f = unreal.FrameNumber(int(frame))
+        for ch, value in ((lx, pos[0]), (ly, pos[1]), (lz, pos[2]), (roll, rot.roll), (pitch, rot.pitch), (yaw, rot.yaw)):
+            if linear:
+                ch.add_key(f, value, interpolation=unreal.MovieSceneKeyInterpolation.LINEAR)
+            else:
+                ch.add_key(f, value)
+
+
+# ---------------------------------------------------------------- sequence pieces
+
+def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_cm):
+    binding = sub.add_spawnable_from_class(seq, unreal.CineCameraActor)
+    template = binding.get_object_template()
+    if template:
+        cam = template.get_cine_camera_component() or template.get_editor_property("camera_component")
+        cam.set_editor_property("current_focal_length", focal)
+        cam.set_editor_property("current_aperture", aperture)
+        focus = cam.get_editor_property("focus_settings")
+        focus.set_editor_property("focus_method", unreal.CameraFocusMethod.MANUAL)
+        focus.set_editor_property("manual_focus_distance", max(50.0, focus_cm))
+        cam.set_editor_property("focus_settings", focus)
+    track = binding.add_track(unreal.MovieScene3DTransformTrack)
+    section = track.add_section()
+    section.set_range(first, last)
+    key_transform(section, keys)
+    cut = cut_track.add_section()
+    cut.set_range(first, last)
+    cut.set_camera_binding_id(seq.get_binding_id(binding))
+
+
+def add_hero(seq, sub, scene, feet, yaw, length_frames):
+    binding = sub.add_spawnable_from_class(seq, unreal.KochCinematicCharacter)
+    template = binding.get_object_template()
+    case = unreal.load_asset(CASE_MESH)
+    if template:
+        if case:
+            template.set_editor_property("prop_mesh", case)
+            template.set_editor_property("prop_transform", CASE_TRANSFORM)
+        idle = unreal.load_asset(CLIP_IDLE)
+        if idle:
+            template.set_editor_property("idle_animation", idle)
+    binding.set_display_name("Hero")
+
+    # path: walk_from cm behind the mark along his facing, reaching the mark at walk_seconds, then stand
+    mesh_yaw = yaw - 90.0  # MetaHuman faces the actor's +Y
+    walk_s = scene["walk_seconds"]
+    start = local_to_world(feet, yaw, (scene["walk_from"], 0.0, 0.0))
+    track = binding.add_track(unreal.MovieScene3DTransformTrack)
+    section = track.add_section()
+    section.set_range(0, length_frames)
+    rot = unreal.Rotator(roll=0.0, pitch=0.0, yaw=mesh_yaw)
+    walk_out = scene.get("walk_out", 0.0)
+    if walk_out > 0.0:
+        # he walks away from the mark for the whole scene
+        end = local_to_world(feet, yaw, (walk_out, 0.0, 0.0))
+        key_transform(section, [(0, feet, rot), (length_frames, end, rot)], linear=True)
+    elif walk_s > 0.0:
+        key_transform(section, [(0, start, rot), (int(walk_s * FPS), feet, rot), (length_frames, feet, rot)], linear=True)
+    else:
+        key_transform(section, [(0, feet, rot), (length_frames, feet, rot)])
+
+    anim_track = binding.add_track(unreal.MovieSceneSkeletalAnimationTrack)
+    walk = unreal.load_asset(CLIP_WALK)
+    idle = unreal.load_asset(CLIP_IDLE)
+    walk_end = length_frames if scene.get("walk_out", 0.0) > 0.0 else int(walk_s * FPS)
+    for clip, first, last in ((walk, 0, walk_end), (idle, walk_end, length_frames)):
+        if clip is None or last <= first:
+            continue
+        anim = anim_track.add_section()
+        anim.set_range(first, last)
+        params = anim.get_editor_property("params")
+        params.set_editor_property("animation", clip)
+        anim.set_editor_property("params", params)
+    return binding
+
+
+def hero_feet_at(scene, feet, yaw, t):
+    walk_out = scene.get("walk_out", 0.0)
+    if walk_out > 0.0:
+        a = t / scene["length"]
+        end = local_to_world(feet, yaw, (walk_out, 0.0, 0.0))
+        return tuple(feet[i] + (end[i] - feet[i]) * a for i in range(3))
+    walk_s = scene["walk_seconds"]
+    if walk_s <= 0.0 or t >= walk_s:
+        return feet
+    start = local_to_world(feet, yaw, (scene["walk_from"], 0.0, 0.0))
+    a = t / walk_s
+    return tuple(start[i] + (feet[i] - start[i]) * a for i in range(3))
+
+
+def build_scene(scene, world):
+    name = scene["name"]
+    x, y, yaw = scene["mark"]
+    load_area(x, y)
+    feet = (x, y, ground_z(world, x, y, fallback=GROUND.get(name, 600.0)) + CAPSULE_LIFT)
+    place_mark(name, feet, yaw)
+
+    path = "%s/LS_%s" % (FOLDER, name)
+    unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        unreal.EditorAssetLibrary.delete_asset(path)
+    seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset("LS_" + name, FOLDER, unreal.LevelSequence,
+                                                                   unreal.LevelSequenceFactoryNew())
+    length = int(scene["length"] * FPS)
+    seq.set_display_rate(unreal.FrameRate(FPS, 1))
+    seq.set_playback_start(0)
+    seq.set_playback_end(length)
+    unreal.LevelSequenceEditorBlueprintLibrary.open_level_sequence(seq)
+    sub = unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem)
+    cut_track = seq.add_track(unreal.MovieSceneCameraCutTrack)
+
+    add_hero(seq, sub, scene, feet, yaw, length)
+
+    boss_feet = None
+    if name.startswith("Boss"):
+        load_area(*BOSS_SPOT)
+        boss_feet = (BOSS_SPOT[0], BOSS_SPOT[1], ground_z(world, BOSS_SPOT[0], BOSS_SPOT[1], fallback=BOSS_GROUND))
+
+    eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
+    for first_s, last_s, focal, aperture, cam_keys, target in scene["shots"]:
+        keys = []
+        focus = 500.0
+        for t, local in cam_keys:
+            pos = local_to_world(feet, yaw, local)
+            hero = hero_feet_at(scene, feet, yaw, t)
+            if target == "eye":
+                # the last key is the player's own view; earlier keys look where he will look
+                ahead = local_to_world(feet, yaw, (2000.0, 0.0, EYE - 100.0))
+                rot = eye_rot if local == (0.0, 0.0, EYE) else look(pos, ahead)
+                focus = 2000.0
+            elif target in ("boss", "boss_head") and boss_feet:
+                aim = (boss_feet[0], boss_feet[1], boss_feet[2] + (170.0 if target == "boss_head" else 110.0))
+                rot = look(pos, aim)
+                focus = math.dist(pos, aim)
+            else:
+                aim = (hero[0], hero[1], hero[2] + (160.0 if target == "hero_head" else 120.0))
+                rot = look(pos, aim)
+                focus = math.dist(pos, aim)
+            keys.append((int(t * FPS), pos, rot))
+        add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus)
+
+    unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
+    unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
+
+    # data asset
+    data_path = "%s/CIN_%s" % (FOLDER, name)
+    if unreal.EditorAssetLibrary.does_asset_exist(data_path):
+        unreal.EditorAssetLibrary.delete_asset(data_path)
+    factory = unreal.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", unreal.KochCinematicData)
+    data = unreal.AssetToolsHelpers.get_asset_tools().create_asset("CIN_" + name, FOLDER, unreal.KochCinematicData, factory)
+    data.set_editor_property("sequence", seq)
+    data.set_editor_property("trigger_event", scene["trigger"])
+    data.set_editor_property("finished_event", scene["finished"])
+    data.set_editor_property("player_mark_tag", "KochCine:" + name)
+    data.set_editor_property("caption", unreal.Text(scene["caption"]))
+    lines = []
+    for t, duration, speaker, text in scene["lines"]:
+        line = unreal.KochCinematicLine()
+        line.set_editor_property("time", t)
+        line.set_editor_property("duration", duration)
+        line.set_editor_property("speaker", unreal.Text(speaker))
+        line.set_editor_property("line", unreal.Text(text))
+        lines.append(line)
+    data.set_editor_property("lines", lines)
+    unreal.EditorAssetLibrary.save_loaded_asset(data, False)
+    log("%s: %s (%.0f s, trigger %s)" % (name, path, scene["length"], scene["trigger"]))
+
+
+
+# ---------------------------------------------------------------- the opening (bus -> street -> gate -> the guard)
+
+GUARD_BP = "/Game/Developers/Azamat/Enemies/Guard/BP_Enemy_Guard"
+GUARD_LOOK = FOLDER + "/DA_GuardLook"
+BUS_BP = FOLDER + "/BP_Koch_CityBus"
+CLIP_ATTACK_1 = "/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_01"   # the spray (stand-in until mocap)
+CLIP_ATTACK_2 = "/Game/Characters/Mannequins/Anims/Unarmed/Attack/MM_Attack_02"   # the stab (stand-in until mocap)
+CLIP_HIT = "/Game/Characters/Mannequins/Anims/Rifle/HitReact/MM_HitReact_Front_Hvy_01"
+CLIP_DEATH = "/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01"
+STREET_Z, ROAD_Z, GATE_Z = 697.0, 682.0, 690.0
+OPENING_MARK = (15625.0, 9250.0, -90.0)        # AI_CP_InsideGate: play starts here, looking north up the alley
+GUARD_POST = (16055.0, 10127.0)               # AKochGateEncounter GuardPost (turnstile + local (430, 400))
+GUARD_STOP = (15805.0, 9930.0)                # in front of the hero at the turnstile lane
+
+
+def measure_walk_speed(clip, fallback=150.0):
+    """cm/s of an in-place walk loop: how fast the planted foot slides back under the body (keyed paths use exactly
+    this, so the feet do not skate). Reads ik_foot_l, which the UE5 mannequin clips key in component space."""
+    try:
+        length = clip.get_play_length()
+        n = 60
+        pts = []
+        for i in range(n + 1):
+            t = length * i / n
+            xf = unreal.AnimationLibrary.get_bone_pose_for_time(clip, "ik_foot_l", t, False)
+            p = xf.translation
+            pts.append((t, p.x, p.y, p.z))
+        zmin = min(p[3] for p in pts)
+        speeds = []
+        for a, b in zip(pts, pts[1:]):
+            if a[3] < zmin + 3.0 and b[3] < zmin + 3.0:
+                dt = b[0] - a[0]
+                speeds.append(math.hypot(b[1] - a[1], b[2] - a[2]) / dt)
+        speeds.sort()
+        if len(speeds) >= 3:
+            v = speeds[len(speeds) // 2]
+            if 60.0 < v < 400.0:
+                log("walk clip %s: %.1f cm/s (planted foot)" % (clip.get_name(), v))
+                return v
+    except Exception as e:
+        warn("walk speed not measured (%s)" % e)
+    warn("walk speed: using %.0f cm/s" % fallback)
+    return fallback
+
+
+def make_guard_look(world):
+    """DA_GuardLook (UKochHeroAppearance) from the gate guard's own meshes, so his cutscene double is the same man."""
+    if unreal.EditorAssetLibrary.does_asset_exist(GUARD_LOOK):
+        unreal.EditorAssetLibrary.delete_asset(GUARD_LOOK)
+    bp = unreal.load_asset(GUARD_BP)
+    if bp is None:
+        warn("no guard blueprint")
+        return None
+    eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actor = eas.spawn_actor_from_class(bp.generated_class(), unreal.Vector(0, 0, -50000), unreal.Rotator(0, 0, 0))
+    body = actor.get_editor_property("mesh")
+    factory = unreal.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", unreal.KochHeroAppearance)
+    look = unreal.AssetToolsHelpers.get_asset_tools().create_asset("DA_GuardLook", FOLDER, unreal.KochHeroAppearance, factory)
+    look.set_editor_property("body_mesh", body.get_editor_property("skeletal_mesh_asset"))
+    outfit = []
+    for comp in actor.get_components_by_class(unreal.SkeletalMeshComponent):
+        if comp == body:
+            continue
+        mesh = comp.get_editor_property("skeletal_mesh_asset")
+        if mesh is None:
+            continue
+        if "face" in comp.get_name().lower() or "face" in mesh.get_name().lower():
+            look.set_editor_property("face_mesh", mesh)
+            continue
+        part = unreal.KochHeroPart()
+        part.set_editor_property("mesh", mesh)
+        part.set_editor_property("materials", list(comp.get_materials()))
+        outfit.append(part)
+    look.set_editor_property("outfit", outfit[:4])
+    eas.destroy_actor(actor)
+    unreal.EditorAssetLibrary.save_loaded_asset(look, False)
+    log("DA_GuardLook: body %s, %d outfit parts" % (look.get_editor_property("body_mesh"), len(outfit)))
+    return look
+
+
+def path_keys(points, speed, t0):
+    """points: [(x, y, z, pause_s, end_yaw_or_None)] -> transform keys [(t, pos, yaw)], walk spans, idle spans, end t.
+    Walks at exactly the clip's speed; turns at a waypoint take the pause (at least 0.35 s)."""
+    keys, walks, idles = [], [], []
+    t = t0
+    yaw = None
+    for i, (x, y, z, pause, end_yaw) in enumerate(points):
+        if i > 0:
+            px, py, pz = points[i - 1][:3]
+            d = math.hypot(x - px, y - py)
+            seg_yaw = math.degrees(math.atan2(y - py, x - px))
+            if yaw is None:
+                yaw = seg_yaw
+            keys.append((t, (px, py, pz), seg_yaw))
+            walks.append((t, t + d / speed))
+            t += d / speed
+            yaw = seg_yaw
+            keys.append((t, (x, y, z), yaw))
+        hold = pause
+        if end_yaw is not None:
+            hold = max(hold, 0.35)
+        if hold > 0.0:
+            if end_yaw is not None:
+                yaw = end_yaw
+            keys.append((t + min(hold, 0.35), (x, y, z), yaw))
+            idles.append((t, t + hold))
+            t += hold
+    return keys, walks, idles, t
+
+
+def add_clip(track, clip, t0, t1, hold_last=False):
+    if clip is None or t1 <= t0:
+        return
+    sec = track.add_section()
+    sec.set_range(int(t0 * FPS), int(t1 * FPS))
+    params = sec.get_editor_property("params")
+    params.set_editor_property("animation", clip)
+    if hold_last:
+        # stay on the final frame (lying on the ground) instead of looping
+        try:
+            params.set_editor_property("play_rate", 0.001)
+            params.set_editor_property("first_loop_start_frame_offset", unreal.FrameNumber(max(0, int(clip.get_play_length() * FPS) - 1)))
+        except Exception as e:
+            warn("hold pose not set (%s)" % e)
+    sec.set_editor_property("params", params)
+
+
+def add_actor(seq, sub, cls, display):
+    binding = sub.add_spawnable_from_class(seq, cls)
+    binding.set_display_name(display)
+    return binding
+
+
+def key_actor_path(binding, keys, length_frames, yaw_offset):
+    track = binding.add_track(unreal.MovieScene3DTransformTrack)
+    sec = track.add_section()
+    sec.set_range(0, length_frames)
+    key_transform(sec, [(int(t * FPS), p, unreal.Rotator(roll=0.0, pitch=0.0, yaw=y + yaw_offset)) for t, p, y in keys], linear=True)
+
+
+def spawn_from(binding, t_frame, length_frames):
+    """The spawnable appears only from t_frame (the hero inside the bus until the door)."""
+    try:
+        track = binding.add_track(unreal.MovieSceneSpawnTrack)
+        sec = track.add_section()
+        sec.set_range(0, length_frames)
+        ch = sec.get_all_channels()[0]
+        ch.add_key(unreal.FrameNumber(0), False)
+        ch.add_key(unreal.FrameNumber(t_frame), True)
+    except Exception as e:
+        warn("spawn timing not set (%s)" % e)
+
+
+def build_opening(world):
+    name = "Opening"
+    walk = unreal.load_asset(CLIP_WALK)
+    idle = unreal.load_asset(CLIP_IDLE)
+    v = measure_walk_speed(walk) if walk else WALK_SPEED
+    guard_look = make_guard_look(world)
+
+    # hero route (feet): off the bus, along the curb, over the zebra, to the turnstile lane, then through after the kill
+    door_t = 6.8
+    route = [
+        (15950.0, 12420.0, ROAD_Z, 0.0, None),       # bus door step
+        (15950.0, 12660.0, STREET_Z, 0.0, None),     # onto the sidewalk
+        (15485.0, 12660.0, STREET_Z, 1.6, -90.0),    # at the zebra: stops, faces the gate across the road
+        (15430.0, 11090.0, GATE_Z, 0.0, None),       # across
+        (15560.0, 10900.0, GATE_Z, 0.0, None),
+        (15625.0, 9930.0, GATE_Z, 0.0, None),        # the turnstile lane: refused
+    ]
+    keys, walks, idles, t_lane = path_keys(route, v, door_t)
+    t_guard_go = t_lane + 1.8                                     # the guard leaves his post
+    guard_walk = math.hypot(GUARD_STOP[0] - GUARD_POST[0], GUARD_STOP[1] - GUARD_POST[1]) / v
+    t_talk = t_guard_go + guard_walk
+    t_attack = t_talk + 4.5                                       # his questions (TODO_LORE lines)
+    t_stab = t_attack + 1.3
+    t_free = t_stab + 2.2
+    # turn to the guard while he talks, then through the turnstile
+    keys.append((t_guard_go + 0.6, route[-1][:3], 0.0))
+    idles.append((t_lane, t_free))
+    rest = [(15625.0, 9930.0, GATE_Z, 0.0, None), (15625.0, 9250.0, GATE_Z, 0.0, None)]
+    k2, w2, _, t_end_walk = path_keys(rest, v, t_free)
+    keys += k2
+    walks += w2
+    length_s = t_end_walk + 1.0
+    length = int(length_s * FPS)
+
+    x, y, yaw = OPENING_MARK
+    feet = (x, y, GATE_Z + CAPSULE_LIFT)
+    load_area(x, y)
+    place_mark(name, feet, yaw)
+
+    path = "%s/LS_%s" % (FOLDER, name)
+    unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
+    for old in (path, FOLDER + "/LS_Arrival", FOLDER + "/CIN_Arrival"):
+        if unreal.EditorAssetLibrary.does_asset_exist(old):
+            unreal.EditorAssetLibrary.delete_asset(old)
+    seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset("LS_" + name, FOLDER, unreal.LevelSequence,
+                                                                   unreal.LevelSequenceFactoryNew())
+    seq.set_display_rate(unreal.FrameRate(FPS, 1))
+    seq.set_playback_start(0)
+    seq.set_playback_end(length)
+    unreal.LevelSequenceEditorBlueprintLibrary.open_level_sequence(seq)
+    sub = unreal.get_editor_subsystem(unreal.LevelSequenceEditorSubsystem)
+    cut_track = seq.add_track(unreal.MovieSceneCameraCutTrack)
+
+    # the bus: in along the south lane, stops at the stop, leaves east after he is off
+    bus_bp = unreal.load_asset(BUS_BP)
+    if bus_bp:
+        bus = add_actor(seq, sub, bus_bp.generated_class(), "Bus")
+        try:
+            bus_yaw = float(unreal.EditorAssetLibrary.get_metadata_tag(bus_bp, "KochBusYaw") or 0.0)
+        except Exception:
+            bus_yaw = 0.0
+        lane_y, stop_x = 12250.0, 15500.0
+        bus_keys = [(0.0, (10500.0, lane_y, ROAD_Z), 0.0), (6.0, (stop_x, lane_y, ROAD_Z), 0.0),
+                    (door_t + 3.2, (stop_x, lane_y, ROAD_Z), 0.0), (door_t + 10.0, (21500.0, lane_y, ROAD_Z), 0.0)]
+        track = bus.add_track(unreal.MovieScene3DTransformTrack)
+        sec = track.add_section()
+        sec.set_range(0, length)
+        # auto tangents here on purpose: the bus brakes into the stop and pulls away
+        key_transform(sec, [(int(t * FPS), p, unreal.Rotator(roll=0.0, pitch=0.0, yaw=yw + bus_yaw)) for t, p, yw in bus_keys])
+    else:
+        warn("no bus blueprint (run import_bus.py)")
+
+    # the hero
+    hero = add_actor(seq, sub, unreal.KochCinematicCharacter, "Hero")
+    tmpl = hero.get_object_template()
+    case = unreal.load_asset(CASE_MESH)
+    if tmpl and case:
+        tmpl.set_editor_property("prop_mesh", case)
+        tmpl.set_editor_property("prop_transform", CASE_TRANSFORM)
+    key_actor_path(hero, keys, length, -90.0)
+    spawn_from(hero, int(door_t * FPS), length)
+    anim = hero.add_track(unreal.MovieSceneSkeletalAnimationTrack)
+    for a, b in walks:
+        add_clip(anim, walk, a, b)
+    for a, b in idles:
+        add_clip(anim, idle, a, b)
+    # the spray and the stab replace the idle in their windows (stand-in clips until mocap)
+    add_clip(anim, unreal.load_asset(CLIP_ATTACK_1), t_attack, t_attack + 1.1)
+    add_clip(anim, unreal.load_asset(CLIP_ATTACK_2), t_stab, t_stab + 1.1)
+
+    # the guard's double
+    if guard_look:
+        guard = add_actor(seq, sub, unreal.KochCinematicCharacter, "Guard")
+        gt = guard.get_object_template()
+        if gt:
+            gt.set_editor_property("appearance", guard_look)
+        g_keys = [(0.0, (GUARD_POST[0], GUARD_POST[1], GATE_Z), 180.0), (t_guard_go, (GUARD_POST[0], GUARD_POST[1], GATE_Z), 180.0),
+                  (t_talk, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0 + math.degrees(math.atan2(GUARD_STOP[1] - GUARD_POST[1], GUARD_STOP[0] - GUARD_POST[0])) - 180.0),
+                  (t_talk + 0.4, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0), (length_s, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0)]
+        key_actor_path(guard, g_keys, length, -90.0)
+        ganim = guard.add_track(unreal.MovieSceneSkeletalAnimationTrack)
+        add_clip(ganim, idle, 0.0, t_guard_go)
+        add_clip(ganim, walk, t_guard_go, t_talk)
+        add_clip(ganim, idle, t_talk, t_attack + 0.35)
+        hit = unreal.load_asset(CLIP_HIT)
+        add_clip(ganim, hit, t_attack + 0.35, t_stab + 0.25)
+        death = unreal.load_asset(CLIP_DEATH)
+        if death:
+            d_len = death.get_play_length()
+            add_clip(ganim, death, t_stab + 0.25, t_stab + 0.25 + d_len)
+            add_clip(ganim, death, t_stab + 0.25 + d_len, length_s, hold_last=True)
+
+    # cameras: (start, end, focal, aperture, [(t, pos)], target fn(t) -> point)
+    def hero_at(t):
+        for (ta, pa, _), (tb, pb, _) in zip(keys, keys[1:]):
+            if ta <= t <= tb:
+                a = 0.0 if tb == ta else (t - ta) / (tb - ta)
+                return tuple(pa[i] + (pb[i] - pa[i]) * a for i in range(3))
+        return keys[-1][1] if t > keys[0][0] else keys[0][1]
+
+    def bus_at(t):
+        return (10500.0 + (15500.0 - 10500.0) * min(1.0, t / 6.0), 12250.0, ROAD_Z + 150.0)
+
+    mid = ((15625.0 + GUARD_STOP[0]) / 2.0, (9930.0 + GUARD_STOP[1]) / 2.0, GATE_Z)
+    shots = [
+        (0.0, 6.0, 28.0, 5.6, [(0.0, (13300.0, 14900.0, 1250.0)), (6.0, (14100.0, 14700.0, 1050.0))], lambda t: bus_at(t)),
+        (6.0, 10.5, 40.0, 2.8, [(6.0, (16700.0, 13300.0, 165.0 + STREET_Z)), (10.5, (16450.0, 13250.0, 165.0 + STREET_Z))],
+         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 130.0)))),
+        (10.5, 15.0, 50.0, 2.0, [(10.5, (15200.0, 13350.0, 150.0 + STREET_Z)), (15.0, (15260.0, 13300.0, 155.0 + STREET_Z))],
+         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 150.0)))),
+        (15.0, t_lane - 1.0, 35.0, 4.0, [(15.0, (16600.0, 11900.0, 240.0 + GATE_Z)), (t_lane - 1.0, (16350.0, 10900.0, 220.0 + GATE_Z))],
+         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 120.0)))),
+        (t_lane - 1.0, t_talk, 30.0, 2.8, [(t_lane - 1.0, (15520.0, 10420.0, 175.0 + GATE_Z)), (t_talk, (15560.0, 10200.0, 175.0 + GATE_Z))],
+         lambda t: (GUARD_STOP[0] if t > t_guard_go else 15700.0, GUARD_STOP[1] if t > t_guard_go else 9800.0, GATE_Z + 150.0)),
+        (t_talk, t_attack, 45.0, 2.0, [(t_talk, (mid[0], mid[1] + 380.0, mid[2] + 160.0)), (t_attack, (mid[0] + 30.0, mid[1] + 330.0, mid[2] + 160.0))],
+         lambda t: (mid[0], mid[1], mid[2] + 150.0)),
+        (t_attack, t_free, 24.0, 2.8, [(t_attack, (mid[0] - 60.0, mid[1] - 260.0, mid[2] + 120.0)), (t_free, (mid[0] - 90.0, mid[1] - 300.0, mid[2] + 90.0))],
+         lambda t: (GUARD_STOP[0], GUARD_STOP[1], GATE_Z + (140.0 if t < t_stab else 60.0))),
+        (t_free, length_s, 28.0, 2.8, [(t_free, (15700.0, 10250.0, 200.0 + GATE_Z)), (length_s, (x, y, GATE_Z + EYE))], "eye"),
+    ]
+    eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
+    for s0, s1, focal, aperture, cam_keys, target in shots:
+        kk = []
+        focus = 600.0
+        for t, pos in cam_keys:
+            if target == "eye":
+                ahead = (x, y - 2000.0, GATE_Z + EYE - 100.0)
+                rot = eye_rot if t == length_s else look(pos, ahead)
+                focus = 2000.0
+            else:
+                aim = target(t)
+                rot = look(pos, aim)
+                focus = math.dist(pos, aim)
+            kk.append((int(t * FPS), pos, rot))
+        add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus)
+
+    unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
+    unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
+
+    data_path = "%s/CIN_%s" % (FOLDER, name)
+    if unreal.EditorAssetLibrary.does_asset_exist(data_path):
+        unreal.EditorAssetLibrary.delete_asset(data_path)
+    factory = unreal.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", unreal.KochCinematicData)
+    data = unreal.AssetToolsHelpers.get_asset_tools().create_asset("CIN_" + name, FOLDER, unreal.KochCinematicData, factory)
+    data.set_editor_property("sequence", seq)
+    data.set_editor_property("trigger_event", "Prologue.Start")
+    data.set_editor_property("finished_event", "Cinematic.Opening.Done")
+    data.set_editor_property("player_mark_tag", "KochCine:" + name)
+    data.set_editor_property("binding_source_tag", "KochGateGuard")      # the real guard: hidden, then dies where the double fell
+    data.set_editor_property("kill_bound_at_end", True)
+    data.set_editor_property("bound_end_location", unreal.Vector(GUARD_STOP[0], GUARD_STOP[1], GATE_Z))
+    data.set_editor_property("bound_end_yaw", 180.0)
+    data.set_editor_property("caption", unreal.Text("TODO_LORE: place and time"))
+    data.set_editor_property("caption_time", 1.0)
+    lines = []
+    for t, speaker, text in ((t_lane + 0.2, "TODO_LORE: turnstile", "TODO_LORE: the turnstile refuses him (mask)"),
+                             (t_talk + 0.2, "TODO_LORE: guard", "TODO_LORE: the guard's first question"),
+                             (t_talk + 2.4, "TODO_LORE: guard", "TODO_LORE: the guard's second question")):
+        line = unreal.KochCinematicLine()
+        line.set_editor_property("time", t)
+        line.set_editor_property("duration", 2.2)
+        line.set_editor_property("speaker", unreal.Text(speaker))
+        line.set_editor_property("line", unreal.Text(text))
+        lines.append(line)
+    data.set_editor_property("lines", lines)
+    unreal.EditorAssetLibrary.save_loaded_asset(data, False)
+    log("Opening: %s (%.1f s; walk %.0f cm/s; guard killed at %.1f s)" % (path, length_s, v, t_stab))
+def main():
+    les = unreal.get_editor_subsystem(unreal.LevelEditorSubsystem)
+    ues = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+    if ues.get_editor_world().get_path_name().split(".")[0] != LEVEL:
+        les.load_level(LEVEL)
+    world = ues.get_editor_world()
+    unreal.EditorAssetLibrary.make_directory(FOLDER)
+    remove_marks()
+    try:
+        build_opening(world)
+    except Exception as e:
+        import traceback
+        warn("Opening failed: %s\n%s" % (e, traceback.format_exc()))
+    for scene in SCENES:
+        try:
+            build_scene(scene, world)
+        except Exception as e:  # one broken scene must not stop the others
+            warn("%s failed: %s" % (scene["name"], e))
+    # marks are One File Per Actor packages: save them with the level
+    unreal.EditorLoadingAndSavingUtils.save_dirty_packages(True, True)
+    log("done")
+
+
+main()

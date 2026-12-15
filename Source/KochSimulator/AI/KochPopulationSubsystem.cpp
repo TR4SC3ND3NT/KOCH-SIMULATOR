@@ -1,6 +1,7 @@
 // See KochPopulationSubsystem.h.
 
 #include "AI/KochPopulationSubsystem.h"
+#include "Narrative/KochCinematicSubsystem.h"
 #include "AI/KochGuardSpawner.h"
 #include "AI/KochPatrolRoute.h"
 #include "AI/KochEnemyCharacter.h"
@@ -954,7 +955,9 @@ bool UKochPopulationSubsystem::CanSpawnUnseen(const AKochGuardSpawner& Spawner, 
 bool UKochPopulationSubsystem::IsPlayerShielded(const UObject* WorldContextObject)
 {
 	const UKochPopulationSubsystem* Population = Get(WorldContextObject);
-	return Population && (Population->GetWorld()->GetTimeSeconds() < Population->GraceUntil || Population->IsGateBeatActive());
+	// a cutscene hides and freezes him: nobody may see or shoot him meanwhile
+	return UKochCinematicSubsystem::IsCinematicPlaying(WorldContextObject)
+		|| (Population && (Population->GetWorld()->GetTimeSeconds() < Population->GraceUntil || Population->IsGateBeatActive()));
 }
 
 bool UKochPopulationSubsystem::IsGateBeatActive() const
