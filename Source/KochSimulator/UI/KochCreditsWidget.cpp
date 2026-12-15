@@ -52,7 +52,7 @@ void UKochCreditsWidget::NativeOnInitialized()
 	AddEntry(LOCTEXT("R2", "Characters and animation"), LOCTEXT("R2Name", "Azamat"));
 	AddEntry(LOCTEXT("R3", "Gameplay and combat"), LOCTEXT("R3Name", "Ulukbek"));
 	AddEntry(LOCTEXT("R4", "Narrative, UI and integration"), LOCTEXT("R4Name", "Eldiyar"));
-	AddEntry(LOCTEXT("Story", "Story"), LOCTEXT("StoryName", "TODO_LORE: lore author"));
+	AddEntry(LOCTEXT("Story", "Story"), LOCTEXT("StoryName", "KOCH-SIMULATOR team"));
 	AddGap(70.0f);
 
 	AddHeading(LOCTEXT("BuiltWith", "BUILT WITH"));
@@ -61,7 +61,14 @@ void UKochCreditsWidget::NativeOnInitialized()
 	AddEntry(LOCTEXT("Lyra", "Lyra Starter Game animations"), LOCTEXT("Epic3", "Epic Games"));
 	AddEntry(LOCTEXT("Ink", "ink narrative scripting language (MIT)"), LOCTEXT("Inkle", "inkle"));
 	AddEntry(LOCTEXT("Inkpot", "Inkpot, ink for Unreal (MIT)"), LOCTEXT("ChineseRoom", "The Chinese Room"));
-	AddEntry(LOCTEXT("Assets", "Third-party models, textures and sounds"), LOCTEXT("AssetsList", "TODO_CREDITS: list from the asset licence log"));
+	AddEntry(LOCTEXT("Bus", "City bus model (CC0)"), LOCTEXT("Grab3D", "Grab3D"));
+	AddEntry(LOCTEXT("Surfaces", "Surface textures (CC0)"), LOCTEXT("PolyHaven", "Poly Haven"));
+	AddEntry(LOCTEXT("FPArms", "First Person Rifle Animation"), LOCTEXT("XidePunk", "xidePunk Studio"));
+	AddEntry(LOCTEXT("HookModel", "Hook enforcer model (CC-BY 4.0)"), LOCTEXT("Muddy", "muddyriversoff"));
+	AddEntry(LOCTEXT("AKModel", "AK-47 model (CC-BY-NC 4.0)"), LOCTEXT("Lokeig", "lokeig"));
+	AddEntry(LOCTEXT("Map", "Map data"), LOCTEXT("OSM", "OpenStreetMap contributors (ODbL)"));
+	AddEntry(LOCTEXT("Music", "Music and sound effects"), LOCTEXT("MusicBy", "synthesized for the game"));
+	AddEntry(LOCTEXT("Assets", "Other third-party models, textures and sounds"), LOCTEXT("AssetsList", "TODO_CREDITS: list from the asset licence log"));
 	AddGap(90.0f);
 
 	UTextBlock* Thanks = KochUI::MakeText(WidgetTree, LOCTEXT("Thanks", "Thank you for playing."), KochUI::Font("Light", 26), KochUI::Text, false);

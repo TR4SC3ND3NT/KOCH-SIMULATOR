@@ -133,13 +133,13 @@ void UKochStoryFlowSubsystem::GetCardText(EKochStoryCard Card, FText& OutTitle, 
 	case EKochStoryCard::Intro:
 		OutTitle = LOCTEXT("IntroTitle", "PROLOGUE");
 		OutBody = LOCTEXT("IntroBody",
-			"TODO_LORE: intro card text.\n\n"
+			"Three weeks ago KOCH fired you and erased you: badge dead, pay stopped, name gone from every screen.\n\n"
 			"You carry a guitar case with a gun hidden inside. Across the road stands the headquarters of KOCH. "
 			"You are here to take the company and its people down, and it starts at the gate.");
 		break;
 	case EKochStoryCard::PrologueEnd:
 		OutTitle = LOCTEXT("EndTitle", "PROLOGUE COMPLETE");
-		OutBody = LOCTEXT("EndBody", "TODO_LORE: end-of-prologue text (what just happened, what comes next).");
+		OutBody = LOCTEXT("EndBody", "The gate, the yard and the garden are behind you. KOCH knows your face now, and the lockdown has only started. Somewhere above, the people who signed your papers are watching the cameras.\n\nThe story continues.");
 		break;
 	}
 }

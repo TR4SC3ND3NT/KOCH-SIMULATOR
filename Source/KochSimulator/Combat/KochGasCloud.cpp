@@ -1,6 +1,7 @@
 // See KochGasCloud.h. Arc from UGameplayStatics::SuggestProjectileVelocity_CustomArc (engine helper for lobbed throws).
 
 #include "Combat/KochGasCloud.h"
+#include "AI/KochPopulationSubsystem.h"
 #include "Components/SphereComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -66,7 +67,7 @@ void AKochGasCloud::Pulse()
 	// only the player chokes: one distance check, no overlap component to keep up
 	const APlayerController* PC = GetWorld()->GetFirstPlayerController();
 	APawn* Player = PC ? PC->GetPawn() : nullptr;
-	if (Player && FVector::Dist(Player->GetActorLocation(), GetActorLocation()) < Radius
+	if (Player && !UKochPopulationSubsystem::IsPlayerShielded(this) && FVector::Dist(Player->GetActorLocation(), GetActorLocation()) < Radius
 		&& FMath::Abs(Player->GetActorLocation().Z - GetActorLocation().Z) < 250.0f)
 	{
 		UGameplayStatics::ApplyDamage(Player, DamagePerSecond * KochGasPulse, GetInstigatorController(), this, UDamageType::StaticClass());

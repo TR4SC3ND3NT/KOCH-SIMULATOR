@@ -66,7 +66,7 @@ void UKochMusicSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		if (Sound)
 		{
 			// 2D, not tied to an actor, survives the player's respawn; the stems are looping waves
-			Stem = UGameplayStatics::CreateSound2D(this, Sound, 1.0f, 1.0f, 0.0f, nullptr, true, false);
+			Stem = UGameplayStatics::CreateSound2D(this, Sound, 1.0f, 1.0f, 0.0f, nullptr, false, false);
 		}
 		if (Stem)
 		{
@@ -115,6 +115,7 @@ void UKochMusicSubsystem::Deinitialize()
 		if (Stem)
 		{
 			Stem->Stop();
+			Stem->DestroyComponent();
 		}
 	}
 	Stems.Reset();
@@ -130,7 +131,7 @@ void UKochMusicSubsystem::HandleStoryEvent(FName EventName)
 	{
 		bBoss = true;
 	}
-	else if (EventName == BossDefeated)
+	else if (EventName == BossDefeated || EventName == FName(TEXT("Boss.Aborted")))
 	{
 		bBoss = false;
 	}

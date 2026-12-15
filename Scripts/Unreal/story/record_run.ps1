@@ -4,23 +4,26 @@
 # clock is real time, the frame clock is not). Windows PowerShell:
 #   Scripts/Unreal/story/record_run.ps1 [-Out Saved/Video/run.mp4] [-Width 1280] [-Height 720] [-MaxMinutes 7]
 param(
+    [switch]$Offscreen,
     [string]$Out = "",
     [int]$Width = 1280,
     [int]$Height = 720,
-    [int]$MaxMinutes = 7
+    [int]$MaxMinutes = 10
 )
 $Root = (Resolve-Path "$PSScriptRoot\..\..\..").Path
 $UE = if ($env:UE_ROOT) { $env:UE_ROOT } else { "D:\EG\UE_5.8" }
 $FFmpeg = if ($env:FFMPEG) { $env:FFMPEG } else { (Get-ChildItem "D:\EG\ffmpeg" -Recurse -Filter ffmpeg.exe | Select-Object -First 1).FullName }
 if (-not $Out) { $Out = Join-Path $Root "Saved\Video\run.mp4" }
 New-Item -ItemType Directory -Force (Split-Path $Out) | Out-Null
-$Frames = Join-Path $Root "Saved\Screenshots\WindowsEditor"
+$Frames = Join-Path $Root "Saved\VideoFrames"
 if (Test-Path $Frames) { Remove-Item -Recurse -Force $Frames }
 
-# -autoplay skips the menu and drives the player; koch.AutoplayGod keeps him alive so the run always finishes
-$Args = @("`"$Root\KochSimulator.uproject`"", "L_GreyboxTest", "-game", "-windowed", "-ResX=$Width", "-ResY=$Height",
-          "-unattended", "-benchmark", "-fps=30", "-dumpmovie", "-autoplay", "-NoVerifyGC", "-log=RunVideo.log",
+# -showcase starts on the main menu, opens Settings, presses Play and autoplays the run (koch.AutoplayGod keeps the hero alive);
+# after the outro, end card and credits it is back on the menu and quits
+$Args = @("`"$Root\KochSimulator.uproject`"", "-game", "-windowed", "-ResX=$Width", "-ResY=$Height",
+          "-unattended", "-benchmark", "-fps=30", "-capturevideo", "-capturefolder=$Frames", "-showcase", "-NoVerifyGC", "-log=RunVideo.log",
           "-ExecCmds=`"koch.AutoplayGod 1, koch.DirectorDebug 1, t.MaxFPS 0`"")
+if ($Offscreen) { $Args += "-RenderOffscreen" }
 $p = Start-Process -FilePath "$UE\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $Args -PassThru
 # frames come at whatever speed the PC renders; stop at the end of the run or after MaxMinutes of game time
 $Limit = $MaxMinutes * 60 * 30
@@ -30,14 +33,19 @@ while (-not $p.HasExited) {
     $log = Join-Path $Root "Saved\Logs\RunVideo.log"
     $ended = (Test-Path $log) -and (Select-String -Path $log -Pattern "Autoplay: stopped|Prologue.End" -Quiet)
     Write-Host ("frames {0} ({1:N0} s of game)" -f $n, ($n / 30))
-    if ($n -ge $Limit -or ($ended -and $n -gt 0)) {
+    if ($n -ge $Limit) {
         Start-Sleep -Seconds 15   # the end card and the last frames
         Stop-Process -Id $p.Id -Force
         break
     }
 }
-$First = Get-ChildItem $Frames -Filter *.png | Sort-Object Name | Select-Object -First 1
+# the capture numbers frames by engine tick; map loads leave gaps: renumber so the encoder reads one unbroken run
+$All = Get-ChildItem $Frames -Filter *.png | Sort-Object Name
+if (-not $All) { Write-Error "no frames in $Frames"; exit 1 }
+$i = 0
+foreach ($f in $All) { Rename-Item $f.FullName ("seq_{0:D6}.png" -f $i); $i++ }
+$First = Get-ChildItem $Frames -Filter seq_*.png | Sort-Object Name | Select-Object -First 1
 if (-not $First) { Write-Error "no frames in $Frames"; exit 1 }
-$Pattern = $First.Name -replace '\d{5}\.png$', '%05d.png'
+$Pattern = 'seq_%06d.png'
 & $FFmpeg -loglevel error -y -framerate 30 -i (Join-Path $Frames $Pattern) -c:v libx264 -preset veryfast -crf 22 -pix_fmt yuv420p $Out
 Get-Item $Out | Select-Object FullName, Length

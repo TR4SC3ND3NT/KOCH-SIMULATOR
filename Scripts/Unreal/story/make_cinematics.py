@@ -47,7 +47,7 @@ SCENES = [
         "name": "BossIntro", "trigger": "Boss.Intro", "finished": "Cinematic.BossIntro.Done", "mark": BOSS_MARK,
         "length": 9.0,
         "caption": "",
-        "lines": [(2.0, 0.0, "TODO_LORE: security chief name", "TODO_LORE: the security chief steps in and challenges him")],
+        "lines": [(2.0, 0.0, "SECURITY CHIEF DORN", "You should have stayed fired. Nobody walks out of my yard.")],
         "walk_from": 0.0, "walk_seconds": 0.0,
         "shots": [
             # low and wide on the chief, a slow push
@@ -62,7 +62,7 @@ SCENES = [
         "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_MARK,
         "length": 7.0,
         "caption": "",
-        "lines": [(1.5, 0.0, "", "TODO_LORE: a line after the security chief falls")],
+        "lines": [(1.5, 0.0, "", "That was for the badge you took.")],
         "walk_from": -300.0, "walk_seconds": 3.0,
         "shots": [
             (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (260.0, -110.0, 120.0))], "hero"),
@@ -73,8 +73,8 @@ SCENES = [
         # the end of the current run: he walks out of the west garden after the hold-out
         "name": "Outro", "trigger": "Prologue.End", "finished": "Cinematic.Outro.Done", "mark": GARDEN_EXIT,
         "length": 12.0,
-        "caption": "TODO_LORE: ending caption",
-        "lines": [(4.0, 0.0, "", "TODO_LORE: his last line of the prologue")],
+        "caption": "KOCH HEADQUARTERS  -  WEST GARDEN",
+        "lines": [(4.0, 0.0, "", "One department down. The rest of you are next.")],
         "walk_from": -100.0, "walk_seconds": 0.0,
         "walk_out": 1800.0,   # 12 s at the walk clip's 150 cm/s
         "shots": [
@@ -264,6 +264,36 @@ def hero_feet_at(scene, feet, yaw, t):
     return tuple(start[i] + (feet[i] - start[i]) * a for i in range(3))
 
 
+def clean_sequence(seq):
+    """Spawning a MetaHuman (or any actor) into a sequence adds automatic tracks: an empty transform track beside ours
+    (absolute transforms blend, so it halves every keyed height) and an empty Control Rig track on body and face (it
+    holds the bones in the reference A-pose over the animation clips). Remove every track that has no keys of its own."""
+    removed = 0
+    for b in seq.get_bindings():
+        for tr in list(b.get_tracks()):
+            cls = tr.get_class().get_name()
+            if "ControlRig" in cls:
+                b.remove_track(tr)
+                removed += 1
+                continue
+            if cls == "MovieScene3DTransformTrack":
+                keyed = False
+                for sec in tr.get_sections():
+                    for ch in sec.get_all_channels():
+                        try:
+                            if len(ch.get_keys()) > 0:
+                                keyed = True
+                                break
+                        except Exception:
+                            keyed = True
+                    if keyed:
+                        break
+                if not keyed:
+                    b.remove_track(tr)
+                    removed += 1
+    log("%s: removed %d automatic tracks" % (seq.get_name(), removed))
+
+
 def build_scene(scene, world):
     name = scene["name"]
     x, y, yaw = scene["mark"]
@@ -315,6 +345,7 @@ def build_scene(scene, world):
             keys.append((int(t * FPS), pos, rot))
         add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus)
 
+    clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
 
@@ -356,7 +387,8 @@ CLIP_DEATH = "/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01"
 STREET_Z, ROAD_Z, GATE_Z = 697.0, 682.0, 690.0
 OPENING_MARK = (15625.0, 9250.0, -90.0)        # AI_CP_InsideGate: play starts here, looking north up the alley
 GUARD_POST = (16055.0, 10127.0)               # AKochGateEncounter GuardPost (turnstile + local (430, 400))
-GUARD_STOP = (15805.0, 9930.0)                # in front of the hero at the turnstile lane
+GUARD_STOP = (15420.0, 9965.0)                # west of the hero at the turnstile lane (the booth fills the east side)
+GUARD_CORNER = (15700.0, 10200.0)             # he walks round the booth's south-west corner
 
 
 def measure_walk_speed(clip, fallback=150.0):
@@ -391,8 +423,6 @@ def measure_walk_speed(clip, fallback=150.0):
 
 def make_guard_look(world):
     """DA_GuardLook (UKochHeroAppearance) from the gate guard's own meshes, so his cutscene double is the same man."""
-    if unreal.EditorAssetLibrary.does_asset_exist(GUARD_LOOK):
-        unreal.EditorAssetLibrary.delete_asset(GUARD_LOOK)
     bp = unreal.load_asset(GUARD_BP)
     if bp is None:
         warn("no guard blueprint")
@@ -402,8 +432,28 @@ def make_guard_look(world):
     body = actor.get_editor_property("mesh")
     factory = unreal.DataAssetFactory()
     factory.set_editor_property("data_asset_class", unreal.KochHeroAppearance)
-    look = unreal.AssetToolsHelpers.get_asset_tools().create_asset("DA_GuardLook", FOLDER, unreal.KochHeroAppearance, factory)
-    look.set_editor_property("body_mesh", body.get_editor_property("skeletal_mesh_asset"))
+    # reuse it when it exists: the old opening sequence references it, so it cannot be deleted first
+    look = unreal.load_asset(GUARD_LOOK) if unreal.EditorAssetLibrary.does_asset_exist(GUARD_LOOK) else None
+    if look is None:
+        look = unreal.AssetToolsHelpers.get_asset_tools().create_asset("DA_GuardLook", FOLDER, unreal.KochHeroAppearance, factory)
+    body_mesh = body.get_editor_property("skeletal_mesh_asset")
+    # the double acts with the template clips: if the guard's own MetaHuman skeleton does not accept them (a T-pose in
+    # the scene), wear the hero's MetaHuman body under the guard's face and outfit (same bone names, leader pose)
+    idle_clip = unreal.load_asset(CLIP_IDLE)
+    clip_skel = idle_clip.get_editor_property("skeleton") if idle_clip else None
+    body_skel = body_mesh.get_editor_property("skeleton") if body_mesh else None
+    compatible = body_skel is not None and clip_skel is not None and (
+        body_skel == clip_skel or clip_skel in list(body_skel.get_editor_property("compatible_skeletons") or []))
+    if not compatible:
+        hero_look = unreal.load_asset("/Game/KochSimulator/Characters/Hero/DA_Hero")
+        hero_body = hero_look.get_editor_property("body_mesh") if hero_look else None
+        if hero_body:
+            hero_body = hero_body if isinstance(hero_body, unreal.SkeletalMesh) else unreal.load_asset(str(hero_body))
+            log("guard skeleton %s does not take the clips; the double uses the hero's body" % (body_skel.get_name() if body_skel else None))
+            body_mesh = hero_body
+    look.set_editor_property("body_mesh", body_mesh)
+    if body_mesh == body.get_editor_property("skeletal_mesh_asset"):
+        look.set_editor_property("body_materials", list(body.get_materials()))   # the skin lives on the component
     outfit = []
     for comp in actor.get_components_by_class(unreal.SkeletalMeshComponent):
         if comp == body:
@@ -413,6 +463,7 @@ def make_guard_look(world):
             continue
         if "face" in comp.get_name().lower() or "face" in mesh.get_name().lower():
             look.set_editor_property("face_mesh", mesh)
+            look.set_editor_property("face_materials", list(comp.get_materials()))
             continue
         part = unreal.KochHeroPart()
         part.set_editor_property("mesh", mesh)
@@ -462,14 +513,13 @@ def add_clip(track, clip, t0, t1, hold_last=False):
     sec.set_range(int(t0 * FPS), int(t1 * FPS))
     params = sec.get_editor_property("params")
     params.set_editor_property("animation", clip)
-    if hold_last:
-        # stay on the final frame (lying on the ground) instead of looping
-        try:
-            params.set_editor_property("play_rate", 0.001)
-            params.set_editor_property("first_loop_start_frame_offset", unreal.FrameNumber(max(0, int(clip.get_play_length() * FPS) - 1)))
-        except Exception as e:
-            warn("hold pose not set (%s)" % e)
     sec.set_editor_property("params", params)
+    if hold_last:
+        # past its end the body keeps the last frame (lying on the ground) instead of snapping back
+        try:
+            sec.set_completion_mode(unreal.MovieSceneCompletionMode.KEEP_STATE)
+        except Exception as e:
+            warn("keep-state not set (%s)" % e)
 
 
 def add_actor(seq, sub, cls, display):
@@ -503,7 +553,11 @@ def build_opening(world):
     walk = unreal.load_asset(CLIP_WALK)
     idle = unreal.load_asset(CLIP_IDLE)
     v = measure_walk_speed(walk) if walk else WALK_SPEED
-    guard_look = make_guard_look(world)
+    # old assets first (data -> sequence -> look reference each other in that order)
+    unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
+    for old in (FOLDER + "/CIN_Opening", FOLDER + "/LS_Opening", FOLDER + "/CIN_Arrival", FOLDER + "/LS_Arrival"):
+        if unreal.EditorAssetLibrary.does_asset_exist(old):
+            unreal.EditorAssetLibrary.delete_asset(old)
 
     # hero route (feet): off the bus, along the curb, over the zebra, to the turnstile lane, then through after the kill
     door_t = 6.8
@@ -517,13 +571,14 @@ def build_opening(world):
     ]
     keys, walks, idles, t_lane = path_keys(route, v, door_t)
     t_guard_go = t_lane + 1.8                                     # the guard leaves his post
-    guard_walk = math.hypot(GUARD_STOP[0] - GUARD_POST[0], GUARD_STOP[1] - GUARD_POST[1]) / v
+    guard_walk = (math.hypot(GUARD_CORNER[0] - GUARD_POST[0], GUARD_CORNER[1] - GUARD_POST[1])
+                  + math.hypot(GUARD_STOP[0] - GUARD_CORNER[0], GUARD_STOP[1] - GUARD_CORNER[1])) / v
     t_talk = t_guard_go + guard_walk
-    t_attack = t_talk + 4.5                                       # his questions (TODO_LORE lines)
+    t_attack = t_talk + 4.5                                       # his questions (draft lines below)
     t_stab = t_attack + 1.3
     t_free = t_stab + 2.2
     # turn to the guard while he talks, then through the turnstile
-    keys.append((t_guard_go + 0.6, route[-1][:3], 0.0))
+    keys.append((t_guard_go + 0.6, route[-1][:3], 180.0))   # turns to face the guard coming round the booth
     idles.append((t_lane, t_free))
     rest = [(15625.0, 9930.0, GATE_Z, 0.0, None), (15625.0, 9250.0, GATE_Z, 0.0, None)]
     k2, w2, _, t_end_walk = path_keys(rest, v, t_free)
@@ -588,16 +643,22 @@ def build_opening(world):
     add_clip(anim, unreal.load_asset(CLIP_ATTACK_1), t_attack, t_attack + 1.1)
     add_clip(anim, unreal.load_asset(CLIP_ATTACK_2), t_stab, t_stab + 1.1)
 
-    # the guard's double
-    if guard_look:
-        guard = add_actor(seq, sub, unreal.KochCinematicCharacter, "Guard")
-        gt = guard.get_object_template()
-        if gt:
-            gt.set_editor_property("appearance", guard_look)
-        g_keys = [(0.0, (GUARD_POST[0], GUARD_POST[1], GATE_Z), 180.0), (t_guard_go, (GUARD_POST[0], GUARD_POST[1], GATE_Z), 180.0),
-                  (t_talk, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0 + math.degrees(math.atan2(GUARD_STOP[1] - GUARD_POST[1], GUARD_STOP[0] - GUARD_POST[0])) - 180.0),
-                  (t_talk + 0.4, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0), (length_s, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z), 180.0)]
-        key_actor_path(guard, g_keys, length, -90.0)
+    # the gate guard himself: the sequence binds the real guard (tag KochGateGuard on the actor, binding tag Guard) so
+    # he looks exactly like in play; his AI is paused and his body plays these clips (UKochCinematicSubsystem::TakeOver).
+    # The spawnable class here is only the editor preview. Keys are on his capsule centre and his actor yaw.
+    guard_bp = unreal.load_asset(GUARD_BP)
+    if guard_bp:
+        guard = add_actor(seq, sub, guard_bp.generated_class(), "Guard")
+        if not unreal.KochCinematicData.tag_sequence_binding(seq, guard.get_id(), "Guard"):
+            warn("guard binding not tagged")
+        cdo = unreal.get_default_object(guard_bp.generated_class())
+        half = cdo.get_editor_property("capsule_component").get_unscaled_capsule_half_height()
+        g_path = [(GUARD_POST[0], GUARD_POST[1], GATE_Z + half, 0.0, None), (GUARD_CORNER[0], GUARD_CORNER[1], GATE_Z + half, 0.0, None),
+                  (GUARD_STOP[0], GUARD_STOP[1], GATE_Z + half, 0.0, 0.0)]   # ends facing east, at the hero
+        g_walk_keys, _, _, _ = path_keys(g_path, v, t_guard_go)
+        g_keys = ([(0.0, (GUARD_POST[0], GUARD_POST[1], GATE_Z + half), 180.0)] + g_walk_keys
+                  + [(length_s, (GUARD_STOP[0], GUARD_STOP[1], GATE_Z + half), 0.0)])
+        key_actor_path(guard, g_keys, length, 0.0)
         ganim = guard.add_track(unreal.MovieSceneSkeletalAnimationTrack)
         add_clip(ganim, idle, 0.0, t_guard_go)
         add_clip(ganim, walk, t_guard_go, t_talk)
@@ -607,9 +668,9 @@ def build_opening(world):
         death = unreal.load_asset(CLIP_DEATH)
         if death:
             d_len = death.get_play_length()
-            add_clip(ganim, death, t_stab + 0.25, t_stab + 0.25 + d_len)
-            add_clip(ganim, death, t_stab + 0.25 + d_len, length_s, hold_last=True)
-
+            add_clip(ganim, death, t_stab + 0.25, t_stab + 0.25 + d_len, hold_last=True)
+    else:
+        warn("no guard blueprint")
     # cameras: (start, end, focal, aperture, [(t, pos)], target fn(t) -> point)
     def hero_at(t):
         for (ta, pa, _), (tb, pb, _) in zip(keys, keys[1:]):
@@ -621,39 +682,86 @@ def build_opening(world):
     def bus_at(t):
         return (10500.0 + (15500.0 - 10500.0) * min(1.0, t / 6.0), 12250.0, ROAD_Z + 150.0)
 
-    mid = ((15625.0 + GUARD_STOP[0]) / 2.0, (9930.0 + GUARD_STOP[1]) / 2.0, GATE_Z)
+    def guard_at(t):
+        if t <= t_guard_go:
+            return (GUARD_POST[0], GUARD_POST[1], GATE_Z)
+        d = (t - t_guard_go) * v
+        leg1 = math.hypot(GUARD_CORNER[0] - GUARD_POST[0], GUARD_CORNER[1] - GUARD_POST[1])
+        if d <= leg1:
+            a = d / leg1
+            return (GUARD_POST[0] + (GUARD_CORNER[0] - GUARD_POST[0]) * a, GUARD_POST[1] + (GUARD_CORNER[1] - GUARD_POST[1]) * a, GATE_Z)
+        leg2 = math.hypot(GUARD_STOP[0] - GUARD_CORNER[0], GUARD_STOP[1] - GUARD_CORNER[1])
+        a = min(1.0, (d - leg1) / leg2)
+        return (GUARD_CORNER[0] + (GUARD_STOP[0] - GUARD_CORNER[0]) * a, GUARD_CORNER[1] + (GUARD_STOP[1] - GUARD_CORNER[1]) * a, GATE_Z)
+
+    def plus(p, d):
+        return (p[0] + d[0], p[1] + d[1], p[2] + d[2])
+
+    lane = route[-1][:3]
+    mid = ((lane[0] + GUARD_STOP[0]) / 2.0, (lane[1] + GUARD_STOP[1]) / 2.0, GATE_Z)
+    # Every camera rides on the flat road, sidewalk or gate plaza (the ground south of the sidewalk rises) and is placed
+    # relative to what it films, so the framing holds whatever the exact ground height. +Y = south (street side).
+    # (start, end, focal mm, aperture, camera position fn(t), aim point fn(t))
     shots = [
-        (0.0, 6.0, 28.0, 5.6, [(0.0, (13300.0, 14900.0, 1250.0)), (6.0, (14100.0, 14700.0, 1050.0))], lambda t: bus_at(t)),
-        (6.0, 10.5, 40.0, 2.8, [(6.0, (16700.0, 13300.0, 165.0 + STREET_Z)), (10.5, (16450.0, 13250.0, 165.0 + STREET_Z))],
-         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 130.0)))),
-        (10.5, 15.0, 50.0, 2.0, [(10.5, (15200.0, 13350.0, 150.0 + STREET_Z)), (15.0, (15260.0, 13300.0, 155.0 + STREET_Z))],
-         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 150.0)))),
-        (15.0, t_lane - 1.0, 35.0, 4.0, [(15.0, (16600.0, 11900.0, 240.0 + GATE_Z)), (t_lane - 1.0, (16350.0, 10900.0, 220.0 + GATE_Z))],
-         lambda t: tuple(a + b for a, b in zip(hero_at(t), (0.0, 0.0, 120.0)))),
-        (t_lane - 1.0, t_talk, 30.0, 2.8, [(t_lane - 1.0, (15520.0, 10420.0, 175.0 + GATE_Z)), (t_talk, (15560.0, 10200.0, 175.0 + GATE_Z))],
-         lambda t: (GUARD_STOP[0] if t > t_guard_go else 15700.0, GUARD_STOP[1] if t > t_guard_go else 9800.0, GATE_Z + 150.0)),
-        (t_talk, t_attack, 45.0, 2.0, [(t_talk, (mid[0], mid[1] + 380.0, mid[2] + 160.0)), (t_attack, (mid[0] + 30.0, mid[1] + 330.0, mid[2] + 160.0))],
-         lambda t: (mid[0], mid[1], mid[2] + 150.0)),
-        (t_attack, t_free, 24.0, 2.8, [(t_attack, (mid[0] - 60.0, mid[1] - 260.0, mid[2] + 120.0)), (t_free, (mid[0] - 90.0, mid[1] - 300.0, mid[2] + 90.0))],
-         lambda t: (GUARD_STOP[0], GUARD_STOP[1], GATE_Z + (140.0 if t < t_stab else 60.0))),
-        (t_free, length_s, 28.0, 2.8, [(t_free, (15700.0, 10250.0, 200.0 + GATE_Z)), (length_s, (x, y, GATE_Z + EYE))], "eye"),
+        # the bus comes down the street: from the far lanes, low and wide, panning with it
+        (0.0, 6.0, 24.0, 5.6, lambda t: (17600.0, 11450.0, ROAD_Z + 260.0), lambda t: plus(bus_at(t), (0.0, 0.0, -20.0))),
+        # the door opens: on the sidewalk past the bus front, he steps down
+        (6.0, 10.6, 35.0, 2.8, lambda t: (16450.0, 12820.0, STREET_Z + 165.0), lambda t: plus(hero_at(t), (0.0, 0.0, 135.0))),
+        # at the zebra and across: dollying back in front of him (north of him), eye level
+        (10.6, 15.6, 45.0, 2.4, lambda t: plus(hero_at(t), (-40.0, -420.0, 155.0)), lambda t: plus(hero_at(t), (0.0, 0.0, 150.0))),
+        # side tracking up to the gate canopy
+        (15.6, t_lane - 0.8, 32.0, 3.2, lambda t: plus(hero_at(t), (520.0, 160.0, 165.0)), lambda t: plus(hero_at(t), (0.0, 0.0, 140.0))),
+        # refused: over his shoulder as the guard comes out of the booth
+        (t_lane - 0.8, t_talk, 45.0, 4.0, lambda t: plus(lane, (-180.0, 460.0, 185.0)), lambda t: plus(guard_at(t), (0.0, 0.0, 140.0))),
+        # the questions: two-shot from the street side
+        (t_talk, t_attack, 50.0, 4.0, lambda t: plus(mid, (-60.0 - (t - t_talk) * 8.0, 470.0 - (t - t_talk) * 12.0, 172.0)),
+         lambda t: plus(mid, (0.0, 0.0, 150.0))),
+        # spray and knife: low and close on the guard, from the hero's side
+        (t_attack, t_free, 35.0, 4.0, lambda t: plus(mid, (-260.0, 300.0, 140.0)),
+         lambda t: plus((GUARD_STOP[0], GUARD_STOP[1], GATE_Z), (0.0, 0.0, 135.0 if t < t_stab + 0.6 else 50.0))),
+        # through the turnstile: from behind him into his eyes
+        (t_free, length_s, 28.0, 4.0, lambda t: plus(hero_at(t), (0.0, 330.0, 190.0)), "eye"),
     ]
+    # a soft fill that rides with him (camera side, above): the sun is behind him in most shots
+    try:
+        fill = add_actor(seq, sub, unreal.PointLight, "HeroFill")
+        lt = fill.get_object_template()
+        if lt:
+            lc = lt.get_editor_property("point_light_component")
+            lc.set_editor_property("intensity_units", unreal.LightUnits.CANDELAS)
+            lc.set_editor_property("intensity", 60.0)
+            lc.set_editor_property("attenuation_radius", 900.0)
+            lc.set_editor_property("source_radius", 60.0)
+            lc.set_editor_property("cast_shadows", False)
+            lc.set_editor_property("light_color", unreal.Color(255, 236, 214, 255))
+        fill_keys = [(t, plus(p, (60.0, 180.0, 230.0)), 0.0) for t, p, _ in keys]
+        key_actor_path(fill, fill_keys, length, 0.0)
+    except Exception as e:
+        warn("fill light not added (%s)" % e)
+
     eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
-    for s0, s1, focal, aperture, cam_keys, target in shots:
+    eye_pos = (x, y, GATE_Z + EYE)
+    for s0, s1, focal, aperture, cam_at, target in shots:
         kk = []
         focus = 600.0
-        for t, pos in cam_keys:
+        steps = max(2, int((s1 - s0) / 0.5) + 1)   # a key every half second: tracking shots follow their subject
+        for i in range(steps):
+            t = s0 + (s1 - s0) * i / (steps - 1)
+            pos = cam_at(t)
             if target == "eye":
+                a = (t - s0) / max(0.01, s1 - s0)
+                a = a * a * (3.0 - 2.0 * a)                # ease into the player's own view
+                pos = tuple(pos[j] + (eye_pos[j] - pos[j]) * a for j in range(3))
                 ahead = (x, y - 2000.0, GATE_Z + EYE - 100.0)
-                rot = eye_rot if t == length_s else look(pos, ahead)
+                rot = eye_rot if i == steps - 1 else look(pos, ahead)
                 focus = 2000.0
             else:
                 aim = target(t)
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
-            kk.append((int(t * FPS), pos, rot))
+            kk.append((int(round(t * FPS)), pos, rot))
         add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus)
-
+    clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
 
@@ -667,16 +775,17 @@ def build_opening(world):
     data.set_editor_property("trigger_event", "Prologue.Start")
     data.set_editor_property("finished_event", "Cinematic.Opening.Done")
     data.set_editor_property("player_mark_tag", "KochCine:" + name)
-    data.set_editor_property("binding_source_tag", "KochGateGuard")      # the real guard: hidden, then dies where the double fell
+    data.set_editor_property("binding_tag", "Guard")                    # the sequence's guard binding ...
+    data.set_editor_property("binding_source_tag", "KochGateGuard")      # ... is the real gate guard (dies at the end)
     data.set_editor_property("kill_bound_at_end", True)
     data.set_editor_property("bound_end_location", unreal.Vector(GUARD_STOP[0], GUARD_STOP[1], GATE_Z))
-    data.set_editor_property("bound_end_yaw", 180.0)
-    data.set_editor_property("caption", unreal.Text("TODO_LORE: place and time"))
+    data.set_editor_property("bound_end_yaw", 0.0)
+    data.set_editor_property("caption", unreal.Text("KOCH HEADQUARTERS  -  MONDAY, 08:40"))
     data.set_editor_property("caption_time", 1.0)
     lines = []
-    for t, speaker, text in ((t_lane + 0.2, "TODO_LORE: turnstile", "TODO_LORE: the turnstile refuses him (mask)"),
-                             (t_talk + 0.2, "TODO_LORE: guard", "TODO_LORE: the guard's first question"),
-                             (t_talk + 2.4, "TODO_LORE: guard", "TODO_LORE: the guard's second question")):
+    for t, speaker, text in ((t_lane + 0.2, "TURNSTILE", "Access denied. Face not recognised. Remove face covering."),
+                             (t_talk + 0.2, "GATE GUARD", "Hey. You, with the case. Pass. Now."),
+                             (t_talk + 2.4, "GATE GUARD", "And take that mask off. What's in the case?")):
         line = unreal.KochCinematicLine()
         line.set_editor_property("time", t)
         line.set_editor_property("duration", 2.2)

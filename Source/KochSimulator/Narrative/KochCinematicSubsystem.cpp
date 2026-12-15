@@ -93,6 +93,9 @@ void UKochCinematicSubsystem::IndexCinematics()
 	{
 		return;
 	}
+	// an uncooked game (-game from the editor binary) never scans the registry by itself: scan our one folder now
+	// (cheap; a cooked build has the registry already and this finds nothing new)
+	Registry->ScanPathsSynchronous({ FString(KochCinematicFolder) }, false);
 	FARFilter Filter;
 	Filter.ClassPaths.Add(UKochCinematicData::StaticClass()->GetClassPathName());
 	Filter.PackagePaths.Add(FName(KochCinematicFolder));
@@ -140,7 +143,10 @@ void UKochCinematicSubsystem::HandleStoryEvent(FName EventName)
 		// next tick: an event fired from BeginPlay (Prologue.Start) may come before the actors the scene binds exist
 		GetWorld()->GetTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this, EventName]()
 		{
-			PlayForEvent(EventName);
+			if (!PlayForEvent(EventName))
+			{
+				OnStateChanged.Broadcast(false, EventName); // listeners waiting for this scene (the end card) go on
+			}
 		}));
 	}
 }
@@ -414,7 +420,7 @@ void UKochCinematicSubsystem::Release(bool bKill)
 		if (bKill)
 		{
 			// from the scene's last pose: the ragdoll starts where the clip left him; the player's kill, quiet (a blade)
-			UGameplayStatics::ApplyDamage(Character, 100000.0f, PC ? const_cast<APlayerController*>(PC) : nullptr, Player,
+			UGameplayStatics::ApplyDamage(Character, 100000.0f, PC ? const_cast<APlayerController*>(PC) : nullptr, nullptr,
 				UKochTakedownDamageType::StaticClass());
 			continue;
 		}

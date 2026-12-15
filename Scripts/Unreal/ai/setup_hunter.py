@@ -132,7 +132,7 @@ def make_hunter(sounds):
     cdo = unreal.get_default_object(bp.generated_class())
     load = unreal.load_asset
     props = {
-        "display_name": unreal.Text("TODO_LORE: the hunter"),
+        "display_name": unreal.Text("The Cleaner"),
         "rack_sound": sounds["S_Hunter_Rack"],
         "blow_sound": sounds["S_Hunter_Blow"],
         "spot_sound": sounds["S_Hunter_Spot"],

@@ -84,6 +84,18 @@ void AKochCinematicCharacter::ApplyAppearance()
 		Part->SetVisibility(Mesh != nullptr);
 	};
 	Follow(Face, Look->FaceMesh.LoadSynchronous());
+	auto Paint = [](USkeletalMeshComponent* Part, const TArray<TSoftObjectPtr<UMaterialInterface>>& Materials)
+	{
+		for (int32 Slot = 0; Slot < Materials.Num(); ++Slot)
+		{
+			if (UMaterialInterface* Material = Materials[Slot].LoadSynchronous())
+			{
+				Part->SetMaterial(Slot, Material);
+			}
+		}
+	};
+	Paint(Body, Look->BodyMaterials);
+	Paint(Face, Look->FaceMaterials);
 	for (int32 i = 0; i < OutfitParts.Num(); ++i)
 	{
 		USkeletalMeshComponent* Part = OutfitParts[i];

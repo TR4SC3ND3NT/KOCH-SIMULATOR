@@ -1,6 +1,7 @@
 // See KochMainMenuWidget.h.
 
 #include "UI/KochMainMenuWidget.h"
+#include "Misc/CommandLine.h"
 #include "Save/KochSaveSubsystem.h"
 #include "UI/KochChaptersWidget.h"
 #include "UI/KochMenuButton.h"
@@ -159,7 +160,57 @@ void UKochMainMenuWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaT
 		const float Phase = DriftTime * UE_TWO_PI / MenuDriftPeriod;
 		Backdrop->SetRenderTranslation(FVector2D(FMath::Sin(Phase) * MenuDriftPixels, FMath::Sin(Phase * 0.5f) * MenuDriftPixels * 0.4f));
 	}
+#if !UE_BUILD_SHIPPING
+	TickShowcase(InDeltaTime);
+#endif
 }
+
+#if !UE_BUILD_SHIPPING
+namespace
+{
+	bool GKochShowcaseDone = false; // the menu is shown again after the credits: then the showcase quits
+}
+
+void UKochMainMenuWidget::TickShowcase(float DeltaSeconds)
+{
+	// "-showcase" (video recording, Scripts/Unreal/story/record_run.ps1): the menu, Settings, then Play with autoplay;
+	// back on the menu after the end credits it quits. Development builds only.
+	static const bool bShowcase = FParse::Param(FCommandLine::Get(), TEXT("showcase"));
+	if (!bShowcase)
+	{
+		return;
+	}
+	const float Before = ShowcaseTime;
+	ShowcaseTime += DeltaSeconds;
+	auto Crossed = [Before, this](float At) { return Before < At && ShowcaseTime >= At; };
+	if (GKochShowcaseDone)
+	{
+		if (Crossed(4.0f))
+		{
+			UKismetSystemLibrary::QuitGame(this, GetOwningPlayer(), EQuitPreference::Quit, false);
+		}
+		return;
+	}
+	if (Crossed(4.0f))
+	{
+		HandleSettings();
+	}
+	if (Crossed(10.0f) && Settings)
+	{
+		Settings->Close();
+	}
+	if (Crossed(12.5f))
+	{
+		GKochShowcaseDone = true;
+		if (APlayerController* PC = GetOwningPlayer())
+		{
+			PC->ConsoleCommand(TEXT("koch.AutoplayGod 1"));
+			PC->ConsoleCommand(TEXT("koch.Autoplay 1")); // starts when the prologue map is in
+		}
+		HandlePlay();
+	}
+}
+#endif
 
 void UKochMainMenuWidget::BuildContinueCard(UCanvasPanel* Canvas)
 {

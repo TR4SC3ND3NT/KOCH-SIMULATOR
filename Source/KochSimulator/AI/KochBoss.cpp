@@ -70,7 +70,7 @@ AKochBoss::AKochBoss()
 	VisorLight->SetAttenuationRadius(250.0f);
 	VisorLight->SetCastShadows(false);
 
-	BossName = NSLOCTEXT("KochBoss", "Name", "TODO_LORE: security chief name");
+	BossName = NSLOCTEXT("KochBoss", "Name", "Security Chief Dorn");
 	K9HealthThresholds = { 0.66f, 0.33f };
 	AIControllerClass = AAIController::StaticClass(); // own fight loop; the BP may keep the shooter controller (its StateTree is stopped)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;

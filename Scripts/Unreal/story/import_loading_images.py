@@ -14,14 +14,21 @@ IMAGES = [
     ("yard.jpg", "T_Loading_Yard"),
     ("block_c_hall.jpg", "T_Loading_BlockCHall"),
 ]
+# fresh in-game location shots win when they exist (Saved/LoadingShots, taken with -KochShots from the current build:
+# no HUD, current materials); the Checkpoint 4 frames are only the fallback
+FRESH = {"T_Loading_KeyArt": "gate.png", "T_Loading_Yard": "yard.png", "T_Loading_BlockCHall": "garden.png"}
 
 
 def main():
     project = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_dir())
     source_dir = os.path.join(project, "docs", "checkpoints", "cp4")
     tasks = []
+    fresh_dir = os.path.join(project, "Saved", "LoadingShots")
     for file_name, asset_name in IMAGES:
         source = os.path.join(source_dir, file_name)
+        fresh = os.path.join(fresh_dir, FRESH.get(asset_name, ""))
+        if os.path.isfile(fresh):
+            source = fresh
         if not os.path.isfile(source):
             unreal.log_warning(f"import_loading_images: missing {source}, skipped")
             continue

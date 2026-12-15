@@ -1,6 +1,7 @@
 // See KochLoadingScreen.h. Pattern: ShooterGame / Lyra CommonLoadingScreen (PreLoadMap -> IGameMoviePlayer::SetupLoadingScreen).
 
 #include "UI/KochLoadingScreen.h"
+#include "UI/KochFrameCapture.h"
 #include "Save/KochSaveSubsystem.h"
 #include "UI/KochUISettings.h"
 #include "Engine/GameInstance.h"
@@ -202,8 +203,19 @@ void UKochLoadingScreenSubsystem::HandlePreLoadMap(const FString& MapName)
 	Attributes.bAutoCompleteWhenLoadingCompletes = true;
 	Attributes.bMoviesAreSkippable = false;
 	Attributes.MinimumLoadingScreenDisplayTime = LoadingMinSeconds;
-	Attributes.WidgetLoadingScreen = SNew(SKochLoadingScreen).Tip(Tips[NextTip++ % Tips.Num()]).Caption(Caption).Image(ShownImage.Get());
+	const FText Tip = Tips[NextTip++ % Tips.Num()];
+	if (ShownImage)
+	{
+		ShownImage->SetForceMipLevelsToBeResident(30.0f); // a sharp still, not the first streamed mip
+		ShownImage->WaitForStreaming();
+	}
+	Attributes.WidgetLoadingScreen = SNew(SKochLoadingScreen).Tip(Tip).Caption(Caption).Image(ShownImage.Get());
 	MoviePlayer->SetupLoadingScreen(Attributes);
+	// video capture (-capturevideo): the same screen into the frame sequence, which the movie player never reaches
+	if (UKochFrameCaptureSubsystem* Capture = GetGameInstance()->GetSubsystem<UKochFrameCaptureSubsystem>())
+	{
+		Capture->CaptureWidget(SNew(SKochLoadingScreen).Tip(Tip).Caption(Caption).Image(ShownImage.Get()), LoadingMinSeconds + 0.5f);
+	}
 }
 
 #undef LOCTEXT_NAMESPACE

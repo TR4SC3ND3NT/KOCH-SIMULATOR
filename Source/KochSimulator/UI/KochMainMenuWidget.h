@@ -34,6 +34,10 @@ private:
 	void HandleCredits();
 	void HandleCreditsClosed();
 	void HandleSettingsClosed();
+
+	/** -showcase: scripted menu tour for the run video (development builds). */
+	void TickShowcase(float DeltaSeconds);
+	float ShowcaseTime = 0.0f;
 	void OpenPrologue();
 	void HandleContinue();
 	void HandleChapters();

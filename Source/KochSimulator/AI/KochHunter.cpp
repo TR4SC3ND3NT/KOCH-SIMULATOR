@@ -42,7 +42,7 @@ AKochHunter::AKochHunter()
 {
 	AIControllerClass = AAIController::StaticClass(); // own loop; a BP may keep the shooter controller (its StateTree is stopped)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
-	DisplayName = NSLOCTEXT("KochHunter", "Name", "TODO_LORE: the hunter");
+	DisplayName = NSLOCTEXT("KochHunter", "Name", "The Cleaner");
 }
 
 void AKochHunter::BeginPlay()

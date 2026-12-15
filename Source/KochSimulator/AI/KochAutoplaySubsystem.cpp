@@ -553,8 +553,9 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 		// a hold-out keeps the exit shut: stand and fight until the doors open ("Finale.Won" ends the run)
 		UpdateCombat(*Player, DeltaTime);
 		const UKochDirectorSubsystem* Director = UKochDirectorSubsystem::Get(World);
-		if (Director && Director->IsFinaleRunning())
+		if ((Director && Director->IsFinaleRunning()) || UKochCinematicSubsystem::IsCinematicPlaying(World))
 		{
+			StepStartTime = Now; // the wait for the end starts again after it
 			break;
 		}
 	}

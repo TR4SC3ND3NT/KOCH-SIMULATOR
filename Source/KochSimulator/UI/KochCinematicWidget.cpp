@@ -70,11 +70,9 @@ void UKochCinematicWidget::NativeOnInitialized()
 		Column->AddChildToVerticalBox(SpeakerText)->SetHorizontalAlignment(HAlign_Center);
 		LineText = KochUI::MakeText(WidgetTree, FText::GetEmpty(), KochUI::Font("Regular", 21), KochUI::Text);
 		LineText->SetJustification(ETextJustify::Center);
-		LineText->SetAutoWrapText(true);
-		USizeBox* Wrap = WidgetTree->ConstructWidget<USizeBox>();
-		Wrap->SetMaxDesiredWidth(1100.0f);
-		Wrap->SetContent(LineText);
-		Column->AddChildToVerticalBox(Wrap)->SetHorizontalAlignment(HAlign_Center);
+		// a fixed wrap width: auto-wrap inside an auto-sized canvas slot collapsed to one word per line
+		LineText->SetWrapTextAt(1100.0f);
+		Column->AddChildToVerticalBox(LineText)->SetHorizontalAlignment(HAlign_Center);
 		UCanvasPanelSlot* SubtitleSlot = Canvas->AddChildToCanvas(Column);
 		SubtitleSlot->SetAnchors(FAnchors(0.5f, 1.0f - 0.5f * CineBarHeight));
 		SubtitleSlot->SetAlignment(FVector2D(0.5, 0.5));
@@ -237,6 +235,12 @@ FReply UKochCinematicWidget::NativeOnMouseButtonUp(const FGeometry& InGeometry, 
 {
 	HeldInputs = FMath::Max(0, HeldInputs - 1);
 	return FReply::Handled();
+}
+
+void UKochCinematicWidget::NativeOnFocusLost(const FFocusEvent& InFocusEvent)
+{
+	Super::NativeOnFocusLost(InFocusEvent);
+	HeldInputs = 0; // a key released while another window had focus never reaches us
 }
 
 #undef LOCTEXT_NAMESPACE

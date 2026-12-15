@@ -82,13 +82,13 @@ namespace
 	{
 		switch (Bark)
 		{
-		case EKochPopBark::Suspicious: return NSLOCTEXT("KochPopulation", "BarkSuspicious", "TODO_LORE: guard bark, heard or glimpsed something and goes to look");
-		case EKochPopBark::Spotted:    return NSLOCTEXT("KochPopulation", "BarkSpotted", "TODO_LORE: guard bark, spots the intruder and calls it in");
-		case EKochPopBark::Search:     return NSLOCTEXT("KochPopulation", "BarkSearch", "TODO_LORE: guard bark, lost him, spreading out to search");
-		case EKochPopBark::GiveUp:     return NSLOCTEXT("KochPopulation", "BarkGiveUp", "TODO_LORE: guard bark, gives up the search");
-		case EKochPopBark::Body:       return NSLOCTEXT("KochPopulation", "BarkBody", "TODO_LORE: guard bark, finds a body and raises the alarm");
-		case EKochPopBark::FallBack:   return NSLOCTEXT("KochPopulation", "BarkFallBack", "TODO_LORE: guard bark, hit, falling back and calling for help");
-		default:                       return NSLOCTEXT("KochPopulation", "BarkReload", "TODO_LORE: guard bark, he is reloading, push him");
+		case EKochPopBark::Suspicious: return NSLOCTEXT("KochPopulation", "BarkSuspicious", "Heard something. Checking it out.");
+		case EKochPopBark::Spotted:    return NSLOCTEXT("KochPopulation", "BarkSpotted", "Contact! Intruder on site!");
+		case EKochPopBark::Search:     return NSLOCTEXT("KochPopulation", "BarkSearch", "Lost him. Spread out, sweep the area.");
+		case EKochPopBark::GiveUp:     return NSLOCTEXT("KochPopulation", "BarkGiveUp", "Nothing here. Back to posts.");
+		case EKochPopBark::Body:       return NSLOCTEXT("KochPopulation", "BarkBody", "Man down! We've got a body here!");
+		case EKochPopBark::FallBack:   return NSLOCTEXT("KochPopulation", "BarkFallBack", "I'm hit! Falling back, cover me!");
+		default:                       return NSLOCTEXT("KochPopulation", "BarkReload", "He's reloading! Push, push!");
 		}
 	}
 

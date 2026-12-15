@@ -177,8 +177,8 @@ def make_boss(sounds, k9):
     cdo = unreal.get_default_object(bp.generated_class())
     load = unreal.load_asset
     props = {
-        "boss_name": unreal.Text("TODO_LORE: security chief name"),
-        "display_name": unreal.Text("TODO_LORE: security chief name"),
+        "boss_name": unreal.Text("Security Chief Dorn"),
+        "display_name": unreal.Text("Security Chief Dorn"),
         "k9_class": k9.generated_class(),
         "telegraph_sound": sounds["S_Boss_Telegraph"],
         "shield_block_sound": sounds["S_Boss_ShieldClang"],

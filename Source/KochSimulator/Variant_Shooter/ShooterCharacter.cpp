@@ -115,8 +115,8 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 
 float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	// ignore if already dead
-	if (CurrentHP <= 0.0f)
+	// ignore if already dead, or shielded by a cutscene (SetCanBeDamaged: gas and direct damage bypass the bullets' check)
+	if (CurrentHP <= 0.0f || !CanBeDamaged())
 	{
 		return 0.0f;
 	}

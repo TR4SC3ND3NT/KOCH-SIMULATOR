@@ -68,6 +68,6 @@ static FAutoConsoleCommandWithWorldAndArgs KochBossHealthCommand(
 		}
 		else if (Narrative)
 		{
-			Narrative->SetBossHealth(NSLOCTEXT("KochNarrative", "TestBoss", "TODO_LORE: boss name"), Fraction);
+			Narrative->SetBossHealth(NSLOCTEXT("KochNarrative", "TestBoss", "Security Chief Dorn"), Fraction);
 		}
 	}));

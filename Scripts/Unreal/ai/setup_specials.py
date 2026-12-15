@@ -154,7 +154,7 @@ def main():
         props = {}
         if parent == "KochCharger":
             props = dict(common, **{
-                "display_name": unreal.Text("TODO_LORE: riot charger"),
+                "display_name": unreal.Text("Riot Unit"),
                 "roar_sound": sounds["S_Charger_Roar"],
                 "impact_sound": sounds["S_Charger_Impact"],
                 "shield_block_sound": load("/Game/KochSimulator/AI/Boss/Audio/S_Boss_ShieldClang"),
@@ -163,7 +163,7 @@ def main():
             })
         elif parent == "KochGasser":
             props = dict(common, **{
-                "display_name": unreal.Text("TODO_LORE: gas grenadier"),
+                "display_name": unreal.Text("Gas Grenadier"),
                 "throw_sound": sounds["S_Gasser_Throw"],
             })
         if props:

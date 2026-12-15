@@ -155,7 +155,7 @@ AKochCharger::AKochCharger()
 	// 6 x 60 x 120 cm riot shield in front of his chest
 	ShieldMesh->SetRelativeTransform(FTransform(FRotator::ZeroRotator, FVector(55.0, 0.0, 10.0), FVector(0.06, 0.6, 1.2)));
 
-	DisplayName = NSLOCTEXT("KochSpecials", "Charger", "TODO_LORE: riot charger");
+	DisplayName = NSLOCTEXT("KochSpecials", "Charger", "Riot Unit");
 }
 
 void AKochCharger::BeginPlay()
@@ -373,7 +373,7 @@ AKochGasser::AKochGasser()
 {
 	GrenadeClass = AKochGasGrenade::StaticClass();
 	DeathCloudClass = AKochGasCloud::StaticClass();
-	DisplayName = NSLOCTEXT("KochSpecials", "Gasser", "TODO_LORE: gas grenadier");
+	DisplayName = NSLOCTEXT("KochSpecials", "Gasser", "Gas Grenadier");
 }
 
 void AKochGasser::Think()

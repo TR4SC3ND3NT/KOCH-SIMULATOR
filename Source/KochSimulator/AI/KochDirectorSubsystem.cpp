@@ -250,6 +250,12 @@ void UKochDirectorSubsystem::HandleStoryEvent(FName EventName)
 	{
 		bBossFight = false;
 		SetPacing(EKochPacing::Relax, Now);
+		RetreatUntil = FMath::Min(RetreatUntil, Now + 30.0); // the hunter comes back for the garden
+	}
+	else if (EventName == FName(TEXT("Boss.Aborted")))
+	{
+		bBossFight = false;
+		RetreatUntil = FMath::Min(RetreatUntil, Now + 45.0);
 	}
 	else if (EventName == FinaleStart && !IsFinaleRunning())
 	{
@@ -278,7 +284,8 @@ void UKochDirectorSubsystem::HandlePlayerRespawned(APawn* NewPawn)
 	LastLifePercent = 1.0f;
 	const double Now = GetWorld()->GetTimeSeconds();
 	SetPacing(EKochPacing::Relax, Now);
-	BeginRetreat(Now, 45.0f, 60.0f); // never the first thing he sees after a death
+	bRetreating = false; // re-pick the spot: the old one was chosen around where he died
+	BeginRetreat(Now, IsFinaleRunning() ? KochFinaleSeconds + 30.0f : 45.0f, IsFinaleRunning() ? KochFinaleSeconds + 30.0f : 60.0f); // never the first thing he sees after a death
 	// the director's enemies go with the death (the placed guards reset in the population); a finale starts over
 	for (const FDirectorSpawn& Entry : Spawned)
 	{
@@ -313,13 +320,15 @@ void UKochDirectorSubsystem::Update()
 		return;
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (bAlarm)
+	// an alarm builds pressure only while the director is building up; in Relax the player gets his breather even if
+	// the site stays on alert (L4D: intensity always decays in the relax phase)
+	if (bAlarm && Pacing == EKochPacing::BuildUp)
 	{
 		AddIntensity(KochDirAlarmRate * KochDirUpdate);
 	}
-	if (Now - LastHurtTime > KochDirDecayDelay && !bAlarm)
+	if (Pacing == EKochPacing::Relax || (Now - LastHurtTime > KochDirDecayDelay && !bAlarm))
 	{
-		AddIntensity(-KochDirDecayRate * KochDirUpdate);
+		AddIntensity(-KochDirDecayRate * KochDirUpdate * (Pacing == EKochPacing::Relax ? 2.0f : 1.0f));
 	}
 	UpdatePacing(Now);
 	UpdateHunter(*Player, Now);
@@ -362,7 +371,8 @@ void UKochDirectorSubsystem::UpdatePacing(double Now)
 		}
 		break;
 	case EKochPacing::Relax:
-		if (InState >= KochDirRelaxMin && Intensity <= KochDirRelaxEnd)
+		// a breather has an end even if the player keeps fighting the placed guards
+		if (InState >= KochDirRelaxMin && (Intensity <= KochDirRelaxEnd || InState >= KochDirRelaxMax * 1.5))
 		{
 			SetPacing(EKochPacing::BuildUp, Now);
 		}
@@ -813,6 +823,7 @@ void UKochDirectorSubsystem::HandleRestored()
 		FinaleUntil = Now + KochFinaleSeconds;
 		NextFinaleWave = Now + 6.0;
 		NextFinaleSpecial = Now + 15.0;
+		BeginRetreat(Now, KochFinaleSeconds + 30.0f, KochFinaleSeconds + 30.0f);
 	}
 	SetPacing(EKochPacing::Relax, Now);
 	UE_LOG(LogKochSimulator, Display, TEXT("Director: state rebuilt from the save (campaign %d, finale %d)."), bCampaign ? 1 : 0, IsFinaleRunning() ? 1 : 0);

@@ -1,6 +1,7 @@
 // See KochGateEncounter.h.
 
 #include "AI/KochGateEncounter.h"
+#include "Narrative/KochCinematicSubsystem.h"
 #include "AI/KochAlertSubsystem.h"
 #include "AI/KochAwarenessComponent.h"
 #include "AI/KochDifficultySubsystem.h"
@@ -87,15 +88,15 @@ AKochGateEncounter::AKochGateEncounter()
 	GuardPost->SetRelativeLocation(FVector(520.0, 80.0, 100.0));
 
 	TurnstileSpeaker = NSLOCTEXT("KochGate", "TurnstileSpeaker", "Turnstile");
-	RefuseLine = NSLOCTEXT("KochGate", "RefuseLine", "TODO_LORE: turnstile display, access denied");
+	RefuseLine = NSLOCTEXT("KochGate", "RefuseLine", "ACCESS DENIED. Face not recognised. Remove face covering.");
 	GuardSpeaker = NSLOCTEXT("KochGate", "GuardSpeaker", "Guard");
-	ApproachLine = NSLOCTEXT("KochGate", "ApproachLine", "TODO_LORE: guard steps out of the booth and calls him over");
-	QuestionLines.Add(NSLOCTEXT("KochGate", "Question1", "TODO_LORE: guard asks for his pass"));
-	QuestionLines.Add(NSLOCTEXT("KochGate", "Question2", "TODO_LORE: guard tells him to take the mask off"));
-	QuestionLines.Add(NSLOCTEXT("KochGate", "Question3", "TODO_LORE: guard asks what is in the guitar case"));
-	WarningLine = NSLOCTEXT("KochGate", "WarningLine", "TODO_LORE: guard warns him to stay where he is");
-	FailLine = NSLOCTEXT("KochGate", "FailLine", "TODO_LORE: guard draws his pistol and shouts");
-	WinObjective = NSLOCTEXT("KochGate", "WinObjective", "TODO_LORE: objective after the gate (get through the alley to Block C)");
+	ApproachLine = NSLOCTEXT("KochGate", "ApproachLine", "Hey! You, with the case. Over here. Now.");
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question1", "Pass. Show me your KOCH pass."));
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question2", "Take the mask off. Cameras need your face."));
+	QuestionLines.Add(NSLOCTEXT("KochGate", "Question3", "And what's in the case? Open it. Slowly."));
+	WarningLine = NSLOCTEXT("KochGate", "WarningLine", "Don't move. I said don't move!");
+	FailLine = NSLOCTEXT("KochGate", "FailLine", "Gate to control, I've got a problem! Hands where I can see them!");
+	WinObjective = NSLOCTEXT("KochGate", "WinObjective", "Get through the alley to Block C.");
 
 	DrawDelay.Add(EKochDifficulty::Easy, 1.5f);
 	DrawDelay.Add(EKochDifficulty::Medium, 1.0f);
@@ -280,7 +281,8 @@ void AKochGateEncounter::HandleTriggerOverlap(UPrimitiveComponent* OverlappedCom
 	int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
 	const APawn* Pawn = Cast<APawn>(OtherActor);
-	if (State != EKochGateState::Idle || !Pawn || !Pawn->IsPlayerControlled() || !Guard.IsValid())
+	// the opening cutscene plays the refusal itself (and moves the hidden player past the turnstile)
+	if (UKochCinematicSubsystem::IsCinematicPlaying(this) || State != EKochGateState::Idle || !Pawn || !Pawn->IsPlayerControlled() || !Guard.IsValid())
 	{
 		return;
 	}
@@ -296,6 +298,10 @@ void AKochGateEncounter::HandleTriggerOverlap(UPrimitiveComponent* OverlappedCom
 
 void AKochGateEncounter::Update()
 {
+	if (UKochCinematicSubsystem::IsCinematicPlaying(this))
+	{
+		return; // a cutscene owns the gate and its guard meanwhile
+	}
 	// Level stand-ins stream in with their cell: hide them whenever they show up.
 	for (const TSoftObjectPtr<AActor>& Soft : ReplacedActors)
 	{

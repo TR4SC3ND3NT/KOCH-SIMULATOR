@@ -1,6 +1,8 @@
 // See KochBossArena.h.
 
 #include "AI/KochBossArena.h"
+#include "AIController.h"
+#include "BrainComponent.h"
 #include "AI/KochBoss.h"
 #include "AI/KochK9.h"
 #include "AI/KochPopulationSubsystem.h"
@@ -43,8 +45,8 @@ AKochBossArena::AKochBossArena()
 	BossSpawn->SetupAttachment(Trigger);
 	BossSpawn->SetRelativeLocation(FVector(600.0, 0.0, 0.0));
 
-	IntroSpeaker = NSLOCTEXT("KochBoss", "IntroSpeaker", "TODO_LORE: security chief name");
-	IntroLine = NSLOCTEXT("KochBoss", "IntroLine", "TODO_LORE: the security chief steps in and challenges him");
+	IntroSpeaker = NSLOCTEXT("KochBoss", "IntroSpeaker", "Security Chief Dorn");
+	IntroLine = NSLOCTEXT("KochBoss", "IntroLine", "You should have stayed fired. Nobody walks out of my yard.");
 }
 
 void AKochBossArena::BeginPlay()
@@ -116,6 +118,13 @@ void AKochBossArena::StartBoss(APawn& Player)
 	{
 		NewBoss->SpawnDefaultController();
 	}
+	if (const AAIController* Brain = Cast<AAIController>(NewBoss->GetController()))
+	{
+		if (UBrainComponent* Logic = Brain->GetBrainComponent())
+		{
+			Logic->StopLogic(TEXT("BossIntro"));
+		}
+	}
 	NewBoss->Tags.AddUnique(KochArenaBossTag);
 	Boss = NewBoss;
 	GetWorldTimerManager().SetTimer(CheckTimer, this, &AKochBossArena::CheckBoss, KochArenaCheckInterval, true);
@@ -172,7 +181,16 @@ void AKochBossArena::HandlePlayerRespawned(APawn* NewPawn)
 {
 	if (!bDefeated && Boss.IsValid())
 	{
+		if (!Boss->IsAlive())
+		{
+			CheckBoss(); // he fell in the same moment as the player: that is still his defeat
+			return;
+		}
 		RemoveBoss(); // re-armed: walking in again restarts the fight at full health
+		if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+		{
+			Narrative->NotifyStoryEvent(TEXT("Boss.Aborted"));
+		}
 	}
 }
 
