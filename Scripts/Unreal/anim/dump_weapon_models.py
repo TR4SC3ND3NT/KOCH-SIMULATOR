@@ -18,8 +18,8 @@ def dump(name, out_dir):
     if not bp:
         unreal.log_warning("dump_weapon_models: missing " + name)
         return
-    world = unreal.EditorLevelLibrary.get_editor_world()
-    actor = unreal.EditorLevelLibrary.spawn_actor_from_class(bp.generated_class(), unreal.Vector(0, 0, 100000))
+    actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actor = actors.spawn_actor_from_class(bp.generated_class(), unreal.Vector(0, 0, 100000))
     try:
         meshes = [c for c in actor.get_components_by_class(unreal.SkeletalMeshComponent) if c.get_name() == "Third Person Mesh"]
         if not meshes:
@@ -30,16 +30,18 @@ def dump(name, out_dir):
         muzzle_name = actor.get_editor_property("muzzle_socket_name")
         muzzle = gun.get_socket_transform(muzzle_name).make_relative(gun_xf)
         record = {"weapon": name, "muzzle_socket": str(muzzle_name),
-                  "muzzle": {"location": vec(muzzle.translation), "forward": vec(muzzle.rotation.get_forward_vector()),
-                             "up": vec(muzzle.rotation.get_up_vector()), "right": vec(muzzle.rotation.get_right_vector())},
+                  "muzzle": {"location": vec(muzzle.translation), "forward": vec(muzzle.rotation.get_axis_x()),
+                             "up": vec(muzzle.rotation.get_axis_z()), "right": vec(muzzle.rotation.get_axis_y())},
                   "sight_offset": vec(actor.get_editor_property("sight_offset")),
                   "muzzle_socket_offset": vec(actor.get_editor_property("muzzle_socket_offset")),
                   "models": []}
-        for model in actor.get_components_by_class(unreal.StaticMeshComponent):
-            if model.get_attach_parent() != gun or not model.get_editor_property("static_mesh"):
-                continue
-            mesh = model.get_editor_property("static_mesh")
-            to_gun = model.get_world_transform().make_relative(gun_xf)
+        # the visible model is made at BeginPlay (AShooterWeapon) from ThirdPersonModel / ThirdPersonModelTransform
+        sources = [(m.get_editor_property("static_mesh"), m.get_world_transform().make_relative(gun_xf))
+                   for m in actor.get_components_by_class(unreal.StaticMeshComponent)
+                   if m.get_attach_parent() == gun and m.get_editor_property("static_mesh")]
+        if not sources and actor.get_editor_property("third_person_model"):
+            sources = [(actor.get_editor_property("third_person_model"), actor.get_editor_property("third_person_model_transform"))]
+        for mesh, to_gun in sources:
             verts, tris = [], []
             for section in range(mesh.get_num_sections(0)):
                 data = unreal.ProceduralMeshLibrary.get_section_from_static_mesh(mesh, 0, section)

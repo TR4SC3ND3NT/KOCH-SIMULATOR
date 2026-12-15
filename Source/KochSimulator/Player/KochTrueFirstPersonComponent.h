@@ -26,6 +26,7 @@ class AKochHandItem;
 class UCameraComponent;
 class UKochHeroAppearance;
 class UKochInventoryComponent;
+class UKochWeaponData;
 class AShooterWeapon;
 class UKochViewMotionComponent;
 
@@ -103,6 +104,10 @@ public:
 	/** The pack's arms mesh is forearms only: the hands are its glove mesh, following the arms' pose (as in its demo). */
 	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
 	TSoftObjectPtr<USkeletalMesh> AuthoredGlovesMesh;
+
+	/** The one weapon the rifle pack animates (its AK); every other gun is held by the item arms on its own model. */
+	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
+	TSoftObjectPtr<UKochWeaponData> AuthoredWeaponData;
 
 	/** Pose whose closed right fist holds the knife and the spray (the rifle idle; see UKochItemArmsAnimInstance). */
 	UPROPERTY(EditAnywhere, Category = "Koch|TrueFirstPerson|Authored")
@@ -284,6 +289,19 @@ private:
 	bool bThrowShown = false;
 	bool bThrowFromGun = false;
 	float ThrowBlend = 0.0f;
+
+	/** A gun on the pivot that is not the pack's AK (pistol, SMG, shotgun, LMG): the item arms hold it, each hand on its
+	 *  grip frames (bore frames at the pistol grip and the support point, in the gun mesh's space; see UpdateItemGun). */
+	TWeakObjectPtr<USkeletalMeshComponent> ItemGun;
+	FTransform ItemGunRight = FTransform::Identity;
+	FTransform ItemGunLeft = FTransform::Identity;
+	bool bItemGunLeftWraps = false;   // no support point (pistol): the left fist wraps the right
+
+	/** Tracks the held non-AK gun and measures its grip frames from its sockets. */
+	void UpdateItemGun();
+
+	/** True when the held weapon is the one the rifle pack animates (its data is AuthoredWeaponData). */
+	bool IsAuthoredWeapon(const AShooterWeapon* Weapon) const;
 
 	/** The guitar case in first person during the case sequence, and the sequence: progress (negative: none), start,
 	 *  its two parts (draw: unzip, raise; holster: lower, zip, in seconds) and the rifle's frame this frame. */

@@ -87,6 +87,7 @@ UKochTrueFirstPersonComponent::UKochTrueFirstPersonComponent()
 	AuthoredArmsAnim = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Demo/FirstPersonArms/Animations/FirstPerson_AnimBP.FirstPerson_AnimBP_C")));
 	AuthoredGlovesMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Hands/Male/SKM_GlovesHalf_Male.SKM_GlovesHalf_Male")));
 	SleeveMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(TEXT("/Game/KochSimulator/Characters/Hero/MI_Hero_Jacket.MI_Hero_Jacket")));
+	AuthoredWeaponData = TSoftObjectPtr<UKochWeaponData>(FSoftObjectPath(TEXT("/Game/KochSimulator/Weapons/Data/DA_Weapon_AK.DA_Weapon_AK")));
 	ItemArmsPose = TSoftObjectPtr<UAnimSequenceBase>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Animations/AS_Rifle_Idle_Pose.AS_Rifle_Idle_Pose")));
 	AuthoredGunMesh = TSoftObjectPtr<USkeletalMesh>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Meshes/Weapon/SKM_Weapon_Full.SKM_Weapon_Full")));
 	AuthoredGunAnim = TSoftClassPtr<UAnimInstance>(FSoftObjectPath(TEXT("/Game/FirstPersonRifleAnimations/Animations/Weapons/ABP_Weapon_Rifle.ABP_Weapon_Rifle_C")));
@@ -289,6 +290,7 @@ void UKochTrueFirstPersonComponent::TickComponent(float DeltaTime, ELevelTick Ti
 	{
 		UpdateAuthoredArms();
 		UpdateItemArms();
+		UpdateItemGun();
 		UpdateThrowArms();
 		UpdateCaseArms();
 		ApplyArms();
@@ -481,6 +483,7 @@ bool UKochTrueFirstPersonComponent::SetupAuthoredArms()
 	if (UKochItemArmsAnimInstance* ItemAnim = Cast<UKochItemArmsAnimInstance>(ItemArms->GetAnimInstance()))
 	{
 		ItemAnim->RifleOnHand = AuthoredGunOnHand;
+		ItemAnim->RifleBore = AuthoredPivotInGun;
 	}
 
 	// the rifle the player sees: the pack's rigged AK on the pivot, its sight line on the pivot's axis
@@ -574,6 +577,70 @@ void UKochTrueFirstPersonComponent::ShowArms(USkeletalMeshComponent* Arms, USkel
 	if (Watch)
 	{
 		Watch->SetVisibility(!bAnyShown && bWatchPlaced);
+	}
+}
+
+bool UKochTrueFirstPersonComponent::IsAuthoredWeapon(const AShooterWeapon* Weapon) const
+{
+	const UKochWeaponData* Data = Weapon ? Weapon->GetWeaponData() : nullptr;
+	return Data && FSoftObjectPath(Data) == AuthoredWeaponData.ToSoftObjectPath();
+}
+
+void UKochTrueFirstPersonComponent::UpdateItemGun()
+{
+	AShooterWeapon* Weapon = HeldWeapon.Get();
+	USkeletalMeshComponent* Gun = HeldGun.Get();
+	if (!(Weapon && Gun && Gun->GetAttachParent() == WeaponPivot && !IsAuthoredWeapon(Weapon)))
+	{
+		Gun = nullptr;
+	}
+	if (Gun == ItemGun.Get())
+	{
+		return;
+	}
+	ItemGun = Gun;
+	if (!Gun)
+	{
+		return;
+	}
+	// the template guns (pistol, rifle, shotgun meshes): root on the pistol grip, bore along the muzzle socket's X;
+	// support point: the rifle's GripPoint_002, else the shotgun's pump (between its magazine-tube and barrel sockets),
+	// else none (pistol: the left fist wraps the right)
+	static const FName MuzzleName(TEXT("Muzzle"));
+	static const FName GripNames[] = { FName(TEXT("GripPoint")), FName(TEXT("Grip")) };
+	static const FName SupportName(TEXT("GripPoint_002"));
+	static const FName MagazineName(TEXT("Magazine"));
+	static const FName BarrelName(TEXT("Barrel"));
+	const FQuat Bore = Gun->DoesSocketExist(MuzzleName)
+		? Gun->GetSocketTransform(MuzzleName, RTS_Component).GetRotation()
+		: FRotationMatrix::MakeFromXZ(FVector(0.0, 1.0, 0.0), FVector::UpVector).ToQuat();
+	FVector Grip = FVector::ZeroVector;
+	for (const FName Name : GripNames)
+	{
+		if (Gun->DoesSocketExist(Name))
+		{
+			Grip = Gun->GetSocketTransform(Name, RTS_Component).GetLocation();
+			break;
+		}
+	}
+	ItemGunRight = FTransform(Bore, Grip);
+	bItemGunLeftWraps = false;
+	if (Gun->DoesSocketExist(SupportName))
+	{
+		ItemGunLeft = FTransform(Bore, Gun->GetSocketTransform(SupportName, RTS_Component).GetLocation());
+	}
+	else if (Gun->DoesSocketExist(MagazineName) && Gun->DoesSocketExist(BarrelName))
+	{
+		ItemGunLeft = FTransform(Bore, (Gun->GetSocketTransform(MagazineName, RTS_Component).GetLocation()
+			+ Gun->GetSocketTransform(BarrelName, RTS_Component).GetLocation()) * 0.5);
+	}
+	else
+	{
+		// in the bore frame (X ahead, Y right, Z up): the left fist just ahead, left and under the right one, its fingers
+		// over the right hand's, its knuckles up the grip
+		bItemGunLeftWraps = true;
+		const FTransform Wrap(FRotationMatrix::MakeFromXZ(FVector(0.0, 1.0, 0.0), FVector(0.27, 0.0, 0.96)).ToQuat(), FVector(1.5, -3.2, -1.0));
+		ItemGunLeft = Wrap * ItemGunRight;
 	}
 }
 
@@ -894,30 +961,41 @@ void UKochTrueFirstPersonComponent::ApplyArms()
 	}
 	else
 	{
-		if (const AKochHandItem* Item = ArmsItem.Get())
+		// the fist closes 2.5 cm behind the grenade's centre (toward the palm): it sits in the fingers, visible, not buried
+		static const FTransform FistInGrenade(FVector(-2.5, 0.0, 0.0));
+		const FKochHandGoal Grenade(ThrowGrenade, FistInGrenade, EKochHandHold::Fist);
+		if (USkeletalMeshComponent* Gun = ItemGun.Get())
 		{
-			const FKochHandGoal Grip(Item->GetViewRoot(), Item->GetHandGrip(), EKochHandHold::Fist);
-			ItemAnim->SetHand(0, &Grip);
+			// a gun the pack does not animate: both hands on its own grip frames; a throw takes the left one off it
+			const FKochHandGoal Right(Gun, ItemGunRight, EKochHandHold::RifleGrip);
+			const FKochHandGoal Left(Gun, ItemGunLeft, bItemGunLeftWraps ? EKochHandHold::Fist : EKochHandHold::RifleGrip);
+			ItemAnim->SetHand(0, &Right);
+			ItemAnim->SetHand(1, &Left, bThrowShown ? &Grenade : nullptr, bThrowShown ? ThrowBlend : 0.0f);
 		}
 		else
 		{
-			ItemAnim->SetHand(0, nullptr, nullptr, 0.0f, 0.0f);
-		}
-		if (bThrowShown)
-		{
-			// the fist closes 2.5 cm behind the grenade's centre (toward the palm): it sits in the fingers, visible, not buried
-			static const FTransform FistInGrenade(FVector(-2.5, 0.0, 0.0));
-			const FKochHandGoal Grenade(ThrowGrenade, FistInGrenade, EKochHandHold::Fist);
-			ItemAnim->SetHand(1, &Grenade, nullptr, 0.0f, ThrowBlend, bThrowFromGun);
-		}
-		else
-		{
-			ItemAnim->SetHand(1, nullptr, nullptr, 0.0f, 0.0f);
+			if (const AKochHandItem* Item = ArmsItem.Get())
+			{
+				const FKochHandGoal Grip(Item->GetViewRoot(), Item->GetHandGrip(), EKochHandHold::Fist);
+				ItemAnim->SetHand(0, &Grip);
+			}
+			else
+			{
+				ItemAnim->SetHand(0, nullptr, nullptr, 0.0f, 0.0f);
+			}
+			if (bThrowShown)
+			{
+				ItemAnim->SetHand(1, &Grenade, nullptr, 0.0f, ThrowBlend, bThrowFromGun);
+			}
+			else
+			{
+				ItemAnim->SetHand(1, nullptr, nullptr, 0.0f, 0.0f);
+			}
 		}
 	}
 
-	// which arms show: the gun arms hold the gun unless the case sequence has it; the item arms do everything else
-	const bool bItemArms = ArmsItem.IsValid() || bThrowShown || bCase;
+	// which arms show: the gun arms hold the pack's AK unless the case sequence has it; the item arms do everything else
+	const bool bItemArms = ArmsItem.IsValid() || ItemGun.IsValid() || bThrowShown || bCase;
 	const bool bGunArms = bAuthoredOnGun && !bCase;
 	if (ItemArms->IsVisible() != bItemArms)
 	{
@@ -956,7 +1034,7 @@ void UKochTrueFirstPersonComponent::UpdateAuthoredArms()
 {
 	AShooterWeapon* Weapon = HeldWeapon.Get();
 	USkeletalMeshComponent* Gun = HeldGun.Get();
-	const bool bOnGun = Weapon && Gun && Gun->GetAttachParent() == WeaponPivot && AuthoredArms && AuthoredGun;
+	const bool bOnGun = Weapon && Gun && Gun->GetAttachParent() == WeaponPivot && AuthoredArms && AuthoredGun && IsAuthoredWeapon(Weapon);
 
 	// the pack's AK is drawn instead of the gun's own static model while the gun is on the pivot
 	if (bOnGun != bAuthoredOnGun)

@@ -30,7 +30,7 @@ namespace
 	enum class EPoseStage : uint8
 	{
 		Unarmed, Draw, Hip, Aim, Walk, Sprint, Crouch, Stand, LookUp, LookDown, Level, Fire, Reload, Turn, GunThrow, Holster,
-		Knife, Stab, Spray, Spraying, Throw, Count
+		Knife, Stab, Spray, Spraying, Throw, Pistol, Shotgun, Smg, Count
 	};
 
 	struct FPoseStage
@@ -64,10 +64,30 @@ namespace
 		{ TEXT("spray"),    1.2f, { 0.12f, 1.0f, -1.0f } },
 		{ TEXT("spraying"), 0.8f, { 0.4f, -1.0f, -1.0f } },
 		{ TEXT("throw"),    1.2f, { 0.5f, -1.0f, -1.0f } },
+		{ TEXT("pistol"),   1.6f, { 1.3f, -1.0f, -1.0f } },
+		{ TEXT("shotgun"),  1.6f, { 1.3f, -1.0f, -1.0f } },
+		{ TEXT("smg"),      1.6f, { 1.3f, -1.0f, -1.0f } },
 	};
 	static_assert(UE_ARRAY_COUNT(PoseStages) == static_cast<int32>(EPoseStage::Count), "one row per stage");
 
 	constexpr float PoseTestLookPitch = 50.0f;    // degrees for the look up / down stages
+
+	const TCHAR* PoseTestPistolClass = TEXT("/Game/KochSimulator/Weapons/BP_Pistol_Koch_Player.BP_Pistol_Koch_Player_C");
+	const TCHAR* PoseTestShotgunClass = TEXT("/Game/KochSimulator/Weapons/BP_Shotgun_Koch_Player.BP_Shotgun_Koch_Player_C");
+	const TCHAR* PoseTestSmgClass = TEXT("/Game/KochSimulator/Weapons/BP_SMG_Koch_Player.BP_SMG_Koch_Player_C");
+
+	/** Puts a fresh gun in its slot and draws it. */
+	void PoseTestDrawGun(UKochInventoryComponent& Inventory, const TCHAR* ClassPath)
+	{
+		if (UClass* GunClass = LoadClass<AShooterWeapon>(nullptr, ClassPath))
+		{
+			Inventory.AddWeapon(GunClass, true);
+		}
+		else
+		{
+			UE_LOG(LogKochSimulator, Warning, TEXT("PoseTest: %s not found"), ClassPath);
+		}
+	}
 
 	const TCHAR* PoseTestKnifeClass = TEXT("/Game/KochSimulator/Combat/Items/BP_KochKnife.BP_KochKnife_C");
 	const TCHAR* PoseTestSprayClass = TEXT("/Game/KochSimulator/Combat/Items/BP_KochPepperSpray.BP_KochPepperSpray_C");
@@ -199,6 +219,9 @@ void UKochPoseTestSubsystem::EnterStage()
 	case EPoseStage::Spraying: Inventory->StartUse(); break;
 	case EPoseStage::GunThrow:
 	case EPoseStage::Throw:    Inventory->Throw(false); break;
+	case EPoseStage::Pistol:   PoseTestDrawGun(*Inventory, PoseTestPistolClass); break;
+	case EPoseStage::Shotgun:  PoseTestDrawGun(*Inventory, PoseTestShotgunClass); break;
+	case EPoseStage::Smg:      PoseTestDrawGun(*Inventory, PoseTestSmgClass); break;
 	default: break;
 	}
 }

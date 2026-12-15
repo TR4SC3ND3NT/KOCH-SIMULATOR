@@ -22,7 +22,11 @@ enum class EKochHandHold : uint8
 	/** The fist's grip frame (origin on the axis the fingers close around, X away from the palm, Z toward the index finger). */
 	Fist,
 	/** As on the rifle in the base pose; the goal frame is the rifle mesh (the pack's SKM_Weapon_Full component). */
-	Rifle
+	Rifle,
+	/** Any gun held like the pack's rifle: the goal frame is that gun's bore (X to the muzzle, Z up) placed where this
+	 *  hand's fist closes (pistol grip, handguard); the fist turns relative to the bore as on the pack's rifle and the
+	 *  trigger finger stays as authored. */
+	RifleGrip
 };
 
 /** One hand's goal: a frame relative to a scene component. */
@@ -65,6 +69,7 @@ struct FKochItemArmsProxy : public FAnimInstanceProxy
 
 	TObjectPtr<UAnimSequenceBase> BasePose = nullptr;
 	FTransform RifleOnHand = FTransform::Identity;
+	FTransform RifleBore = FTransform::Identity;
 	FSide Sides[2];             // 0 right, 1 left
 
 protected:
@@ -92,6 +97,7 @@ private:
 
 	FTransform HandInFist[2];
 	FTransform HandInRifle[2];
+	FQuat FistInBore[2] = { FQuat::Identity, FQuat::Identity };   // each fist's turn relative to the rifle's bore
 	bool bFistValid[2] = { false, false };
 	bool bRifleValid = false;
 	bool bMeasured = false;
@@ -111,8 +117,10 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Arms")
 	TObjectPtr<UAnimSequenceBase> BasePose;
 
-	/** The rifle relative to the right hand in BasePose (the pack's demo attachment). */
+	/** The rifle relative to the right hand in BasePose (the pack's demo attachment), and its bore frame (rear sight,
+	 *  X to the muzzle, Z up) in the rifle mesh's space. */
 	FTransform RifleOnHand = FTransform::Identity;
+	FTransform RifleBore = FTransform::Identity;
 
 	/** Where a free hand hangs, in the parent's (camera's) space (cm): low and to its side, out of view. */
 	UPROPERTY(EditDefaultsOnly, Category = "Koch|Arms")

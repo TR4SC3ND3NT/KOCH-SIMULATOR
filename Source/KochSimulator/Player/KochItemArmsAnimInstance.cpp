@@ -80,6 +80,7 @@ void UKochItemArmsAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	FKochItemArmsProxy& Proxy = GetProxyOnGameThread<FKochItemArmsProxy>();
 	Proxy.BasePose = BasePose;
 	Proxy.RifleOnHand = RifleOnHand;
+	Proxy.RifleBore = RifleBore;
 	const USkeletalMeshComponent* Mesh = GetSkelMeshComponent();
 	if (!Mesh)
 	{
@@ -155,7 +156,7 @@ bool FKochItemArmsProxy::Evaluate(FPoseContext& Output)
 		bMeasured = true;
 		MeasureFist(Pose, 0);
 		MeasureFist(Pose, 1);
-		MeasureRifle(Pose);
+		MeasureRifle(Pose);   // after the fists: it uses them
 	}
 
 	FTransform Targets[2];
@@ -200,6 +201,11 @@ bool FKochItemArmsProxy::HandFor(int32 Side, const FTransform& Goal, EKochHandHo
 		OutHand = HandInRifle[Side] * Goal;
 		return bRifleValid;
 	}
+	if (Hold == EKochHandHold::RifleGrip)
+	{
+		OutHand = HandInFist[Side] * FTransform(FistInBore[Side]) * Goal;
+		return bRifleValid && bFistValid[Side];
+	}
 	OutHand = HandInFist[Side] * Goal;
 	return bFistValid[Side];
 }
@@ -228,7 +234,8 @@ void FKochItemArmsProxy::SolveSide(FCSPose<FCompactPose>& Pose, int32 Side, cons
 	// rifle the elbow is the base pose's, on a fist the side's own hint
 	const FTransform RestTarget = S.bRestAsPose ? HandT : FTransform(HandT.GetRotation(), S.Rest);
 	const FVector RestElbow = S.bRestAsPose ? BaseElbow : S.RestPole;
-	const FVector GoalElbow = FMath::Lerp(S.GoalPole, BaseElbow, static_cast<double>(Target ? HoldWeight(S, EKochHandHold::Rifle) : 0.0f));
+	const float OnGun = Target ? HoldWeight(S, EKochHandHold::Rifle) + HoldWeight(S, EKochHandHold::RifleGrip) : 0.0f;
+	const FVector GoalElbow = FMath::Lerp(S.GoalPole, BaseElbow, static_cast<double>(FMath::Min(OnGun, 1.0f)));
 	const FTransform Goal = Alpha > 0.0f ? BlendHands(RestTarget, *Target, Alpha) : RestTarget;
 	const FVector Mid = (UpperT.GetLocation() + Goal.GetLocation()) * 0.5;
 	const int32 First = Out.Num();
@@ -308,6 +315,15 @@ void FKochItemArmsProxy::MeasureRifle(FCSPose<FCompactPose>& Pose)
 	HandInRifle[0] = Pose.GetComponentSpaceTransform(HandR).GetRelativeTransform(Rifle);
 	HandInRifle[1] = Pose.GetComponentSpaceTransform(HandL).GetRelativeTransform(Rifle);
 	bRifleValid = true;
+	// each fist's turn against the bore (Fist = HandInFist^-1 * Hand; Fist = FistInBore * Bore * Rifle), for other guns
+	for (int32 Side = 0; Side < 2; ++Side)
+	{
+		if (bFistValid[Side])
+		{
+			const FTransform FistInRifle = HandInFist[Side].Inverse() * HandInRifle[Side];
+			FistInBore[Side] = FistInRifle.GetRelativeTransform(RifleBore).GetRotation();
+		}
+	}
 }
 
 void FKochItemArmsProxy::MeasureFist(FCSPose<FCompactPose>& Pose, int32 Side)
