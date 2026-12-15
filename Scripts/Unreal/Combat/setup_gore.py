@@ -6,6 +6,7 @@
 #   NS_KochBloodSpray  droplet streaks along the shot (every hit, and the big one when a part comes off)
 #   NS_KochBloodBurst  dark red mist puff, 5-16 cm, see-through (the "boom" a hit makes)
 #   NS_KochBloodSpurt  a narrow jet from a stump, played a few times as the heart pumps
+#   FX/M_KochTracerSolid  the tracer streak (UKochGunFxSubsystem uses it when present)
 # Inputs: C:/Dev/KOCH-ASSETS/gore/models (Scripts/Blender/make_gore_meshes.py). Niagara systems come from the engine DirectionalBurst
 # template with module inputs written by UKochFXEditorLibrary (C++), using setup_kills.py's helpers (loaded without running it).
 # Run headless:  UnrealEditor-Cmd.exe KochSimulator.uproject -run=pythonscript -script="<repo>/Scripts/Unreal/Combat/setup_gore.py" -unattended -nosplash -nullrhi
@@ -156,6 +157,29 @@ def blood_fx():
     return out
 
 
+def tracer_material():
+    """Tracer streak: unlit and opaque (the weapons' additive M_KochTracer is never drawn here). Colour x the inverse of the
+    eye adaptation, so the streak is as bright on screen in daylight as at dusk."""
+    path = "/Game/KochSimulator/Combat/FX/M_KochTracerSolid"
+    if exists(path):
+        return L(path)
+    m = create_asset("M_KochTracerSolid", "/Game/KochSimulator/Combat/FX", unreal.Material, unreal.MaterialFactoryNew())
+    m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
+    color = expr(m, unreal.MaterialExpressionVectorParameter, -600, 0, parameter_name="Color", default_value=unreal.LinearColor(6.0, 2.6, 0.6, 1.0))
+    if hasattr(unreal, "MaterialExpressionEyeAdaptationInverse"):
+        inverse = expr(m, unreal.MaterialExpressionEyeAdaptationInverse, -600, 200)
+        lit = expr(m, unreal.MaterialExpressionMultiply, -300, 0)
+        link(color, "", lit, "A")
+        link(inverse, "", lit, "B")
+        unreal.MaterialEditingLibrary.connect_material_property(lit, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    else:
+        unreal.MaterialEditingLibrary.connect_material_property(color, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+        log("no EyeAdaptationInverse node: tracer brightness is fixed")
+    unreal.MaterialEditingLibrary.recompile_material(m)
+    save(m)
+    return m
+
+
 def blood_decals():
     """Blood on the ground and on bodies (setup_combat.py's MI_Decal_Blood*): dark maroon where thin, near black where it pools;
     the first colours read as red paint in daylight. The instances are LFS files: lock them first (git lfs lock)."""
@@ -188,6 +212,7 @@ def main():
     for i in range(1, 3):
         import_mesh(f"SM_Gore_Guts_{i:02d}", {"Guts": guts}, True)
     import_mesh("SM_Gore_Stump", {"Flesh": flesh, "Bone": bone}, False)
+    tracer_material()
     systems = blood_fx()
     log(f"done: {sorted(systems)}")
 

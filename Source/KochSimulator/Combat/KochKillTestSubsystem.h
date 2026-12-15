@@ -93,6 +93,8 @@ private:
 	float NextShotTime = 0.0f;
 	int32 NextScreenshot = 0;
 	int32 CorpseShots = 0;
+	/** s left for the hero to draw the AK before the first case. */
+	float DrawTimeLeft = 0.0f;
 	FCaseStats Stats;
 
 	/** At the moment of death (world space). */

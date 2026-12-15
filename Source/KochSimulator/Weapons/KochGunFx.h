@@ -13,6 +13,7 @@
 
 class UMaterialBillboardComponent;
 class UMaterialInstanceDynamic;
+class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
 
@@ -30,6 +31,9 @@ public:
 	void RegisterDefaults(const FKochGunEffects& Effects);
 	const FKochGunEffects* GetDefaults() const { return bHasDefaults ? &Defaults : nullptr; }
 
+	/** Tracers in flight now (tests). */
+	int32 GetNumActive() const { return ActiveTracers; }
+
 	//~Begin FTickableGameObject
 	virtual void Tick(float DeltaTime) override;
 	virtual bool IsTickable() const override { return ActiveTracers > 0; }
@@ -45,8 +49,13 @@ public:
 	 */
 	static constexpr float TracerVisualSpeed = 25000.0f;
 
-	/** Streak width grows with distance from the camera (cm per cm) so a far tracer stays about 1.5 px wide at 1080p. */
-	static constexpr float TracerWidthPerDistance = 0.0016f;
+	/**
+	 * Streak width: at least TracerMinWidth (cm), growing with distance from the camera (cm per cm) so a far tracer stays about
+	 * 3 px wide at 1080p. Thinner streaks (the data's 0.6 cm) were wiped out by temporal anti-aliasing and never seen.
+	 */
+	static constexpr float TracerMinWidth = 2.5f;
+	static constexpr float TracerWidthPerDistance = 0.003f;
+
 
 	/** Tracers stop at the first hit within this range (cm). */
 	static constexpr float MaxTracerRange = 15000.0f;
@@ -71,6 +80,13 @@ private:
 	};
 
 	UStaticMeshComponent* AcquireTracer(int32& OutIndex);
+
+	/** M_KochTracerSolid when the content has it, else the data's material. */
+	UMaterialInterface* GetStreakMaterial(UMaterialInterface* DataTracer);
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> SolidStreak;
+	bool bStreakLoaded = false;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AActor> PoolOwner;

@@ -10,6 +10,7 @@
 #include "GameFramework/PlayerController.h"
 #include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "Misc/PackageName.h"
 #include "TimerManager.h"
 
 namespace KochGunFx
@@ -70,11 +71,8 @@ UStaticMeshComponent* UKochGunFxSubsystem::AcquireTracer(int32& OutIndex)
 		Streak->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Streak->SetCastShadow(false);
 		Streak->SetGenerateOverlapEvents(false);
-		Streak->SetVisibility(false);
-		Streak->SetupAttachment(PoolOwner->GetRootComponent());
-		Streak->SetUsingAbsoluteLocation(true);
-		Streak->SetUsingAbsoluteRotation(true);
-		Streak->SetUsingAbsoluteScale(true);
+		// unattached, placed in world space every frame (as the gore gibs are); hidden with bHiddenInGame
+		Streak->SetHiddenInGame(true);
 		Streak->RegisterComponent();
 		OutIndex = Pool.Add(Streak);
 		States.AddDefaulted();
@@ -87,6 +85,21 @@ UStaticMeshComponent* UKochGunFxSubsystem::AcquireTracer(int32& OutIndex)
 		--ActiveTracers;
 	}
 	return Pool[OutIndex];
+}
+
+UMaterialInterface* UKochGunFxSubsystem::GetStreakMaterial(UMaterialInterface* DataTracer)
+{
+	// the data's additive tracer material is never drawn in this project; the solid unlit one (setup_gore.py) is. Loaded once.
+	if (!bStreakLoaded)
+	{
+		bStreakLoaded = true;
+		const FSoftObjectPath Path(TEXT("/Game/KochSimulator/Combat/FX/M_KochTracerSolid.M_KochTracerSolid"));
+		if (FPackageName::DoesPackageExist(Path.GetLongPackageName()))
+		{
+			SolidStreak = Cast<UMaterialInterface>(Path.TryLoad());
+		}
+	}
+	return SolidStreak ? SolidStreak.Get() : DataTracer;
 }
 
 void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVector& Start, const FVector& Direction, float Speed, const AActor* Shooter)
@@ -115,7 +128,7 @@ void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVec
 		return;
 	}
 	Streak->SetStaticMesh(Effects.TracerMesh);
-	Streak->SetMaterial(0, Effects.Tracer);
+	Streak->SetMaterial(0, GetStreakMaterial(Effects.Tracer));
 
 	FTracerState& State = States[Index];
 	State.Start = Start;
@@ -128,7 +141,7 @@ void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVec
 	State.bActive = true;
 	++ActiveTracers;
 	Streak->SetWorldRotation(FRotationMatrix::MakeFromZ(Unit).Rotator());
-	Streak->SetVisibility(false);
+	Streak->SetHiddenInGame(true);
 }
 
 void UKochGunFxSubsystem::Tick(float DeltaTime)
@@ -151,23 +164,25 @@ void UKochGunFxSubsystem::Tick(float DeltaTime)
 
 		// a real tracer is a dot smeared by the eye over one frame: the streak covers about half a frame's travel
 		const double Length = FMath::Max<double>(State.Length, State.Speed * DeltaTime * 0.5);
+		// the head stops where the round does; the tail keeps going until it gets there (clamped to the head, it never did,
+		// and every tracer stayed in flight)
 		const double Head = FMath::Min(State.Travelled, State.Distance);
-		const double Tail = FMath::Max(0.0, Head - Length);
+		const double Tail = FMath::Clamp(State.Travelled - Length, 0.0, State.Distance);
 		if (Tail >= State.Distance - 1.0 || !Streak)
 		{
 			State.bActive = false;
 			--ActiveTracers;
 			if (Streak)
 			{
-				Streak->SetVisibility(false);
+				Streak->SetHiddenInGame(true);
 			}
 			continue;
 		}
 		const FVector Middle = State.Start + State.Direction * ((Head + Tail) * 0.5);
-		const double Width = bHasCamera ? FMath::Max<double>(State.Width, FVector::Dist(Camera, Middle) * TracerWidthPerDistance) : State.Width;
+		const double Width = FMath::Max<double>(FMath::Max(State.Width, TracerMinWidth), bHasCamera ? FVector::Dist(Camera, Middle) * TracerWidthPerDistance : 0.0);
 		Streak->SetWorldLocation(Middle);
 		Streak->SetWorldScale3D(FVector(Width / 100.0, Width / 100.0, (Head - Tail) / 100.0));
-		Streak->SetVisibility(true);
+		Streak->SetHiddenInGame(false);
 	}
 }
 

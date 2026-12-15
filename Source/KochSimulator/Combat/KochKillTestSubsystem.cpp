@@ -9,6 +9,8 @@
 #include "Variant_Shooter/AI/ShooterNPC.h"
 #include "Variant_Shooter/ShooterCharacter.h"
 #include "ShooterWeapon.h"
+#include "Weapons/KochGunFx.h"
+#include "Weapons/KochInventoryComponent.h"
 #include "Weapons/KochWeaponData.h"
 #include "KochSimulator.h"
 #include "Components/CapsuleComponent.h"
@@ -54,6 +56,8 @@ namespace
 
 	constexpr float KillTestAutoStartDelay = 4.0f;  // s after the map starts (streaming, hero spawn)
 	constexpr float KillTestSettleTime = 1.2f;      // s after his spawn: on his feet, gun in hand
+	constexpr float KillTestTracerTime = 0.6f;      // s after the first guard's spawn: one tracer across the view
+	constexpr float KillTestDrawTime = 2.5f;        // s for the hero to take the AK out of the case before the first case
 	constexpr float KillTestShotInterval = 0.1f;    // s (600 rounds/min)
 	constexpr float KillTestFirstHitGap = 0.5f;     // s after the first round: its flinch plays out
 	constexpr float KillTestHitShot = 0.12f;        // s after the first round: screenshot of the flinch
@@ -179,7 +183,12 @@ void UKochKillTestSubsystem::Start()
 	CaseIndex = 0;
 	bRunning = true;
 	UE_LOG(LogKochSimulator, Display, TEXT("KillTest: started on %s, output %s"), *EnemyClass->GetName(), *Folder);
-	StartCase();
+	// the screenshots show what the player sees: hands on the AK
+	if (UKochInventoryComponent* Inventory = Character->GetInventory())
+	{
+		Inventory->SelectSlot(EKochItemSlot::Primary);
+	}
+	DrawTimeLeft = KillTestDrawTime;
 }
 
 void UKochKillTestSubsystem::StartCase()
@@ -441,6 +450,15 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 		Finish(TEXT("hero gone"));
 		return;
 	}
+	if (DrawTimeLeft > 0.0f)
+	{
+		DrawTimeLeft -= DeltaTime;
+		if (DrawTimeLeft <= 0.0f)
+		{
+			StartCase();
+		}
+		return;
+	}
 	AShooterNPC* Enemy = Target.Get();
 	if (!Enemy)
 	{
@@ -454,8 +472,26 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 	switch (Phase)
 	{
 	case EPhase::Settle:
+		// one slow tracer across the view, caught on its first frame (a screenshot stalls the next one): do tracers draw?
+		if (CaseIndex == 0 && NextScreenshot == 0 && PhaseTime >= KillTestTracerTime && Hero.IsValid())
+		{
+			UKochGunFxSubsystem* GunFx = GetWorld()->GetSubsystem<UKochGunFxSubsystem>();
+			if (GunFx && GunFx->GetDefaults())
+			{
+				const FRotator View = Hero->GetControlRotation();
+				const FVector Right = FRotationMatrix(View).GetUnitAxis(EAxis::Y);
+				GunFx->SpawnTracer(*GunFx->GetDefaults(), Hero->GetPawnViewLocation() + View.Vector() * 500.0f - Right * 250.0f, Right, 3000.0f, Enemy);
+			}
+			NextScreenshot = 1;
+		}
+		else if (NextScreenshot == 1 && PhaseTime >= KillTestTracerTime + 0.03f && !FScreenshotRequest::IsScreenshotRequested())
+		{
+			Screenshot(TEXT("tracer"), /*bShowUI*/ true);
+			NextScreenshot = 2;
+		}
 		if (PhaseTime >= KillTestSettleTime)
 		{
+			NextScreenshot = 0;
 			Phase = EPhase::Shooting;
 			PhaseTime = 0.0f;
 			NextShotTime = 0.0f;
