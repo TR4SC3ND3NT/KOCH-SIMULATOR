@@ -32,10 +32,15 @@ namespace
 
 	/** A head is pushed less than the body part the same round would move: a snap, not a whiplash. */
 	constexpr float HitReactHeadPushScale = 0.6f;
+	constexpr float HitReactLegPushScale = 1.6f;
 
 	const FName HitReactChestBone("spine_02");
 	const FName HitReactHeadBone("head");
 	const FName HitReactNeckBone("neck_01");
+	const FName HitReactKnees[] = { FName("calf_l"), FName("calf_r") };
+
+	/** Ticks a fresh ragdoll is held at its carried speed before the pushes: the first runs before any physics step. */
+	constexpr int32 HitReactSettleFrames = 3;
 
 	/** Exit trace length through a body (cm): wider than any torso. */
 	constexpr float HitReactExitTraceLength = 70.0f;
@@ -63,10 +68,6 @@ namespace
 			Decals, Pools, RecentFX, Simulating, Dying, Frozen, Dying, Voices);
 	}
 
-	int32 GKochRagdollDebug = 0;
-	FAutoConsoleVariableRef GKochRagdollDebugCVar(TEXT("koch.RagdollDebug"), GKochRagdollDebug,
-		TEXT("1: log body speeds when a ragdoll starts (kill physics tuning)."));
-
 	FAutoConsoleCommandWithWorld GKochCombatStatsCommand(
 		TEXT("koch.CombatStats"),
 		TEXT("Logs the live counts of the combat caps: decals, blood pools, Niagara starts, ragdolls, frozen corpses, dying men, voices."),
@@ -89,11 +90,13 @@ UKochHitReactionComponent::UKochHitReactionComponent()
 	FlinchDrive.PositionStrength = 1000.0f;
 	FlinchDrive.VelocityStrength = 100.0f;
 
-	DeathDrive.bIsLocalSimulation = false;
-	DeathDrive.OrientationStrength = 500.0f;
-	DeathDrive.AngularVelocityStrength = 50.0f;
-	DeathDrive.PositionStrength = 500.0f;
-	DeathDrive.VelocityStrength = 50.0f;
+	// joint space, orientation only: the limbs keep the death clip's shape while their strength fades, but nothing holds the body
+	// where the clip is (world-space position motors dragged it metres along the clip's own motion)
+	DeathDrive.bIsLocalSimulation = true;
+	DeathDrive.OrientationStrength = 600.0f;
+	DeathDrive.AngularVelocityStrength = 60.0f;
+	DeathDrive.PositionStrength = 0.0f;
+	DeathDrive.VelocityStrength = 0.0f;
 }
 
 void UKochHitReactionComponent::BeginPlay()
@@ -176,6 +179,7 @@ void UKochHitReactionComponent::PrepareRagdoll() const
 		if (Body && Body->IsValidBodyInstance())
 		{
 			Body->SetMaxDepenetrationVelocity(RagdollMaxDepenetration);
+			Body->SetMaxAngularVelocityInRadians(FMath::DegreesToRadians(RagdollMaxSpin), /*bAddToCurrent*/ false);
 			// hands, feet, toes, head: small and fast enough to pass through the floor in one frame
 			if (Body->GetBodyMass() < 4.0f)
 			{
@@ -190,6 +194,67 @@ void UKochHitReactionComponent::PushBody(FName Bone, const FVector& Direction, f
 	if (const FBodyInstance* Body = Mesh->GetBodyInstance(Bone); Body && Speed > 0.0f)
 	{
 		Mesh->AddImpulseAtLocation(Direction * (Speed * Body->GetBodyMass()), Location, Bone);
+	}
+}
+
+void UKochHitReactionComponent::ClampBodySpeeds() const
+{
+	const double Max = RagdollSettleMaxSpeed + CarriedVelocity.Size();
+	for (FBodyInstance* Body : Mesh->Bodies)
+	{
+		if (Body && Body->IsInstanceSimulatingPhysics())
+		{
+			const FVector Velocity = Body->GetUnrealWorldVelocity();
+			if (Velocity.SizeSquared() > Max * Max)
+			{
+				Body->SetLinearVelocity(Velocity.GetSafeNormal() * Max, /*bAddToCurrent*/ false);
+			}
+		}
+	}
+}
+
+void UKochHitReactionComponent::AddRagdollHit(const FKochDamageInfo& Info)
+{
+	if (!Mesh || SettleFrames <= 0 || Info.ShotDirection.IsNearlyZero() || PendingPushes.Num() >= PendingPushes.Max())
+	{
+		return;
+	}
+	const bool bOnHitBone = Mesh->GetBodyInstance(Info.BoneName) != nullptr;
+	FPendingPush& Push = PendingPushes.AddDefaulted_GetRef();
+	Push.Bone = bOnHitBone ? Info.BoneName : RagdollRootBone;
+	Push.Location = bOnHitBone ? Info.HitLocation : Mesh->GetSocketLocation(RagdollRootBone);
+	Push.Direction = Info.ShotDirection.GetSafeNormal();
+	Push.Gore = Info.GetGoreScale();
+	Push.bHead = Info.IsHeadshot();
+}
+
+void UKochHitReactionComponent::ApplyDeathPushes()
+{
+	// the whole body goes with the shot a little (all hits together, capped), each hit part more; speeds, so light parts are not thrown
+	FVector BodyPush = FVector::ZeroVector;
+	for (const FPendingPush& Push : PendingPushes)
+	{
+		BodyPush += Push.Direction * (DeathBodyPush * Push.Gore);
+	}
+	Mesh->SetAllPhysicsLinearVelocity(BodyPush.GetClampedToMaxSize(MaxDeathBodyPush), /*bAddToCurrent*/ true);
+	for (const FPendingPush& Push : PendingPushes)
+	{
+		PushBody(Push.Bone, Push.Direction, FMath::Min(DeathHitPush * Push.Gore, MaxDeathHitPush) * (Push.bHead ? HitReactHeadPushScale : 1.0f), Push.Location);
+	}
+	PendingPushes.Reset();
+
+	if (bBuckleKnees)
+	{
+		// dead weight: the pelvis drops, the knees go forward over the feet
+		PushBody(RagdollRootBone, FVector::DownVector, DeathKneeBuckle, Mesh->GetSocketLocation(RagdollRootBone));
+		const FVector Forward = GetOwner()->GetActorForwardVector();
+		for (const FName& Knee : HitReactKnees)
+		{
+			if (Mesh->GetBoneIndex(Knee) != INDEX_NONE)
+			{
+				PushBody(Knee, Forward, DeathKneeBuckle, Mesh->GetSocketLocation(Knee));
+			}
+		}
 	}
 }
 
@@ -273,12 +338,13 @@ FName UKochHitReactionComponent::FindFlinchRoot(EKochHitZone Zone, FName Bone) c
 	{
 		return HitReactNeckBone;
 	}
-	if (Zone == EKochHitZone::Arm)
+	if (Zone == EKochHitZone::Arm || Zone == EKochHitZone::Leg)
 	{
-		// only the hit arm swings: walk up to its upper arm
+		// only the hit limb swings: walk up to its upper arm or thigh
+		const TCHAR* Root = Zone == EKochHitZone::Arm ? TEXT("upperarm_") : TEXT("thigh_");
 		for (FName Current = Bone; !Current.IsNone(); Current = Mesh->GetParentBone(Current))
 		{
-			if (Current.ToString().StartsWith(TEXT("upperarm_")))
+			if (Current.ToString().StartsWith(Root))
 			{
 				return Current;
 			}
@@ -358,7 +424,7 @@ void UKochHitReactionComponent::PlayHitReaction(const FKochDamageInfo& Info)
 		}
 	}
 
-	if (!bHasBodies || Info.Zone == EKochHitZone::Leg || Info.ShotDirection.IsNearlyZero())
+	if (!bHasBodies || Info.ShotDirection.IsNearlyZero())
 	{
 		return;
 	}
@@ -380,7 +446,9 @@ void UKochHitReactionComponent::PlayHitReaction(const FKochDamageInfo& Info)
 	// a hit below the simulated chain (pelvis, spine_01) still rocks it
 	const bool bOnHitBone = Mesh->IsSimulatingPhysics(Info.BoneName);
 	const FName PushedBone = bOnHitBone ? Info.BoneName : Root;
-	const float Push = FMath::Min(Info.Damage * FlinchPushPerDamage, MaxFlinchPush) * (Info.Zone == EKochHitZone::Head ? HitReactHeadPushScale : 1.0f);
+	// a leg is planted: it needs a harder kick to show where it was hit
+	const float ZoneScale = Info.Zone == EKochHitZone::Head ? HitReactHeadPushScale : (Info.Zone == EKochHitZone::Leg ? HitReactLegPushScale : 1.0f);
+	const float Push = FMath::Min(Info.Damage * FlinchPushPerDamage, MaxFlinchPush) * ZoneScale;
 	PushBody(PushedBone, Info.ShotDirection, Push, bOnHitBone ? Info.HitLocation : Mesh->GetSocketLocation(PushedBone));
 
 	State = EState::FlinchHold;
@@ -424,9 +492,12 @@ void UKochHitReactionComponent::StartDeath(const FKochDamageInfo& Info)
 
 	const bool bTakedown = Info.DamageType && Info.DamageType->IsChildOf(UKochTakedownDamageType::StaticClass());
 	// a man already down has no tone to fade: finishing him is always instant
-	const bool bInstant = (Info.IsHeadshot() && !bTakedown) || bWasDowned;
-	HoldTime = bTakedown ? TakedownHoldTime : DeathHoldTime;
-	LimpTime = bTakedown ? TakedownLimpTime : DeathLimpTime;
+	const bool bInstant = bWasDowned;
+	// a headshot switches him off: no hold, the death pose only shapes the first instant of the fold (a body with no tone at
+	// all stood on its straight legs for most of a second)
+	const bool bSwitchedOff = Info.IsHeadshot() && !bTakedown;
+	HoldTime = bTakedown ? TakedownHoldTime : (bSwitchedOff ? 0.0f : DeathHoldTime);
+	LimpTime = bTakedown ? TakedownLimpTime : (bSwitchedOff ? HeadshotLimpTime : DeathLimpTime);
 	StartTone = 1.0f;
 	EndTone = 0.0f;
 	BeginRagdoll(Info, bInstant, bTakedown);
@@ -557,31 +628,18 @@ void UKochHitReactionComponent::BeginRagdoll(const FKochDamageInfo& Info, bool b
 	Mesh->SetSimulatePhysics(true);
 	Mesh->SetPhysicsBlendWeight(1.0f);
 	Mesh->WakeAllRigidBodies();
-	if (GKochRagdollDebug)
+	// the body goes on with what the man was doing, not with what its kinematic bodies picked up from the animation
+	Mesh->SetAllPhysicsLinearVelocity(CarriedVelocity, /*bAddToCurrent*/ false);
+	Mesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector, /*bAddToCurrent*/ false);
+	SettleFrames = HitReactSettleFrames;
+	SettleTimeLeft = RagdollSettleTime;
+	SetComponentTickEnabled(true);
+	// the pushes wait for the joints to settle (ApplyDeathPushes), else the snap-back burst carries them off in random directions
+	PendingPushes.Reset();
+	bBuckleKnees = !bTakedown;
+	if (!bTakedown)
 	{
-		float Fastest = 0.0f;
-		FName FastBone;
-		for (const FBodyInstance* Body : Mesh->Bodies)
-		{
-			if (Body && Body->IsValidBodyInstance() && Body->GetUnrealWorldVelocity().Size() > Fastest)
-			{
-				Fastest = static_cast<float>(Body->GetUnrealWorldVelocity().Size());
-				FastBone = Mesh->GetBoneName(Body->InstanceBoneIndex);
-			}
-		}
-		UE_LOG(LogKochSimulator, Display, TEXT("koch.RagdollDebug %s: ragdoll on, fastest body %s %.0f cm/s before the push, instant %d"),
-			*GetOwner()->GetName(), *FastBone.ToString(), Fastest, bInstant ? 1 : 0);
-	}
-
-	if (!bTakedown && !Info.ShotDirection.IsNearlyZero())
-	{
-		// the whole body goes with the shot a little, the hit part more; speeds, so light parts are not thrown
-		const float Gore = Info.GetGoreScale();
-		Mesh->SetAllPhysicsLinearVelocity(Info.ShotDirection * (DeathBodyPush * Gore), /*bAddToCurrent*/ true);
-		const bool bOnHitBone = Mesh->IsSimulatingPhysics(Info.BoneName);
-		const FName PushedBone = bOnHitBone ? Info.BoneName : RagdollRootBone;
-		const float Push = FMath::Min(DeathHitPush * Gore, MaxDeathHitPush) * (Info.IsHeadshot() ? HitReactHeadPushScale : 1.0f);
-		PushBody(PushedBone, Info.ShotDirection, Push, bOnHitBone ? Info.HitLocation : Mesh->GetSocketLocation(PushedBone));
+		AddRagdollHit(Info);
 	}
 }
 
@@ -640,6 +698,21 @@ void UKochHitReactionComponent::Cough()
 void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	if (SettleFrames > 0)
+	{
+		Mesh->SetAllPhysicsLinearVelocity(CarriedVelocity, /*bAddToCurrent*/ false);
+		Mesh->SetAllPhysicsAngularVelocityInDegrees(FVector::ZeroVector, /*bAddToCurrent*/ false);
+		if (--SettleFrames == 0)
+		{
+			ApplyDeathPushes();
+		}
+	}
+	else if (SettleTimeLeft > 0.0f)
+	{
+		ClampBodySpeeds();
+		SettleTimeLeft -= DeltaTime;
+	}
 
 	if (State != EState::Idle && State != EState::Dead)
 	{
@@ -702,7 +775,10 @@ void UKochHitReactionComponent::TickComponent(float DeltaTime, ELevelTick TickTy
 		break;
 
 	default:
-		SetComponentTickEnabled(false);
+		if (SettleTimeLeft <= 0.0f)
+		{
+			SetComponentTickEnabled(false);
+		}
 		break;
 	}
 }

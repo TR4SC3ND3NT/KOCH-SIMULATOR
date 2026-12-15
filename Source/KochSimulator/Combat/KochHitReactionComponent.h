@@ -125,6 +125,15 @@ public:
 	/** The last of his strength fades over FadeTime (s); then a plain ragdoll, the blood pool, and the corpse may freeze. */
 	void GoLimp(float FadeTime);
 
+	/** The owner's movement at the moment of death (cm/s), set before StartDeath: a man shot while running falls on. */
+	void SetCarriedVelocity(const FVector& Velocity) { CarriedVelocity = Velocity; }
+
+	/**
+	 * A hit on the dead body. While the ragdoll is still settling (its first frames) the hit's push is queued and applied with
+	 * the death push (the rest of a shotgun's pellets); later the bullet's own impulse moves the body and this does nothing.
+	 */
+	void AddRagdollHit(const FKochDamageInfo& Info);
+
 	/** Ends a flinch at once (no simulated chain left): a takedown is about to move the body. */
 	void CancelFlinch();
 
@@ -153,7 +162,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Reactions")
 	TSoftObjectPtr<UKochHitReactionSet> ReactionSet;
 
-	/** Root of the simulated chain for torso and head hits. Legs stay animated: simulated legs under a moving capsule look broken. */
+	/** Root of the simulated chain for torso and head hits (arm and leg hits simulate only that limb, from its upper bone). */
 	UPROPERTY(EditAnywhere, Category="Flinch")
 	FName FlinchRootBone = FName("spine_02");
 
@@ -206,13 +215,39 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
 	float MaxDeathHitPush = 350.0f;
 
+	/** Cap on the whole-body push of all hits landing as he dies (a shotgun's pellets add up), cm/s. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float MaxDeathBodyPush = 300.0f;
+
+	/**
+	 * The legs give at death (cm/s): the pelvis drops and the knees go forward, so he folds at once instead of standing on
+	 * straight legs until he topples.
+	 */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float DeathKneeBuckle = 120.0f;
+
 	/** Joint friction of a dead body (damping of the joints' relative spin, 1/s): limbs swing and settle instead of flailing. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
-	float RagdollJointFriction = 3.0f;
+	float RagdollJointFriction = 1.0f;
 
 	/** Fastest a body may be pushed out of the floor, a gun or another body it overlaps (cm/s). Unlimited, feet were launched. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
 	float RagdollMaxDepenetration = 120.0f;
+
+	/**
+	 * Seconds after a ragdoll starts during which no body may move faster than RagdollSettleMaxSpeed (plus the carried speed).
+	 * The animated pose bends some joints past the physics asset's limits; the first solver steps snap them back, and that
+	 * correction used to leave as 5-30 m/s on a neck or a toe.
+	 */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
+	float RagdollSettleTime = 0.15f;
+
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="cm/s"))
+	float RagdollSettleMaxSpeed = 450.0f;
+
+	/** Fastest any ragdoll body may spin (degrees/s): a limb swings, it does not propeller. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0))
+	float RagdollMaxSpin = 1500.0f;
 
 	/** Seconds the motors stay at full strength (the death clip reads), then they fade over DeathLimpTime. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
@@ -220,6 +255,10 @@ protected:
 
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0.01, Units="s"))
 	float DeathLimpTime = 0.35f;
+
+	/** Headshot: no hold, the motors fade over this (s); he folds where he stands. */
+	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0.01, Units="s"))
+	float HeadshotLimpTime = 0.25f;
 
 	/** Takedown: the victim is held in the death pose longer before slumping. */
 	UPROPERTY(EditAnywhere, Category="Death", meta=(ClampMin=0, Units="s"))
@@ -270,6 +309,22 @@ private:
 	/** Changes Bone's speed by Speed (cm/s) along Direction, applied at Location (off-centre hits also turn it). */
 	void PushBody(FName Bone, const FVector& Direction, float Speed, const FVector& Location) const;
 
+	/** RagdollSettleTime: slows any body faster than the settle cap down to it. */
+	void ClampBodySpeeds() const;
+
+	/** After the first settle frames: the death push, the queued hits and the knee buckle. */
+	void ApplyDeathPushes();
+
+	/** One push waiting for the ragdoll to settle. */
+	struct FPendingPush
+	{
+		FName Bone;
+		FVector Location;
+		FVector Direction;
+		float Gore = 1.0f;
+		bool bHead = false;
+	};
+
 	/** Montage for this side; empty side falls back to Front. */
 	UAnimMontage* PickFlinch(EKochHitSide Side, bool bHeavy) const;
 
@@ -313,6 +368,19 @@ private:
 
 	/** Bone the pool spreads from (the head for headshots, else the chest). */
 	FName PoolBone;
+
+	FVector CarriedVelocity = FVector::ZeroVector;
+
+	/** Seconds of RagdollSettleTime left. */
+	float SettleTimeLeft = 0.0f;
+
+	/** Ticks left in which every body is reset to CarriedVelocity (the joints snap back from the animated pose meanwhile). */
+	int32 SettleFrames = 0;
+
+	TArray<FPendingPush, TInlineAllocator<12>> PendingPushes;
+
+	/** The pending pushes include the knee buckle (not for takedowns: the victim is held). */
+	bool bBuckleKnees = false;
 
 	bool bHasBodies = false;
 

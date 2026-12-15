@@ -214,7 +214,8 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 			FinishOff(HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator));
 			return Damage;
 		}
-		// the bullet already pushed the body; a frozen corpse must show it
+		// the bullet already pushed the body (or, while it settles, the hit is queued with the death push); a frozen corpse must show it
+		HitReactionComponent->AddRagdollHit(HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator));
 		if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
 		{
 			Corpses->WakeCorpse(this);
@@ -619,7 +620,8 @@ void AShooterNPC::Die(bool bSlowly)
 	// disable capsule collision
 	GetCapsuleComponent()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-	// stop movement for good: a capsule without collision would otherwise fall out of the world and take the body with it
+	// the body falls on with his last step; then movement stops for good (a capsule without collision would fall out of the world)
+	HitReactionComponent->SetCarriedVelocity(GetVelocity());
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->StopActiveMovement();
 	GetCharacterMovement()->DisableMovement();

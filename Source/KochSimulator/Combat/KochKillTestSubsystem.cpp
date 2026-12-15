@@ -46,11 +46,14 @@ namespace
 		{ TEXT("chest"),   TEXT("spine_03"), KillTestRifle,   500.0f, 8 },
 		{ TEXT("stomach"), TEXT("spine_01"), KillTestRifle,   500.0f, 8 },
 		{ TEXT("shotgun"), TEXT("spine_03"), KillTestShotgun, 250.0f, 3 },
+		{ TEXT("leg"),     TEXT("calf_r"),   KillTestRifle,   500.0f, 12 },
 	};
 
 	constexpr float KillTestAutoStartDelay = 4.0f;  // s after the map starts (streaming, hero spawn)
 	constexpr float KillTestSettleTime = 1.2f;      // s after his spawn: on his feet, gun in hand
 	constexpr float KillTestShotInterval = 0.1f;    // s (600 rounds/min)
+	constexpr float KillTestFirstHitGap = 0.5f;     // s after the first round: its flinch plays out
+	constexpr float KillTestHitShot = 0.12f;        // s after the first round: screenshot of the flinch
 	constexpr float KillTestWatchTime = 4.0f;       // s watched after death
 	constexpr float KillTestLateTime = 2.0f;        // s after death: a body still fast after this twitches
 	constexpr float KillTestCorpseWatchTime = 1.5f; // s after the first corpse shot
@@ -161,10 +164,6 @@ void UKochKillTestSubsystem::Start()
 	if (IConsoleVariable* God = IConsoleManager::Get().FindConsoleVariable(TEXT("koch.God")))
 	{
 		God->Set(1, ECVF_SetByCode);
-	}
-	if (IConsoleVariable* Debug = IConsoleManager::Get().FindConsoleVariable(TEXT("koch.RagdollDebug")))
-	{
-		Debug->Set(1, ECVF_SetByCode);
 	}
 	if (IConsoleVariable* Blur = IConsoleManager::Get().FindConsoleVariable(TEXT("r.MotionBlurQuality")))
 	{
@@ -304,7 +303,7 @@ void UKochKillTestSubsystem::OnDied()
 		*GetNameSafe(Gun), Gun ? *Gun->GetCollisionProfileName().ToString() : TEXT("-"), Gun && Gun->IsSimulatingPhysics() ? 1 : 0);
 	Phase = EPhase::Watch;
 	PhaseTime = 0.0f;
-	NextScreenshot = 0;
+	NextScreenshot = 0; // also after a "hit" shot (-1)
 	if (CaseIndex == 0)
 	{
 		LogRagdoll(*Body);
@@ -406,7 +405,7 @@ void UKochKillTestSubsystem::Measure()
 		{
 			Stats.GunMaxSpeed = FMath::Max(Stats.GunMaxSpeed, static_cast<float>(Gun->GetPhysicsLinearVelocity().Size()));
 		}
-		Stats.GunTravel = FMath::Max(Stats.GunTravel, static_cast<float>(FVector::Dist(Gun->GetComponentLocation(), DeathGun)));
+		Stats.GunTravel = FMath::Max(Stats.GunTravel, static_cast<float>(FVector::Dist2D(Gun->GetComponentLocation(), DeathGun)));
 		Stats.GunEndHeight = static_cast<float>(Gun->GetComponentLocation().Z - Floor);
 	}
 }
@@ -464,6 +463,12 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 			OnDied();
 			break;
 		}
+		// the first hit's reaction (a flinch where it went in), before the next round
+		if (Stats.Shots == 1 && NextScreenshot == 0 && PhaseTime >= KillTestHitShot && !FScreenshotRequest::IsScreenshotRequested())
+		{
+			Screenshot(TEXT("hit"));
+			NextScreenshot = -1;
+		}
 		if (PhaseTime >= NextShotTime)
 		{
 			if (Stats.Shots >= Case.MaxShots || !CaseWeapon)
@@ -474,7 +479,7 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 			}
 			Shoot(Case.Bone, *CaseWeapon);
 			++Stats.Shots;
-			NextShotTime += KillTestShotInterval;
+			NextShotTime += Stats.Shots == 1 ? KillTestFirstHitGap : KillTestShotInterval;
 		}
 		break;
 
@@ -501,9 +506,13 @@ void UKochKillTestSubsystem::Tick(float DeltaTime)
 			++CorpseShots;
 		}
 		Measure();
+		if (NextScreenshot == UE_ARRAY_COUNT(KillTestScreenshots) && PhaseTime >= KillTestCorpseWatchTime - 0.3f && !FScreenshotRequest::IsScreenshotRequested())
+		{
+			Screenshot(TEXT("t999_corpse"));
+			++NextScreenshot;
+		}
 		if (PhaseTime >= KillTestCorpseWatchTime)
 		{
-			Screenshot(TEXT("corpse"));
 			EndCase();
 		}
 		break;
