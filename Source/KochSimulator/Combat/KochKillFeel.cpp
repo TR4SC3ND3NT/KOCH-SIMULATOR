@@ -60,7 +60,13 @@ void UKochKillFeelSubsystem::OnKill(const AActor* Victim, const FKochDamageInfo&
 		}
 	}
 
+	// a headshot kill is worth a beat of slow motion; otherwise (or while the beat cools down) the short freeze
 	const double Now = FPlatformTime::Seconds();
+	if (Info.IsHeadshot() && bByPlayer && !bFrozen && Now >= NextBeatTime)
+	{
+		PlayBeat(Info);
+		return;
+	}
 	if (!bByPlayer || bFrozen || Now < NextFreezeTime)
 	{
 		return;
@@ -88,6 +94,32 @@ void UKochKillFeelSubsystem::EndFreeze()
 		World->GetTimerManager().ClearTimer(FreezeTimer);
 		UGameplayStatics::SetGlobalTimeDilation(World, SavedDilation);
 	}
+}
+
+void UKochKillFeelSubsystem::PlayBeat(const FKochDamageInfo& Info)
+{
+	UWorld* World = GetWorld();
+	const double Now = FPlatformTime::Seconds();
+	if (!World || !Info.Instigator || !Info.Instigator->IsLocalPlayerController() || Now < NextBeatTime)
+	{
+		return;
+	}
+	// a freeze in progress hands over to the beat; someone else's slow motion is left alone
+	const float Current = UGameplayStatics::GetGlobalTimeDilation(World);
+	if (!bFrozen)
+	{
+		if (Current < 0.5f)
+		{
+			return;
+		}
+		SavedDilation = Current;
+	}
+	bFrozen = true;
+	NextBeatTime = Now + BeatGap;
+	NextFreezeTime = Now + BeatSeconds + FreezeGap;
+	UGameplayStatics::SetGlobalTimeDilation(World, BeatDilation);
+	// timers run on dilated time
+	World->GetTimerManager().SetTimer(FreezeTimer, this, &UKochKillFeelSubsystem::EndFreeze, BeatSeconds * BeatDilation, false);
 }
 
 void UKochKillFeelSubsystem::PlayBodyFall(const FVector& Location) const

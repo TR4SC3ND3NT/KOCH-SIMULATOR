@@ -2,6 +2,7 @@
 
 #include "Combat/KochHitReactionComponent.h"
 #include "Combat/KochDamageTypes.h"
+#include "Combat/KochGore.h"
 #include "Combat/KochImpactEffects.h"
 #include "Combat/KochKillFeel.h"
 #include "Combat/KochVoice.h"
@@ -382,6 +383,20 @@ void UKochHitReactionComponent::PlayWoundEffects(const FKochDamageInfo& Info) co
 		{
 			Impacts->SpawnWound(*Reactions->BloodEffects, Mesh, Exit.BoneName, Exit.ImpactPoint, Exit.ImpactNormal, 1.4f * Gore);
 			MistFrom = Exit.ImpactPoint;
+		}
+	}
+
+	// what the player reads from across the street: a dark puff blown back out of the entry, droplet streaks leaving the exit
+	if (const UKochGoreSubsystem* GoreFx = GetWorld()->GetSubsystem<UKochGoreSubsystem>(); GoreFx && GoreFx->IsReady())
+	{
+		Impacts->SpawnFX(GoreFx->BloodBurst, Info.HitLocation, (FVector::UpVector * 0.3 - Info.ShotDirection).Rotation());
+		if (!bMelee)
+		{
+			Impacts->SpawnFX(GoreFx->BloodSpray, MistFrom, Along);
+		}
+		if (Info.IsHeadshot() || Gore >= 1.2f)
+		{
+			Impacts->SpawnFX(GoreFx->BloodSpray, MistFrom, FMath::VRandCone(Info.ShotDirection, FMath::DegreesToRadians(25.0f)).Rotation());
 		}
 	}
 

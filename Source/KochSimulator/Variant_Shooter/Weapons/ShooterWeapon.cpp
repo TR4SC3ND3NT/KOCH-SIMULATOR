@@ -577,7 +577,7 @@ void AShooterWeapon::FireProjectile(const FVector& TargetLocation)
 	if (const FKochGunEffects* Effects = GetEffects())
 	{
 		MuzzleFx->OnShot(*Effects, MuzzleFlashTime);
-		const int32 Every = WeaponData ? Effects->TracerEvery : TracerEveryWithoutData;
+		const int32 Every = WeaponData ? (Effects->TracerEvery > 0 ? FMath::Min(Effects->TracerEvery, PlayerTracerEvery) : PlayerTracerEvery) : TracerEveryWithoutData;
 		if (Every > 0 && ShotCounter % Every == 0 && !ShotDirection.IsNearlyZero())
 		{
 			if (UKochGunFxSubsystem* Fx = GetWorld()->GetSubsystem<UKochGunFxSubsystem>())

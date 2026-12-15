@@ -15,6 +15,7 @@
 #include "BrainComponent.h"
 #include "Combat/KochDamageTypes.h"
 #include "Combat/KochDyingComponent.h"
+#include "Combat/KochGore.h"
 #include "Combat/KochHealthComponent.h"
 #include "Combat/KochHitReactionComponent.h"
 #include "Combat/KochKillFeel.h"
@@ -60,6 +61,7 @@ AShooterNPC::AShooterNPC()
 	HitReactionComponent = CreateDefaultSubobject<UKochHitReactionComponent>(TEXT("Hit Reaction"));
 	StatusComponent = CreateDefaultSubobject<UKochStatusComponent>(TEXT("Status"));
 	DyingComponent = CreateDefaultSubobject<UKochDyingComponent>(TEXT("Dying"));
+	GoreComponent = CreateDefaultSubobject<UKochGoreComponent>(TEXT("Gore"));
 	VoiceSetAsset = TSoftObjectPtr<UKochVoiceSet>(FSoftObjectPath(TEXT("/Game/KochSimulator/Combat/DA_KochVoice_Default.DA_KochVoice_Default")));
 
 	// the knee buckle is a crouch
@@ -207,20 +209,42 @@ void AShooterNPC::SpeakDeath(const FKochDamageInfo& Info) const
 
 float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
+	// shooter to hit point: close shots bleed and tear more
+	auto MeasureDistance = [EventInstigator](FKochDamageInfo& Hit)
+	{
+		if (const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr)
+		{
+			Hit.ShotDistance = static_cast<float>(FVector::Dist(Shooter->GetActorLocation(), Hit.HitLocation));
+		}
+	};
+
 	if (bIsDead)
 	{
-		if (DyingComponent->IsDying() && Damage > 0.0f)
+		if (Damage <= 0.0f)
 		{
-			FinishOff(HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator));
-			return Damage;
+			return 0.0f;
 		}
-		// the bullet already pushed the body (or, while it settles, the hit is queued with the death push); a frozen corpse must show it
-		HitReactionComponent->AddRagdollHit(HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator));
-		if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
+		FKochDamageInfo Hit = HealthComponent->DescribeHit(Damage, DamageEvent, EventInstigator);
+		MeasureDistance(Hit);
+		const EKochGorePart Severed = GoreComponent->AddHit(Hit);
+		const bool bFinished = DyingComponent->IsDying();
+		if (bFinished)
 		{
-			Corpses->WakeCorpse(this);
+			FinishOff(Hit);
 		}
-		return 0.0f;
+		else
+		{
+			// a body still bleeds when shot; the bullet already pushed it (or, while it settles, the hit is queued with the death
+			// push); a frozen corpse must show it
+			HitReactionComponent->PlayWoundEffects(Hit);
+			HitReactionComponent->AddRagdollHit(Hit);
+			if (UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>())
+			{
+				Corpses->WakeCorpse(this);
+			}
+		}
+		GoreComponent->Sever(Severed, Hit);
+		return bFinished ? Damage : 0.0f;
 	}
 
 	FKochDamageInfo Info;
@@ -230,14 +254,15 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 		return 0.0f;
 	}
 	CurrentHP = HealthComponent->GetHealth();
-	if (const APawn* Shooter = EventInstigator ? EventInstigator->GetPawn() : nullptr)
-	{
-		Info.ShotDistance = static_cast<float>(FVector::Dist(Shooter->GetActorLocation(), Info.HitLocation));
-	}
+	MeasureDistance(Info);
 	HitReactionComponent->PlayWoundEffects(Info);
 
-	if (Info.bKilled)
+	// a part that comes off ends the fight whatever health is left: a lost arm or shin leaves him bleeding out on the floor,
+	// a head, a thigh or an open belly kills at once
+	const EKochGorePart Severed = GoreComponent->AddHit(Info);
+	if (Info.bKilled || Severed != EKochGorePart::None)
 	{
+		Info.bKilled = true;
 		KillingHit = Info;
 		UKochKillFeedSubsystem::ReportDeath(this, EventInstigator, DamageCauser, Info.IsHeadshot());
 		if (UKochKillFeelSubsystem* KillFeel = GetWorld()->GetSubsystem<UKochKillFeelSubsystem>())
@@ -247,12 +272,17 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 
 		// some lethal hits leave him dying on the floor for a few seconds (capped world-wide)
 		const UKochCorpseSubsystem* Corpses = GetWorld()->GetSubsystem<UKochCorpseSubsystem>();
-		Die(Corpses && Corpses->CanStartDying() && DyingComponent->ShouldDieSlowly(Info));
+		const bool bLimb = Severed != EKochGorePart::None && Severed != EKochGorePart::Head && Severed != EKochGorePart::Belly
+			&& Severed != EKochGorePart::ThighL && Severed != EKochGorePart::ThighR;
+		const bool bCanDie = Corpses && Corpses->CanStartDying();
+		Die(bCanDie && (Severed == EKochGorePart::None ? DyingComponent->ShouldDieSlowly(Info) : bLimb));
 	}
 	else
 	{
 		ReactToHit(Info);
 	}
+	// after the death reaction: the body is a ragdoll by now
+	GoreComponent->Sever(Severed, Info);
 
 	return Applied;
 }
@@ -314,7 +344,7 @@ void AShooterNPC::EndKneeBuckle()
 	bKneeBuckled = false;
 }
 
-void AShooterNPC::DropWeapon(const FVector& Push, bool bAutoPickUp)
+void AShooterNPC::DropWeapon(const FVector& Push, bool bAutoPickUp, float Speed)
 {
 	USkeletalMeshComponent* Gun = Weapon ? Weapon->GetThirdPersonMesh() : nullptr;
 	if (!Gun || bGunDropped)
@@ -323,7 +353,7 @@ void AShooterNPC::DropWeapon(const FVector& Push, bool bAutoPickUp)
 	}
 
 	// out of the hand along the shot, tumbling a little
-	ReleaseGunMesh(*Gun, (Push.GetSafeNormal2D() + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * 220.0f);
+	ReleaseGunMesh(*Gun, (Push.GetSafeNormal2D() + FVector(0.0, 0.0, 0.4)).GetSafeNormal() * Speed);
 
 	StatusComponent->SetDisarmed(Weapon);
 	PickupTries = 0;
@@ -630,7 +660,8 @@ void AShooterNPC::Die(bool bSlowly)
 	if (bSlowly)
 	{
 		// he goes down screaming and bleeds out on the floor
-		DropWeapon(KillingHit.ShotDirection, false);
+		// it falls from his hands as he goes down
+		DropWeapon(KillingHit.ShotDirection, false, 60.0f);
 		HitReactionComponent->StartDyingFall(KillingHit);
 		const APawn* Killer = KillingHit.Instigator ? KillingHit.Instigator->GetPawn() : nullptr;
 		DyingComponent->StartDying(KillingHit, Killer);

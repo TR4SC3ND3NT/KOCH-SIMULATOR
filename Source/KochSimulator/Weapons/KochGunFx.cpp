@@ -7,6 +7,8 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/PlayerController.h"
+#include "Camera/PlayerCameraManager.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "TimerManager.h"
 
@@ -120,7 +122,7 @@ void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVec
 	State.Direction = Unit;
 	State.Travelled = 0.0;
 	State.Distance = Distance;
-	State.Speed = Speed;
+	State.Speed = FMath::Min(Speed, TracerVisualSpeed);
 	State.Length = Effects.TracerLength;
 	State.Width = Effects.TracerWidth;
 	State.bActive = true;
@@ -132,6 +134,10 @@ void UKochGunFxSubsystem::SpawnTracer(const FKochGunEffects& Effects, const FVec
 void UKochGunFxSubsystem::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+
+	const APlayerController* Player = GetWorld()->GetFirstPlayerController();
+	const bool bHasCamera = Player && Player->PlayerCameraManager;
+	const FVector Camera = bHasCamera ? Player->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
 
 	for (int32 Index = 0; Index < States.Num(); ++Index)
 	{
@@ -157,8 +163,10 @@ void UKochGunFxSubsystem::Tick(float DeltaTime)
 			}
 			continue;
 		}
-		Streak->SetWorldLocation(State.Start + State.Direction * ((Head + Tail) * 0.5));
-		Streak->SetWorldScale3D(FVector(State.Width / 100.0, State.Width / 100.0, (Head - Tail) / 100.0));
+		const FVector Middle = State.Start + State.Direction * ((Head + Tail) * 0.5);
+		const double Width = bHasCamera ? FMath::Max<double>(State.Width, FVector::Dist(Camera, Middle) * TracerWidthPerDistance) : State.Width;
+		Streak->SetWorldLocation(Middle);
+		Streak->SetWorldScale3D(FVector(Width / 100.0, Width / 100.0, (Head - Tail) / 100.0));
 		Streak->SetVisibility(true);
 	}
 }

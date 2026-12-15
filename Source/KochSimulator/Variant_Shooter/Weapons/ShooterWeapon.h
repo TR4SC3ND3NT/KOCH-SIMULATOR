@@ -65,9 +65,15 @@ protected:
 	UPROPERTY(EditAnywhere, Category="Ammo", meta=(ClampMin=0, Units="cm/s"))
 	float ProjectileSpeed = 25000.0f;
 
-	/** Guns without data (enemies): every n-th round draws a tracer with the shared effects (0: never). */
+	/**
+	 * Every n-th round draws a tracer (0: never): enemy guns (no weapon data) use this, so the player sees where fire comes
+	 * from; the player's guns use their data's TracerEvery, at most PlayerTracerEvery.
+	 */
 	UPROPERTY(EditAnywhere, Category="Effects", meta=(ClampMin=0))
-	int32 TracerEveryWithoutData = 3;
+	int32 TracerEveryWithoutData = 1;
+
+	/** The player's own rounds: at least every n-th one draws a tracer, so he sees where his fire goes. */
+	static constexpr int32 PlayerTracerEvery = 2;
 
 	/** Rounds since the trigger went down (smoke after a burst) and since spawn (tracer cadence). */
 	int32 ShotsInBurst = 0;

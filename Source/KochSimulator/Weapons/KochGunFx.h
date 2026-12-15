@@ -37,7 +37,16 @@ public:
 	//~End FTickableGameObject
 
 	/** Tracers in flight at most; a new one beyond this reuses the oldest. */
-	static constexpr int32 MaxTracers = 24;
+	static constexpr int32 MaxTracers = 48;
+
+	/**
+	 * Fastest a tracer is drawn (cm/s). A 715 m/s round crosses 20 m in under two frames and is never seen; on camera real
+	 * tracers read as slower, longer streaks. Only the streak is slowed: the round itself hits at its real speed.
+	 */
+	static constexpr float TracerVisualSpeed = 25000.0f;
+
+	/** Streak width grows with distance from the camera (cm per cm) so a far tracer stays about 1.5 px wide at 1080p. */
+	static constexpr float TracerWidthPerDistance = 0.0016f;
 
 	/** Tracers stop at the first hit within this range (cm). */
 	static constexpr float MaxTracerRange = 15000.0f;

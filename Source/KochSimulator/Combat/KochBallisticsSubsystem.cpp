@@ -192,14 +192,24 @@ bool UKochBallisticsSubsystem::HandleImpact(FKochBullet& Bullet, const FHitResul
 
 	if (HitComponent && HitComponent->IsSimulatingPhysics(Hit.BoneName))
 	{
-		// mass-aware: one round changes a body's speed by at most MaxBulletPush; a man's body takes a share (he is not a crate)
+		// mass-aware: one round changes a ragdoll part's speed by at most MaxRagdollBulletPush (a man is not a crate; his joints
+		// share it out); a prop (a dropped gun, a can) is set going, its speed capped at MaxBulletPush however many pellets land
 		const bool bRagdoll = bFlesh && HitComponent->IsA<USkeletalMeshComponent>();
-		float Impulse = Spec.PhysicsImpulse * HitEnergy * (bRagdoll ? RagdollBulletShare : 1.0f);
-		if (const FBodyInstance* Body = HitComponent->GetBodyInstance(Hit.BoneName); Body && Body->GetBodyMass() > 0.0f)
+		const FBodyInstance* Body = HitComponent->GetBodyInstance(Hit.BoneName);
+		const float Mass = Body ? Body->GetBodyMass() : 0.0f;
+		if (bRagdoll || Mass <= 0.0f)
 		{
-			Impulse = FMath::Min(Impulse, Body->GetBodyMass() * (bRagdoll ? MaxRagdollBulletPush : MaxBulletPush));
+			float Impulse = Spec.PhysicsImpulse * HitEnergy * (bRagdoll ? RagdollBulletShare : 1.0f);
+			Impulse = Mass > 0.0f ? FMath::Min(Impulse, Mass * MaxRagdollBulletPush) : Impulse;
+			HitComponent->AddImpulseAtLocation(Direction * Impulse, Hit.ImpactPoint, Hit.BoneName);
 		}
-		HitComponent->AddImpulseAtLocation(Direction * Impulse, Hit.ImpactPoint, Hit.BoneName);
+		else
+		{
+			const FVector Velocity = HitComponent->GetPhysicsLinearVelocity(Hit.BoneName) + Direction * (Spec.PhysicsImpulse * HitEnergy / Mass);
+			HitComponent->SetPhysicsLinearVelocity(Velocity.GetClampedToMaxSize(MaxBulletPush), /*bAddToCurrent*/ false, Hit.BoneName);
+			// an off-centre hit spins it
+			HitComponent->AddAngularImpulseInDegrees(FVector::CrossProduct(Hit.ImpactPoint - Body->GetCOMPosition(), Direction) * 4.0f, Hit.BoneName, /*bVelChange*/ true);
+		}
 	}
 
 	if (ShooterPawn)

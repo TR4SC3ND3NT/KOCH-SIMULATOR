@@ -122,12 +122,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback")
 	TObjectPtr<USoundBase> KillConfirmSound;
 
-	/** Small camera punch on a kill (scale of UKochCameraPunchShake; 0: none). */
+	/** Camera punch on a kill (scale of UKochCameraPunchShake; 0: none); headshots and limbs off hit 1.5 times harder. */
 	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback", meta = (ClampMin = 0, ClampMax = 2))
-	float KillPunchScale = 0.5f;
+	float KillPunchScale = 0.9f;
+
+	/** A tap of the same punch on every round that lands (0: none): the player feels the hit, not only hears it. */
+	UPROPERTY(EditAnywhere, Category ="Weapons|Feedback", meta = (ClampMin = 0, ClampMax = 1))
+	float HitPunchScale = 0.15f;
 
 	/** Hit confirms closer together than this are one (a shotgun's pellets give one tick). */
 	double LastHitConfirmTime = -1.0;
+	double LastHitPunchTime = -1.0;
 
 	/** Max distance to use for aim traces */
 	UPROPERTY(EditAnywhere, Category ="Aim", meta = (ClampMin = 0, ClampMax = 100000, Units = "cm"))

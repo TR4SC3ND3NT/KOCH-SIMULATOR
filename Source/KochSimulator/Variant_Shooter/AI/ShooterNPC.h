@@ -15,6 +15,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE(FPawnDeathDelegate);
 
 class AShooterWeapon;
 class UKochDyingComponent;
+class UKochGoreComponent;
 class UKochHealthComponent;
 class UKochHitReactionComponent;
 class UKochStatusComponent;
@@ -46,6 +47,10 @@ class KOCHSIMULATOR_API AShooterNPC : public AKochSimulatorCharacter, public ISh
 	/** Slow deaths (clutching, crawling, bleeding out) and surrender pleas. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
 	TObjectPtr<UKochDyingComponent> DyingComponent;
+
+	/** Damage per body part; limbs and the head come off, the belly opens (dismemberment). */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Components", meta=(AllowPrivateAccess="true"))
+	TObjectPtr<UKochGoreComponent> GoreComponent;
 
 public:
 
@@ -137,6 +142,7 @@ public:
 	UKochHitReactionComponent* GetHitReactionComponent() const { return HitReactionComponent; }
 	UKochStatusComponent* GetStatusComponent() const { return StatusComponent; }
 	UKochDyingComponent* GetDyingComponent() const { return DyingComponent; }
+	UKochGoreComponent* GetGoreComponent() const { return GoreComponent; }
 
 	/** The gun he carries (in hand, or lying where he dropped it); null when he has none. */
 	AShooterWeapon* GetWeapon() const { return Weapon; }
@@ -245,7 +251,7 @@ private:
 	void EndKneeBuckle();
 
 	/** Knocks the gun out of the hands; bAutoPickUp: he tries to take it back when it lands at his feet. */
-	void DropWeapon(const FVector& Push, bool bAutoPickUp);
+	void DropWeapon(const FVector& Push, bool bAutoPickUp, float Speed = 220.0f);
 	void RetryPickUp();
 	void FinishPickUp();
 

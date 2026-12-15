@@ -236,12 +236,15 @@ void AShooterCharacter::NotifyDamageDealt(const FKochDamageInfo& Info)
 		UGameplayStatics::PlaySound2D(this, Sound);
 		LastHitConfirmTime = Now;
 	}
-	if (Info.bKilled && KillPunchScale > 0.0f)
+	const APlayerController* Player = Cast<APlayerController>(GetController());
+	if (Player && Player->PlayerCameraManager)
 	{
-		const APlayerController* Player = Cast<APlayerController>(GetController());
-		if (Player && Player->PlayerCameraManager)
+		const float Punch = Info.bKilled ? KillPunchScale * (Info.IsHeadshot() || Info.GetGoreScale() >= 1.2f ? 1.5f : 1.0f)
+			: (Now - LastHitPunchTime > 0.08 ? HitPunchScale : 0.0f);
+		if (Punch > 0.0f)
 		{
-			Player->PlayerCameraManager->StartCameraShake(UKochCameraPunchShake::StaticClass(), KillPunchScale);
+			Player->PlayerCameraManager->StartCameraShake(UKochCameraPunchShake::StaticClass(), Punch);
+			LastHitPunchTime = Now;
 		}
 	}
 }

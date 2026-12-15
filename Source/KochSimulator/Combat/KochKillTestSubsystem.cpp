@@ -4,6 +4,7 @@
 #include "AI/KochEnemyCharacter.h"
 #include "AI/KochGuardSpawner.h"
 #include "Combat/KochBallisticsSubsystem.h"
+#include "Combat/KochGore.h"
 #include "Combat/KochImpactEffects.h"
 #include "Variant_Shooter/AI/ShooterNPC.h"
 #include "Variant_Shooter/ShooterCharacter.h"
@@ -47,6 +48,8 @@ namespace
 		{ TEXT("stomach"), TEXT("spine_01"), KillTestRifle,   500.0f, 8 },
 		{ TEXT("shotgun"), TEXT("spine_03"), KillTestShotgun, 250.0f, 3 },
 		{ TEXT("leg"),     TEXT("calf_r"),   KillTestRifle,   500.0f, 12 },
+		{ TEXT("arm"),     TEXT("upperarm_r"), KillTestShotgun, 250.0f, 4 },
+		{ TEXT("gut"),     TEXT("spine_01"), KillTestShotgun, 200.0f, 3 },
 	};
 
 	constexpr float KillTestAutoStartDelay = 4.0f;  // s after the map starts (streaming, hero spawn)
@@ -424,9 +427,11 @@ void UKochKillTestSubsystem::Screenshot(const TCHAR* Label)
 	const AShooterNPC* Enemy = Target.Get();
 	const USkeletalMeshComponent* Body = Enemy ? Enemy->GetMesh() : nullptr;
 	const USkeletalMeshComponent* Gun = Enemy ? GunOf(*Enemy) : nullptr;
-	UE_LOG(LogKochSimulator, Display, TEXT("KillTest   shot %s: pelvis %s from death, gun %s from death, decals %d, pools %d, FX last second %d"),
+	const UKochGoreSubsystem* Gore = GetWorld()->GetSubsystem<UKochGoreSubsystem>();
+	UE_LOG(LogKochSimulator, Display, TEXT("KillTest   shot %s: pelvis %s from death, gun %s from death, decals %d, pools %d, FX last second %d, gibs %d, pieces %d"),
 		*FPaths::GetBaseFilename(File), Body ? *(Body->GetSocketLocation(KillTestPelvis) - DeathPelvis).ToCompactString() : TEXT("-"),
-		Gun ? *(Gun->GetComponentLocation() - DeathGun).ToCompactString() : TEXT("-"), Decals, Pools, RecentFX);
+		Gun ? *(Gun->GetComponentLocation() - DeathGun).ToCompactString() : TEXT("-"), Decals, Pools, RecentFX,
+		Gore ? Gore->GetNumGibs() : -1, Gore ? Gore->GetNumPieces() : -1);
 }
 
 void UKochKillTestSubsystem::Tick(float DeltaTime)

@@ -190,12 +190,17 @@ struct FKochDamageInfo
 
 	bool IsHeadshot() const { return Zone == EKochHitZone::Head; }
 
-	/** How much blood a hit throws: calibre (BaseDamage / 55, rifle = 1) times closeness (point blank 1.3, 30 m+ 0.75), 0.5 .. 2. */
+	/** Point blank 1.3 down to 0.75 from 30 m (1 when the range is unknown): close hits bleed and tear more. */
+	float GetCloseness() const
+	{
+		return ShotDistance < 0.0f ? 1.0f : FMath::GetMappedRangeValueClamped(FVector2f(300.0f, 3000.0f), FVector2f(1.3f, 0.75f), ShotDistance);
+	}
+
+	/** How much blood a hit throws: calibre (BaseDamage / 55, rifle = 1) times closeness, 0.5 .. 2. */
 	float GetGoreScale() const
 	{
 		const float Calibre = FMath::Clamp(BaseDamage / 55.0f, 0.4f, 1.6f);
-		const float Closeness = ShotDistance < 0.0f ? 1.0f : FMath::GetMappedRangeValueClamped(FVector2f(300.0f, 3000.0f), FVector2f(1.3f, 0.75f), ShotDistance);
-		return FMath::Clamp(Calibre * Closeness, 0.5f, 2.0f);
+		return FMath::Clamp(Calibre * GetCloseness(), 0.5f, 2.0f);
 	}
 
 	/** Which side of Victim the hit came from; Front when the direction is unknown. */
