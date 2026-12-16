@@ -68,7 +68,7 @@ void UKochCreditsWidget::NativeOnInitialized()
 	AddEntry(LOCTEXT("AKModel", "AK-47 model (CC-BY-NC 4.0)"), LOCTEXT("Lokeig", "lokeig"));
 	AddEntry(LOCTEXT("Map", "Map data"), LOCTEXT("OSM", "OpenStreetMap contributors (ODbL)"));
 	AddEntry(LOCTEXT("Music", "Music and sound effects"), LOCTEXT("MusicBy", "synthesized for the game"));
-	AddEntry(LOCTEXT("Assets", "Other third-party models, textures and sounds"), LOCTEXT("AssetsList", "TODO_CREDITS: list from the asset licence log"));
+	AddEntry(LOCTEXT("Assets", "Other third-party models, textures and sounds"), LOCTEXT("AssetsList", "Fab and Quixel creators, Epic Games samples (see docs/reference licences)"));
 	AddGap(90.0f);
 
 	UTextBlock* Thanks = KochUI::MakeText(WidgetTree, LOCTEXT("Thanks", "Thank you for playing."), KochUI::Font("Light", 26), KochUI::Text, false);
