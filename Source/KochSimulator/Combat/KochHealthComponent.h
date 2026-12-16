@@ -47,6 +47,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Health")
 	bool IsDead() const { return bDead; }
 
+	void SetHeadshotKills(bool bKills) { bHeadshotKills = bKills; }
+
 	/** Every hit that did damage, the killing one included (bKilled set). */
 	FKochDamageDelegate OnDamaged;
 

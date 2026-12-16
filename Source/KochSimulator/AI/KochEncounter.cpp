@@ -10,6 +10,8 @@
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "Save/KochSaveSubsystem.h"
 #include "World/KochCheckpointSubsystem.h"
+#include "UI/KochVictoryWidget.h"
+#include "Kismet/GameplayStatics.h"
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
@@ -22,6 +24,8 @@ namespace
 	constexpr float EncounterTick = 0.5f;            // s
 	constexpr float EncounterMinDistance = 450.0f;   // cm: nobody appears in the player's face
 	constexpr double EncounterStragglerTime = 50.0;  // s into a wave: the last ones out of sight stop holding it up
+	constexpr float EncounterSlowMotion = 0.25f;
+	constexpr float EncounterSlowSeconds = 1.6f;     // real s
 	constexpr float EncounterRestartDelay = 4.0f;    // s after a death, for fights that start on an event
 	const FName EncounterDeadTag(TEXT("Dead"));
 	// the director and the music treat these as "a boss fight is on / over" (no hordes meanwhile, boss stem)
@@ -225,6 +229,11 @@ void AKochEncounter::Update()
 			NewBoss->MakeBoss(BossName, BossHealthScale);
 			Boss = NewBoss;
 			bBossSpawned = true;
+			bBossFell = false;
+			if (UKochCinematicSubsystem* Cinematics = UKochCinematicSubsystem::Get(this); Cinematics && !BossIntroEvent.IsNone())
+			{
+				Cinematics->PlayForEvent(BossIntroEvent);
+			}
 			if (Narrative && !BossLine.IsEmpty())
 			{
 				Narrative->ShowSubtitle(BossName, BossLine, 0.0f);
@@ -244,6 +253,10 @@ void AKochEncounter::Update()
 		else
 		{
 			Narrative->HideBossHealth();
+			if (!bBossFell)
+			{
+				CelebrateBoss();
+			}
 		}
 	}
 	if (bBossAlive && Helpers > 0 && Now >= NextHelpers)
@@ -283,6 +296,10 @@ void AKochEncounter::Update()
 		}
 	}
 
+	if (bBossFell && Now < WinAt)
+	{
+		return; // let him fall
+	}
 	if (ToSpawn > 0 || Alive.Num() > 0 || bBossAlive || (BossClass && !bBossSpawned))
 	{
 		return;
@@ -294,6 +311,35 @@ void AKochEncounter::Update()
 		return;
 	}
 	Win();
+}
+
+void AKochEncounter::CelebrateBoss()
+{
+	bBossFell = true;
+	ToSpawn = 0;
+	WaveIndex = Waves.Num();
+	WinAt = GetWorld()->GetTimeSeconds() + 3.2;
+	// his helpers fall with him
+	for (const TWeakObjectPtr<AKochEnemyCharacter>& Weak : Alive)
+	{
+		if (AKochEnemyCharacter* Helper = Weak.Get(); Helper && Helper->IsAlive())
+		{
+			UGameplayStatics::ApplyDamage(Helper, 100000.0f, nullptr, this, nullptr);
+		}
+	}
+	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())
+	{
+		if (UKochVictoryWidget* Banner = CreateWidget<UKochVictoryWidget>(PC, UKochVictoryWidget::StaticClass()))
+		{
+			Banner->Show(BossName);
+		}
+	}
+	UGameplayStatics::SetGlobalTimeDilation(this, EncounterSlowMotion);
+	FTimerHandle Normal;
+	GetWorldTimerManager().SetTimer(Normal, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		UGameplayStatics::SetGlobalTimeDilation(this, 1.0f);
+	}), EncounterSlowSeconds * EncounterSlowMotion, false);
 }
 
 void AKochEncounter::Win()

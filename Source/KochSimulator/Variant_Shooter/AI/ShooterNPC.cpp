@@ -14,6 +14,7 @@
 #include "TimerManager.h"
 #include "BrainComponent.h"
 #include "Combat/KochDamageTypes.h"
+#include "Engine/DamageEvents.h"
 #include "Combat/KochDyingComponent.h"
 #include "Combat/KochGore.h"
 #include "Combat/KochHealthComponent.h"
@@ -248,6 +249,10 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 		return bFinished ? Damage : 0.0f;
 	}
 
+	if (bBossBody && DamageEvent.DamageTypeClass && DamageEvent.DamageTypeClass->IsChildOf(UKochTakedownDamageType::StaticClass()))
+	{
+		Damage = FMath::Min(Damage, HealthComponent->GetMaxHealth() * 0.1f);
+	}
 	FKochDamageInfo Info;
 	const float Applied = HealthComponent->HandleDamage(Damage, DamageEvent, EventInstigator, &Info);
 	if (Applied <= 0.0f)
@@ -260,7 +265,7 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 
 	// a part that comes off ends the fight whatever health is left: a lost arm or shin leaves him bleeding out on the floor,
 	// a head, a thigh or an open belly kills at once
-	const EKochGorePart Severed = GoreComponent->AddHit(Info);
+	const EKochGorePart Severed = bBossBody && !Info.bKilled ? EKochGorePart::None : GoreComponent->AddHit(Info);
 	if (Info.bKilled || Severed != EKochGorePart::None)
 	{
 		Info.bKilled = true;
@@ -290,6 +295,15 @@ float AShooterNPC::TakeDamage(float Damage, struct FDamageEvent const& DamageEve
 
 void AShooterNPC::ReactToHit(const FKochDamageInfo& Info)
 {
+	if (bBossBody)
+	{
+		HitReactionComponent->PlayHitReaction(Info); // he feels it, he does not stop for it
+		if (FMath::FRand() < 0.12f)
+		{
+			Speak(EKochVoiceCue::Pain);
+		}
+		return;
+	}
 	HitReactionComponent->PlayHitReaction(Info);
 	StatusComponent->Stagger(HitReactionComponent->GetStaggerTime(Info));
 
@@ -509,6 +523,13 @@ void AShooterNPC::PrepareForTakedown(float Duration)
 	StopAIMovement();
 	StatusComponent->Stagger(Duration);
 	GetCharacterMovement()->StopMovementImmediately();
+}
+
+void AShooterNPC::SetBossBody()
+{
+	bBossBody = true;
+	KneeBuckleTime = 0.0f;
+	HealthComponent->SetHeadshotKills(false);
 }
 
 void AShooterNPC::SetVoicePitch(float Pitch)

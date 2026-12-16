@@ -6,6 +6,7 @@
 #include "KochAwarenessComponent.h"
 #include "KochZombieComponent.h"
 #include "KochKillFeedSubsystem.h"
+#include "Combat/KochHealthComponent.h"
 #include "AIController.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -210,13 +211,25 @@ void AKochEnemyCharacter::ApplyTuning(EKochDifficulty Difficulty)
 void AKochEnemyCharacter::MakeBoss(const FText& Name, float HealthScale)
 {
 	DisplayName = Name;
+	SetBossBody();
+	ScaleHealth(HealthScale);
+}
+
+void AKochEnemyCharacter::ScaleHealth(float Scale)
+{
 	const EKochDifficulty Difficulty = UKochDifficultySubsystem::GetCurrent(this);
 	Tuning.FindOrAdd(Difficulty); // a type without an entry plays on the struct defaults
 	for (TPair<EKochDifficulty, FKochEnemyTuning>& Entry : Tuning)
 	{
-		Entry.Value.MaxHealth *= HealthScale;
+		Entry.Value.MaxHealth *= Scale;
 	}
 	ApplyTuning(Difficulty);
+}
+
+float AKochEnemyCharacter::GetHealthShare() const
+{
+	const UKochHealthComponent* Health = GetHealthComponent();
+	return Health->GetHealth() / FMath::Max(1.0f, Health->GetMaxHealth());
 }
 
 void AKochEnemyCharacter::SetStaffMode(UBlendSpace* Locomotion, float WalkSpeed)

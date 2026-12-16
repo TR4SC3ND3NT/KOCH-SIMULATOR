@@ -85,6 +85,10 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Encounter|Boss")
 	FText BossLine;
 
+	/** Story event with a cutscene that introduces him (he stands there dormant meanwhile); None = straight into the fight. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Encounter|Boss")
+	FName BossIntroEvent;
+
 	/** Multiplies his tuned health on every difficulty. */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Encounter|Boss", meta = (ClampMin = 1))
 	float BossHealthScale = 6.0f;
@@ -100,6 +104,8 @@ private:
 	APawn* GetPlayer() const;
 	void TryStart();
 	void Update();
+	/** The moment he falls: the world slows down and his name goes across the screen. */
+	void CelebrateBoss();
 	void Win();
 	void Stop();
 	void HandlePlayerRespawned(APawn* NewPawn);
@@ -110,6 +116,7 @@ private:
 	TWeakObjectPtr<AKochEnemyCharacter> Boss;
 	FTimerHandle UpdateTimer;
 	FTimerHandle RestartTimer;
+	double WinAt = 0.0;
 	FDelegateHandle RespawnHandle;
 	int32 WaveIndex = 0;
 	int32 ToSpawn = 0;
@@ -118,4 +125,5 @@ private:
 	bool bRunning = false;
 	bool bWon = false;
 	bool bBossSpawned = false;
+	bool bBossFell = false;
 };
