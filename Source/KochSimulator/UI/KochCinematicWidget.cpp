@@ -1,6 +1,7 @@
 // See KochCinematicWidget.h. Built in code like UKochOpeningWidget (no Widget Blueprint to keep in sync).
 
 #include "UI/KochCinematicWidget.h"
+#include "Misc/App.h"
 #include "UI/KochUIStyle.h"
 #include "Narrative/KochNarrativeSubsystem.h"
 #include "Blueprint/WidgetTree.h"
@@ -123,7 +124,7 @@ void UKochCinematicWidget::Setup(const UKochCinematicData& Data, UMovieSceneSequ
 	CaptionTime = Data.CaptionTime;
 	CaptionDuration = Data.Caption.IsEmpty() ? 0.0f : Data.CaptionDuration;
 	FadeInSeconds = Data.FadeInSeconds;
-	bSkippable = Data.bSkippable;
+	bSkippable = Data.bSkippable && !FApp::IsUnattended(); // a recording must not be skipped by whoever uses the PC
 	bLetterbox = Data.bLetterbox;
 	SceneLength = InPlayer ? FMath::Max(InPlayer->GetDuration().AsSeconds(), 0.1f) : 1.0f;
 	if (CaptionText)
