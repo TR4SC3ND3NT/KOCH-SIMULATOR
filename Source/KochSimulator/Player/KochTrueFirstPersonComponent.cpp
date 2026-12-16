@@ -11,6 +11,9 @@
 #include "Variant_Shooter/Weapons/ShooterWeapon.h"
 #include "Weapons/KochWeaponData.h"
 #include "Engine/SkeletalMeshSocket.h"
+#if WITH_EDITORONLY_DATA
+#include "Engine/Blueprint.h"
+#endif
 #include "Player/KochStanceComponent.h"
 #include "UObject/UnrealType.h"
 #include "KochSimulatorCharacter.h"
@@ -452,6 +455,14 @@ bool UKochTrueFirstPersonComponent::SetupAuthoredArms()
 		UE_LOG(LogKochSimulator, Log, TEXT("Authored arms off: first-person rifle pack not installed (/Game/FirstPersonRifleAnimations)"));
 		return false;
 	}
+#if WITH_EDITORONLY_DATA
+	// a graph that does not compile (pack files missing from a clone) poses nothing and the gun would leave the view
+	if (const UBlueprint* ArmsBlueprint = Cast<UBlueprint>(ArmsAnimClass->ClassGeneratedBy); ArmsBlueprint && ArmsBlueprint->Status == BS_Error)
+	{
+		UE_LOG(LogKochSimulator, Warning, TEXT("Authored arms off: %s has compile errors; using the procedural hold"), *ArmsBlueprint->GetName());
+		return false;
+	}
+#endif
 	AActor* Owner = GetOwner();
 	// the gun arms: always animated (this component reads their pose for the rifle even while they are hidden), before
 	// this component each frame
