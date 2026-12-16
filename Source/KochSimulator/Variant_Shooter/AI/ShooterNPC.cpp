@@ -511,6 +511,12 @@ void AShooterNPC::PrepareForTakedown(float Duration)
 	GetCharacterMovement()->StopMovementImmediately();
 }
 
+void AShooterNPC::SetVoicePitch(float Pitch)
+{
+	VoicePitch = Pitch;
+	DyingComponent->SetVoice(VoiceSet, VoicePitch);
+}
+
 void AShooterNPC::StopAIMovement() const
 {
 	if (AAIController* AI = Cast<AAIController>(GetController()))

@@ -31,6 +31,8 @@ public:
 	bool IsElroy() const { return bElroy; }
 	UKochAwarenessComponent* GetAwareness() const { return Awareness; }
 	const FText& GetDisplayName() const { return DisplayName; }
+	void SetDisplayName(const FText& Name) { DisplayName = Name; }
+	USkeletalMeshComponent* GetFaceMesh() const { return FaceMesh; }
 	USoundBase* GetHeadshotKillSound() const { return HeadshotKillSound; }
 	float GetBurstDuration() const { return BurstDuration; }
 

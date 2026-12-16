@@ -165,6 +165,9 @@ public:
 	/** Voices Cue from his voice set (pain, death, call for help...), within the world's voice cap. */
 	void Speak(EKochVoiceCue Cue) const;
 
+	/** After BeginPlay: overrides the random pitch of his voice set (zombies groan low). */
+	void SetVoicePitch(float Pitch);
+
 	/** Pepper spray in the eyes: cannot aim or see. */
 	bool IsBlinded() const;
 
