@@ -55,7 +55,7 @@ public:
 	/** The chapter Continue loads, or null. */
 	const FKochSavedChapter* GetLastChapter() const;
 
-	/** Decoded thumbnail of a chapter (cached), or null when it has none. */
+	/** Decoded thumbnail of a chapter (cached); its location still when it has none and on Mac. */
 	UTexture2D* GetChapterImage(FName CheckpointId);
 
 	/** For the loading screen while a Continue / chapter loads: its thumbnail and caption; null / empty otherwise. */

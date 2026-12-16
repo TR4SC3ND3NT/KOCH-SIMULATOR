@@ -38,6 +38,25 @@ namespace
 	constexpr int32 KochSaveUser = 0;              // PC: always 0
 	constexpr int32 KochThumbWidth = 480;          // px; height keeps the viewport's aspect
 	constexpr int32 KochThumbQuality = 85;         // JPEG
+	// Metal hands the back buffer to the display before a no-UI screenshot reads it: the pixels are garbage on Mac.
+	// Chapters use the location stills there instead (this also hides bad thumbnails in existing saves).
+	constexpr bool bKochThumbnails = !PLATFORM_MAC;
+
+	/** Location still of a checkpoint (Scripts/Unreal/story/import_loading_images.py: gate, yard, garden). */
+	UTexture2D* LoadCheckpointStill(FName CheckpointId)
+	{
+		const FString Id = CheckpointId.ToString();
+		const TCHAR* Path = TEXT("/Game/KochSimulator/UI/Loading/T_Loading_KeyArt.T_Loading_KeyArt");
+		if (Id.Contains(TEXT("Garden")) || Id.Contains(TEXT("Gazebo")) || Id.Contains(TEXT("Finale")))
+		{
+			Path = TEXT("/Game/KochSimulator/UI/Loading/T_Loading_BlockCHall.T_Loading_BlockCHall"); // the garden shot
+		}
+		else if (Id.Contains(TEXT("Yard")) || Id.Contains(TEXT("Alley")) || Id.Contains(TEXT("Hall")))
+		{
+			Path = TEXT("/Game/KochSimulator/UI/Loading/T_Loading_Yard.T_Loading_Yard");
+		}
+		return TSoftObjectPtr<UTexture2D>(FSoftObjectPath(Path)).LoadSynchronous();
+	}
 	constexpr float KochThumbTimeout = 1.0f;       // s to wait for the viewport capture before saving without it
 	constexpr float KochStreamingPoll = 0.1f;      // s
 	constexpr double KochStreamingTimeout = 20.0;  // s; restore anyway after this (slow disk)
@@ -134,9 +153,18 @@ UTexture2D* UKochSaveSubsystem::GetChapterImage(FName CheckpointId)
 		return *Cached;
 	}
 	const FKochSavedChapter* Chapter = Save ? Save->FindChapter(CheckpointId) : nullptr;
-	if (!Chapter || Chapter->Thumbnail.IsEmpty())
+	if (!Chapter)
 	{
 		return nullptr;
+	}
+	if (!bKochThumbnails || Chapter->Thumbnail.IsEmpty())
+	{
+		UTexture2D* Still = LoadCheckpointStill(CheckpointId);
+		if (Still)
+		{
+			ImageCache.Add(CheckpointId, Still);
+		}
+		return Still;
 	}
 	UTexture2D* Texture = FImageUtils::ImportBufferAsTexture2D(Chapter->Thumbnail);
 	if (Texture)
@@ -293,6 +321,10 @@ void UKochSaveSubsystem::HandleCheckpointReached(AKochCheckpoint* Checkpoint)
 
 void UKochSaveSubsystem::RequestThumbnail()
 {
+	if (!bKochThumbnails)
+	{
+		return; // the timeout saves without a picture
+	}
 	// another capture (the kill test's file screenshots) is pending: skip, the timeout saves without a picture
 	if (FScreenshotRequest::IsScreenshotRequested() || bScreenshotBound)
 	{
