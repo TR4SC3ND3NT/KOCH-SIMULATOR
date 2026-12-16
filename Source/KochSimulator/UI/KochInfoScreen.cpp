@@ -50,11 +50,11 @@ AKochInfoScreen::AKochInfoScreen()
 	Screen->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Screen->SetCastShadow(false);
 
-	Department = LOCTEXT("Department", "TODO_LORE: department");
-	Notices.Add(LOCTEXT("Notice1", "TODO_LORE: KOCH corporate notice"));
-	Notices.Add(LOCTEXT("Notice2", "TODO_LORE: staff reminder"));
-	Notices.Add(LOCTEXT("Notice3", "TODO_LORE: visitor rule at the gate"));
-	AlarmNotice = LOCTEXT("AlarmNotice", "TODO_LORE: lockdown order for all staff");
+	Department = LOCTEXT("Department", "KOCH Security");
+	Notices.Add(LOCTEXT("Notice1", "KOCH. Efficiency is loyalty."));
+	Notices.Add(LOCTEXT("Notice2", "Staff: badges visible at all times."));
+	Notices.Add(LOCTEXT("Notice3", "Visitors: face scan required at the turnstile."));
+	AlarmNotice = LOCTEXT("AlarmNotice", "LOCKDOWN. All staff stay inside. Security only.");
 }
 
 void AKochInfoScreen::OnConstruction(const FTransform& Transform)

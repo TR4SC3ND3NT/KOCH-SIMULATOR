@@ -1,0 +1,1 @@
+﻿City Bus by Grab3D, CC0 1.0 (public domain, no attribution required): https://grab3d.com/models/vehicles/city-bus/ (downloaded 2026-12-15, 29,866 triangles, 2K textures). koch-bus.glb = the original recoloured to KOCH dark blue by Scripts/Unreal/story/recolor_bus.py (needs numpy + Pillow). No real branding on the model.

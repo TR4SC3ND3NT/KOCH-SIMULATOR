@@ -115,14 +115,16 @@ void AShooterCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 
 float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& DamageEvent, AController* EventInstigator, AActor* DamageCauser)
 {
-	// ignore if already dead
-	if (CurrentHP <= 0.0f)
+	// ignore if already dead, or shielded by a cutscene (SetCanBeDamaged: gas and direct damage bypass the bullets' check)
+	if (CurrentHP <= 0.0f || !CanBeDamaged())
 	{
 		return 0.0f;
 	}
 
-	// testing aid: "koch.God 1" keeps the player at full health, e.g. to watch an enemy fight
-	if (CVarKochGod.GetValueOnGameThread() != 0 && IsPlayerControlled())
+	// testing aid: "koch.God 1" keeps the player at full health, e.g. to watch an enemy fight;
+	// "koch.God 2" (autoplay videos) takes hits and their feedback but never drops below KochGodFloor of max health
+	const int32 GodMode = IsPlayerControlled() ? CVarKochGod.GetValueOnGameThread() : 0;
+	if (GodMode == 1)
 	{
 		return 0.0f;
 	}
@@ -131,6 +133,25 @@ float AShooterCharacter::TakeDamage(float Damage, struct FDamageEvent const& Dam
 	if (const AKochEnemyCharacter* Enemy = Cast<AKochEnemyCharacter>(DamageCauser ? DamageCauser->GetInstigator() : nullptr))
 	{
 		Damage *= Enemy->GetActiveTuning().DamageScale;
+	}
+	if (GodMode >= 2)
+	{
+		constexpr float KochGodFloor = 0.22f;
+		constexpr double KochGodRegenDelay = 6.0;    // s without a hit before the bar refills
+		constexpr float KochGodRegenPerSecond = 0.05f; // of max health
+		static double LastGodHitTime = -1.0e9;       // one player: a static is enough for this testing aid
+		const double Now = GetWorld()->GetTimeSeconds();
+		const double Calm = Now - LastGodHitTime - KochGodRegenDelay;
+		if (Calm > 0.0 && LastGodHitTime <= Now)
+		{
+			CurrentHP = FMath::Min(MaxHP, CurrentHP + MaxHP * KochGodRegenPerSecond * static_cast<float>(Calm));
+		}
+		LastGodHitTime = Now;
+		Damage = FMath::Min(Damage, FMath::Max(0.0f, CurrentHP - MaxHP * KochGodFloor));
+		if (Damage <= 0.0f)
+		{
+			return 0.0f;
+		}
 	}
 
 	// Reduce HP

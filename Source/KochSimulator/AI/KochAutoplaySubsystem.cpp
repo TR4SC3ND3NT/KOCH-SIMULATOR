@@ -1,6 +1,8 @@
 // See KochAutoplaySubsystem.h.
 
 #include "AI/KochAutoplaySubsystem.h"
+#include "Narrative/KochCinematicSubsystem.h"
+#include "AI/KochDirectorSubsystem.h"
 #include "AI/KochAwarenessComponent.h"
 #include "AI/KochEnemyCharacter.h"
 #include "AI/KochGateEncounter.h"
@@ -19,6 +21,8 @@
 #include "GameFramework/Controller.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/GameplayStatics.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
 #include "NavigationPath.h"
@@ -67,6 +71,29 @@ namespace
 			}
 		}));
 #endif
+
+#if !UE_BUILD_SHIPPING
+	TAutoConsoleVariable<int32> CVarKochAutoplayShowcase(
+		TEXT("koch.AutoplayShowcase"), 0,
+		TEXT("1: the showcase video run cuts ahead (alley fight -> boss -> garden finale) so the whole story fits one recording."),
+		ECVF_Default);
+#endif
+
+	// showcase cut-aheads (one autoplay run per process; reset when autoplay starts)
+	int32 GKochShowcaseStage = 0;          // 0 alley, 1 cut to the boss, 2 cut to the garden
+	double GKochShowcaseStageTime = 0.0;
+	double GKochShowcaseBossStart = -1.0;
+	double GKochShowcaseBossDown = -1.0;
+	double GKochShowcaseNextPush = 0.0;
+	bool GKochShowcaseSkipHall = false;
+	bool GKochShowcaseFinaleStarted = false;
+	bool GKochShowcaseFinaleWon = false;
+	constexpr double KochShowcaseAlleySeconds = 50.0;   // of campus fighting before the cut to the boss
+	constexpr double KochShowcaseBossSeconds = 35.0;    // of boss fight before the run helps it along
+	constexpr double KochShowcaseFallback = 150.0;      // s at a stage before forcing the next one
+	const FName KochAutoplayBossStart(TEXT("Boss.Start"));
+	const FName KochAutoplayBossDefeated(TEXT("Boss.Defeated"));
+	const FName KochAutoplayBossTag(TEXT("KochBoss"));
 
 	const FName KochAutoplayPrologueEnd(TEXT("Prologue.End"));
 	const FName KochAutoplayHeadBone(TEXT("head"));
@@ -186,12 +213,13 @@ void UKochAutoplaySubsystem::StartAutoplay()
 	{
 		if (IConsoleVariable* God = IConsoleManager::Get().FindConsoleVariable(TEXT("koch.God")))
 		{
-			God->Set(1, ECVF_SetByCode);
+			God->Set(CVarKochAutoplayGod.GetValueOnGameThread() >= 2 ? 2 : 1, ECVF_SetByCode); // 2: hits land, never fatal
 		}
 		FMath::RandInit(20261210);
 		FMath::SRandInit(20261210);
 	}
 #endif
+	bRunning = true; // before the recording starts: StartAudioRecording only records a running autoplay
 #if !UE_BUILD_SHIPPING
 	if (CVarKochAutoplayRecordAudio.GetValueOnGameThread() != 0)
 	{
@@ -208,6 +236,13 @@ void UKochAutoplaySubsystem::StartAutoplay()
 	}
 #endif
 	bRunning = true;
+	GKochShowcaseStage = 0;
+	GKochShowcaseStageTime = 0.0;
+	GKochShowcaseBossStart = -1.0;
+	GKochShowcaseBossDown = -1.0;
+	GKochShowcaseSkipHall = false;
+	GKochShowcaseFinaleStarted = false;
+	GKochShowcaseFinaleWon = false;
 	Pawn.Reset(); // the first tick picks up the pawn and the starting step
 	Step = EStep::Wait;
 	UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: started."));
@@ -271,6 +306,25 @@ void UKochAutoplaySubsystem::HandleAudioDeviceSwapped(const FSwapAudioOutputResu
 
 void UKochAutoplaySubsystem::HandleStoryEvent(FName EventName)
 {
+	if (const UWorld* World = GetWorld())
+	{
+		if (EventName == KochAutoplayBossStart && GKochShowcaseBossStart < 0.0)
+		{
+			GKochShowcaseBossStart = World->GetTimeSeconds();
+		}
+		else if (EventName == KochAutoplayBossDefeated && GKochShowcaseBossDown < 0.0)
+		{
+			GKochShowcaseBossDown = World->GetTimeSeconds();
+		}
+		else if (EventName == TEXT("Finale.Start"))
+		{
+			GKochShowcaseFinaleStarted = true;
+		}
+		else if (EventName == TEXT("Finale.Won"))
+		{
+			GKochShowcaseFinaleWon = true;
+		}
+	}
 	if (EventName == KochAutoplayPrologueEnd)
 	{
 		GKochAutoplayRequested = false;
@@ -335,7 +389,22 @@ void UKochAutoplaySubsystem::Restart(AShooterCharacter& Player)
 	AddAhead(Points, FVector(15650.0, 8300.0, KochAutoplayNoZ), false);   // alley
 	AddAhead(Points, FVector(15650.0, 6800.0, KochAutoplayNoZ), false);
 	AddAhead(Points, FVector(16000.0, 2500.0, 535.0), false);             // yard
-	AddAhead(Points, FVector(19100.0, -700.0, 640.0), false);             // Block C hall
+	if (!GKochShowcaseSkipHall)
+	{
+		AddAhead(Points, FVector(19100.0, -700.0, 640.0), false);         // Block C hall
+	}
+	// the garden chapter (Scripts/Unreal/ai/setup_campaign.py) runs back south-west: added unfiltered after the hall,
+	// skipping the points behind a respawn further along it
+	const bool bPastHall = Location.X < 17000.0 && Location.Y < 3200.0 && Location.Y > -500.0;
+	if (!bPastHall)
+	{
+		Points.Add({ FVector(16000.0, 2300.0, 535.0), false });              // back through the yard
+	}
+	if (!bPastHall || Location.X > 13300.0)
+	{
+		Points.Add({ FVector(13300.0, 2300.0, 535.0), false });              // the gazebos: the hold-out
+	}
+	Points.Add({ FVector(10200.0, 2300.0, 535.0), false });                  // the west exit (opens after the hold-out)
 	SetRoute(MoveTemp(Points), true);
 	SetStep(EStep::DrawRifle);
 }
@@ -349,6 +418,18 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 	{
 		return; // dead or not spawned yet: the respawned pawn is picked up below
 	}
+	// a cutscene moves and hides the player (the opening ends inside the gate): wait, then plan from where he stands
+	static bool bKochAutoplayInCinematic = false;
+	if (UKochCinematicSubsystem::IsCinematicPlaying(World))
+	{
+		bKochAutoplayInCinematic = true;
+		return;
+	}
+	if (bKochAutoplayInCinematic)
+	{
+		bKochAutoplayInCinematic = false;
+		Restart(*Player);
+	}
 	if (Player != Pawn.Get())
 	{
 		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: new player pawn, resuming."));
@@ -356,6 +437,12 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 	}
 	const double Now = World->GetTimeSeconds();
 	const double InStep = Now - StepStartTime;
+#if !UE_BUILD_SHIPPING
+	if (CVarKochAutoplayShowcase.GetValueOnGameThread() != 0 && UpdateShowcase(*Player, DeltaTime, Now, InStep))
+	{
+		return;
+	}
+#endif
 	AKochGateEncounter* Gate = Encounter.Get();
 	AKochEnemyCharacter* Guard = Gate ? Gate->GetGuard() : nullptr;
 	UKochInventoryComponent* Inventory = Player->GetInventory();
@@ -523,6 +610,16 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 		break;
 
 	case EStep::Done:
+	{
+		// a hold-out keeps the exit shut: stand and fight until the doors open ("Finale.Won" ends the run)
+		UpdateCombat(*Player, DeltaTime);
+		const UKochDirectorSubsystem* Director = UKochDirectorSubsystem::Get(World);
+		if ((Director && Director->IsFinaleRunning()) || UKochCinematicSubsystem::IsCinematicPlaying(World))
+		{
+			StepStartTime = Now; // the wait for the end starts again after it
+			break;
+		}
+	}
 		if (InStep > KochAutoplayEndWait)
 		{
 			StopAutoplay(TEXT("hall reached, no Prologue.End"));
@@ -532,6 +629,102 @@ void UKochAutoplaySubsystem::Tick(float DeltaTime)
 	default:
 		break;
 	}
+}
+
+////////////////////////////////////////////////////////////////////
+// Showcase video: cut ahead so the run reaches the boss, the finale and the outro in one recording
+
+bool UKochAutoplaySubsystem::UpdateShowcase(AShooterCharacter& Player, float DeltaTime, double Now, double InStep)
+{
+	UWorld* World = GetWorld();
+	if (GKochShowcaseStage == 0)
+	{
+		if (Step != EStep::Campus || InStep < KochShowcaseAlleySeconds)
+		{
+			return false;
+		}
+		// cut to the yard, just south of the boss arena (trigger 15700..16900 x 1200..2400); the walk north starts the boss
+		GKochShowcaseStage = 1;
+		GKochShowcaseStageTime = Now;
+		GKochShowcaseSkipHall = true;
+		FVector Spot(16000.0, 3350.0, 535.0);
+		FHitResult Floor;
+		FCollisionQueryParams Params(SCENE_QUERY_STAT(KochShowcaseFloor), false, &Player);
+		if (World->LineTraceSingleByChannel(Floor, FVector(Spot.X, Spot.Y, 2500.0), FVector(Spot.X, Spot.Y, -500.0), ECC_Visibility, Params))
+		{
+			Spot.Z = Floor.ImpactPoint.Z;
+		}
+		Spot.Z += Player.GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.0;
+		const FRotator Facing(0.0, -90.0, 0.0); // north, towards the arena
+		ReleaseInputs(Player);
+		Player.TeleportTo(Spot, Facing);
+		if (AController* Controller = Player.GetController())
+		{
+			Controller->SetControlRotation(Facing);
+		}
+		if (APlayerController* PC = Cast<APlayerController>(Player.GetController()); PC && PC->PlayerCameraManager)
+		{
+			PC->PlayerCameraManager->StartCameraFade(1.0f, 0.0f, 0.8f, FLinearColor::Black);
+		}
+		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: showcase cut to the boss arena."));
+		Restart(Player);
+		return true;
+	}
+
+	if (GKochShowcaseStage == 1 && GKochShowcaseBossStart >= 0.0 && GKochShowcaseBossDown < 0.0)
+	{
+		AKochEnemyCharacter* Boss = nullptr;
+		for (TActorIterator<AKochEnemyCharacter> It(World); It; ++It)
+		{
+			if (It->ActorHasTag(KochAutoplayBossTag) && It->IsAlive())
+			{
+				Boss = *It;
+				break;
+			}
+		}
+		if (Boss)
+		{
+			// fight him where he stands: the route on would reach the gazebos and start the finale mid-fight
+			UpdateCombat(Player, DeltaTime);
+			const double Fight = Now - GKochShowcaseBossStart;
+			if (Fight > KochShowcaseBossSeconds && Now >= GKochShowcaseNextPush)
+			{
+				// the run's own rifle is slow against his shield: keep the video moving
+				GKochShowcaseNextPush = Now + 1.0;
+				UGameplayStatics::ApplyDamage(Boss, Fight > 80.0 ? 100000.0f : 450.0f, Player.GetController(), &Player, nullptr);
+			}
+			return true;
+		}
+	}
+	if (GKochShowcaseStage == 1 && (GKochShowcaseBossDown >= 0.0 || Now - GKochShowcaseStageTime > KochShowcaseFallback))
+	{
+		GKochShowcaseStage = 2; // the garden is next door: the route already runs to the gazebos and the exit
+		GKochShowcaseStageTime = Now;
+		UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: showcase on to the garden."));
+		Restart(Player);
+		return true;
+	}
+
+	// at the end of the route: make sure the hold-out runs and the exit ends the prologue
+	if (GKochShowcaseStage == 2 && Step == EStep::Done)
+	{
+		UKochNarrativeSubsystem* Narrative = World->GetSubsystem<UKochNarrativeSubsystem>();
+		const UKochDirectorSubsystem* Director = UKochDirectorSubsystem::Get(World);
+		const bool bFinaleRunning = Director && Director->IsFinaleRunning();
+		if (Narrative && !bFinaleRunning && !UKochCinematicSubsystem::IsCinematicPlaying(World))
+		{
+			if (!GKochShowcaseFinaleStarted && InStep > 3.0)
+			{
+				Narrative->NotifyStoryEvent(TEXT("Finale.Start"));
+			}
+			else if (GKochShowcaseFinaleWon && InStep > 6.0)
+			{
+				Narrative->NotifyStoryEvent(KochAutoplayPrologueEnd);
+				return true;
+			}
+		}
+	}
+	return false;
 }
 
 ////////////////////////////////////////////////////////////////////
@@ -775,6 +968,29 @@ bool UKochAutoplaySubsystem::UpdateCombat(AShooterCharacter& Player, float Delta
 		return false;
 	}
 	const double Now = GetWorld()->GetTimeSeconds();
+	// push on: after ~18 s of fighting, ignore enemies for a while and walk the route (directors keep sending squads;
+	// a run that only fights never reaches the boss). One autoplay at a time, so function statics are enough.
+	static double KochPushUntil = 0.0;
+	static float KochFightTime = 0.0f;
+	if (Now < KochPushUntil)
+	{
+		ReleaseInputs(Player);
+		Target.Reset();
+		return false;
+	}
+	if (Target.IsValid())
+	{
+		KochFightTime += DeltaTime;
+		if (KochFightTime > 18.0f)
+		{
+			KochFightTime = 0.0f;
+			KochPushUntil = Now + 9.0;
+			UE_LOG(LogKochSimulator, Display, TEXT("Autoplay: pushing on."));
+			ReleaseInputs(Player);
+			Target.Reset();
+			return false;
+		}
+	}
 	if (Now >= NextTargetScanTime)
 	{
 		NextTargetScanTime = Now + 0.2;

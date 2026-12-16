@@ -45,7 +45,7 @@ void UKochGameUserSettings::SetToDefaults()
 	Brightness = 100.0f;
 	bMotionBlur = true;
 	Upscaler = EKochUpscaler::TSR;
-	RenderScale = 0.0f;
+	RenderScale = DefaultRenderScale;
 	MasterVolume = 1.0f;
 	MusicVolume = 0.8f;
 	EffectsVolume = 1.0f;
@@ -148,6 +148,7 @@ void UKochGameUserSettings::ApplyAudio(UWorld* World)
 	{
 		if (Channel.Key)
 		{
+			MixedClasses.AddUnique(Channel.Key);
 			UGameplayStatics::SetSoundMixClassOverride(World, VolumeMix, Channel.Key, Channel.Value, 1.0f, 0.0f, true);
 		}
 	}

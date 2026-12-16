@@ -27,7 +27,7 @@
 namespace
 {
 	constexpr float SettingsFrameCaps[] = { 0.0f, 30.0f, 60.0f, 90.0f, 120.0f, 144.0f, 165.0f, 240.0f };
-	constexpr float SettingsRenderScales[] = { 0.0f, 100.0f, 83.0f, 67.0f, 58.0f, 50.0f };   // 0 = upscaler default
+	constexpr float SettingsRenderScales[] = { 0.0f, 100.0f, 83.0f, 75.0f, 67.0f, 58.0f, 50.0f };   // 0 = upscaler default
 	constexpr float SettingsConfirmSeconds = 12.0f; // s before an unconfirmed display change reverts
 
 	UGameUserSettings* SettingsEngine()
@@ -440,7 +440,7 @@ void UKochSettingsWidget::ResetToDefaults()
 		// keep the window as it is: a reset should not throw a player out of fullscreen mid-menu
 		Engine->SetFullscreenMode(Engine->GetLastConfirmedFullscreenMode());
 		Engine->SetScreenResolution(Engine->GetLastConfirmedScreenResolution());
-		Engine->SetOverallScalabilityLevel(3);
+		Engine->SetOverallScalabilityLevel(UKochGameUserSettings::DefaultQualityLevel);
 		Engine->ApplyNonResolutionSettings();
 	}
 	ApplyKoch();

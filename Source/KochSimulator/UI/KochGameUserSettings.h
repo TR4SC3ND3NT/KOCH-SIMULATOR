@@ -10,6 +10,7 @@
 #include "GameFramework/GameUserSettings.h"
 #include "KochGameUserSettings.generated.h"
 
+class USoundClass;
 class USoundMix;
 class USoundBase;
 
@@ -85,6 +86,11 @@ public:
 	float GetVolume(EKochVolume Channel) const;
 	void SetVolume(EKochVolume Channel, float Value);
 
+	/** Fresh settings and the menu's Reset. Mac (integrated GPUs): High preset (trimmed in Config/Mac/MacScalability.ini)
+	 *  at 75 % render resolution, measured with Scripts/Unreal/perf_ab.py; elsewhere Epic and the upscaler's own scale. */
+	static constexpr int32 DefaultQualityLevel = PLATFORM_MAC ? 2 : 3;
+	static constexpr float DefaultRenderScale = PLATFORM_MAC ? 75.0f : 0.0f;
+
 	/** Hip-fire horizontal FOV the camera rig is authored for (the stance component's hip FOV), degrees. */
 	static constexpr float DesignFieldOfView = 90.0f;
 	static constexpr float MinFieldOfView = 70.0f;
@@ -118,7 +124,7 @@ protected:
 	EKochUpscaler Upscaler = EKochUpscaler::TSR;
 
 	UPROPERTY(Config)
-	float RenderScale = 0.0f;
+	float RenderScale = DefaultRenderScale;
 
 	/** 0..1 linear gain. */
 	UPROPERTY(Config)
@@ -145,6 +151,11 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<USoundBase> UIClick;
+
+	/** The classes the mix overrides: nothing else keeps them loaded across a map change, and a collected class leaves a
+	 *  dead override behind (the slider stops working and the audio device logs a warning every frame). */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USoundClass>> MixedClasses;
 
 	bool bUISoundsLoaded = false;
 };

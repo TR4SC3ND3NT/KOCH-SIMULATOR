@@ -70,6 +70,8 @@ private:
 	void HandleAudioDeviceSwapped(const FSwapAudioOutputResult& Result);
 	void StartAudioRecording();
 
+	/** koch.AutoplayShowcase: cut-aheads to the boss and the garden; true = this tick is handled. */
+	bool UpdateShowcase(AShooterCharacter& Player, float DeltaTime, double Now, double InStep);
 	void SetStep(EStep NewStep);
 	void Restart(AShooterCharacter& Player);
 	void SetRoute(TArray<FKochAutoplayPoint>&& Points, bool bUseNav);

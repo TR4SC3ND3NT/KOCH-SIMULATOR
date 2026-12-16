@@ -51,10 +51,10 @@ AKochDocumentPickup::AKochDocumentPickup()
 	Lid->SetStaticMesh(CubeMesh);
 	SetupMesh(Lid);
 
-	Document.Title = LOCTEXT("DefaultTitle", "TODO_LORE: document title");
-	Document.Sender = LOCTEXT("DefaultFrom", "TODO_LORE: sender");
-	Document.Recipient = LOCTEXT("DefaultTo", "TODO_LORE: recipient");
-	Document.Body = LOCTEXT("DefaultBody", "TODO_LORE: document text.");
+	Document.Title = LOCTEXT("DefaultTitle", "KOCH internal document");
+	Document.Sender = LOCTEXT("DefaultFrom", "KOCH Security");
+	Document.Recipient = LOCTEXT("DefaultTo", "All staff");
+	Document.Body = LOCTEXT("DefaultBody", "Internal use only.");
 }
 
 void AKochDocumentPickup::OnConstruction(const FTransform& Transform)

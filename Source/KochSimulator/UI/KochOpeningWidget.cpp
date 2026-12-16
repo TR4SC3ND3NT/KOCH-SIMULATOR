@@ -54,7 +54,7 @@ void UKochOpeningWidget::NativeOnInitialized()
 	// place caption, bottom left above the bar
 	{
 		UVerticalBox* Column = WidgetTree->ConstructWidget<UVerticalBox>();
-		Column->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("CaptionKicker", "TODO_LORE: day and time"), KochUI::Font("BoldCondensed", 16, 350), KochUI::Amber));
+		Column->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("CaptionKicker", "MONDAY, 08:40"), KochUI::Font("BoldCondensed", 16, 350), KochUI::Amber));
 		Column->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("CaptionPlace", "KOCH HEADQUARTERS"), KochUI::Font("BoldCondensed", 38, 300), KochUI::Text));
 		UCanvasPanelSlot* CaptionSlot = Canvas->AddChildToCanvas(Column);
 		CaptionSlot->SetAnchors(FAnchors(0.0f, 1.0f - OpeningBarHeight));
@@ -70,8 +70,8 @@ void UKochOpeningWidget::NativeOnInitialized()
 		UVerticalBox* Card = WidgetTree->ConstructWidget<UVerticalBox>();
 		Card->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("PhoneApp", "MESSAGES  ·  now"), KochUI::Font("Medium", 13), KochUI::TextDim, false))
 			->SetPadding(FMargin(0.0f, 0.0f, 0.0f, 6.0f));
-		Card->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("PhoneSender", "TODO_LORE: sender"), KochUI::Font("Bold", 17), KochUI::Text, false));
-		UTextBlock* Message = KochUI::MakeText(WidgetTree, LOCTEXT("PhoneMessage", "TODO_LORE: the message that sets him off (the 'fired' prologue)."),
+		Card->AddChildToVerticalBox(KochUI::MakeText(WidgetTree, LOCTEXT("PhoneSender", "KOCH Security"), KochUI::Font("Bold", 17), KochUI::Text, false));
+		UTextBlock* Message = KochUI::MakeText(WidgetTree, LOCTEXT("PhoneMessage", "Your access has been revoked. Collect your belongings at the gate. Do not return to the premises. - KOCH HR"),
 			KochUI::Font("Regular", 16), KochUI::Text, false);
 		Message->SetAutoWrapText(true);
 		Card->AddChildToVerticalBox(Message)->SetPadding(FMargin(0.0f, 4.0f, 0.0f, 0.0f));
@@ -81,7 +81,7 @@ void UKochOpeningWidget::NativeOnInitialized()
 		CardPlate->SetContent(Card);
 
 		UVerticalBox* ScreenColumn = WidgetTree->ConstructWidget<UVerticalBox>();
-		UTextBlock* Clock = KochUI::MakeText(WidgetTree, LOCTEXT("PhoneClock", "TODO_LORE: time"), KochUI::Font("Light", 44), KochUI::Text, false);
+		UTextBlock* Clock = KochUI::MakeText(WidgetTree, LOCTEXT("PhoneClock", "08:40"), KochUI::Font("Light", 44), KochUI::Text, false);
 		Clock->SetJustification(ETextJustify::Center);
 		ScreenColumn->AddChildToVerticalBox(Clock)->SetPadding(FMargin(0.0f, 40.0f, 0.0f, 36.0f));
 		ScreenColumn->AddChildToVerticalBox(CardPlate);

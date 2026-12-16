@@ -28,6 +28,8 @@
 #include "UI/KochPauseMenuWidget.h"
 #include "UI/KochUISettings.h"
 #include "UI/KochOpeningWidget.h"
+#include "Narrative/KochCinematicSubsystem.h"
+#include "UI/KochWaypointWidget.h"
 #include "UI/KochCreditsWidget.h"
 #include "LevelSequence.h"
 #include "LevelSequenceActor.h"
@@ -63,7 +65,8 @@ void AShooterPlayerController::BeginPlay()
 	// so use PlayerDisplayName (config, later the settings menu) or the OS login name.
 	if (IsLocalPlayerController() && HasAuthority())
 	{
-		const FString Name = PlayerDisplayName.IsEmpty() ? FString(FPlatformProcess::UserName()) : PlayerDisplayName;
+		// never the OS login name (it is the player's real account name): a fixed in-game name unless one is set
+		const FString Name = PlayerDisplayName.IsEmpty() ? FString(TEXT("Hero")) : PlayerDisplayName;
 		if (AGameModeBase* GameMode = GetWorld()->GetAuthGameMode(); GameMode && !Name.IsEmpty())
 		{
 			GameMode->ChangeName(this, Name.Left(24), false);
@@ -86,6 +89,11 @@ void AShooterPlayerController::BeginPlay()
 		HUDWidget = CreateWidget<UKochHUDWidget>(this, UKochHUDWidget::StaticClass());
 		HUDWidget->AddToPlayerScreen(0);
 	}
+	if (!WaypointWidget && UKochStoryFlowSubsystem::Get(this) && UKochStoryFlowSubsystem::Get(this)->IsActive())
+	{
+		WaypointWidget = CreateWidget<UKochWaypointWidget>(this, UKochWaypointWidget::StaticClass());
+		WaypointWidget->AddToPlayerScreen(1);
+	}
 
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{
@@ -94,6 +102,10 @@ void AShooterPlayerController::BeginPlay()
 	if (UKochKillFeedSubsystem* KillFeedSubsystem = GetWorld()->GetSubsystem<UKochKillFeedSubsystem>())
 	{
 		KillFeedSubsystem->OnKill.AddUniqueDynamic(this, &AShooterPlayerController::OnKillReported);
+	}
+	if (UKochCinematicSubsystem* Cinematics = UKochCinematicSubsystem::Get(this))
+	{
+		CinematicHandle = Cinematics->OnStateChanged.AddUObject(this, &AShooterPlayerController::OnCinematicStateChanged);
 	}
 	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
 	{
@@ -126,6 +138,10 @@ void AShooterPlayerController::BeginPlay()
 
 void AShooterPlayerController::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (UKochCinematicSubsystem* Cinematics = GetWorld() ? UKochCinematicSubsystem::Get(this) : nullptr)
+	{
+		Cinematics->OnStateChanged.Remove(CinematicHandle);
+	}
 	if (UKochStoryFlowSubsystem* Flow = UKochStoryFlowSubsystem::Get(this))
 	{
 		Flow->OnCardRequested.RemoveAll(this);
@@ -608,6 +624,22 @@ void AShooterPlayerController::RestoreGameInput()
 {
 	SetInputMode(FInputModeGameOnly());
 	SetShowMouseCursor(false);
+}
+
+void AShooterPlayerController::OnCinematicStateChanged(bool bPlaying, FName TriggerEvent)
+{
+	if (HUDWidget)
+	{
+		HUDWidget->SetVisibility(bPlaying ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (KillFeed)
+	{
+		KillFeed->SetVisibility(bPlaying ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
+	if (WaypointWidget)
+	{
+		WaypointWidget->SetVisibility(bPlaying ? ESlateVisibility::Collapsed : ESlateVisibility::HitTestInvisible);
+	}
 }
 
 void AShooterPlayerController::OnInteractKey()

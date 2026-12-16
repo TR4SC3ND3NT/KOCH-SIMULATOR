@@ -13,6 +13,7 @@
 #include "HAL/PlatformTime.h"
 #include "Kismet/GameplayStatics.h"
 #include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/FileHelper.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonReader.h"
@@ -240,7 +241,9 @@ void UKochShotSubsystem::StepShots()
 	if (!bRequested && Now - PlacedAt >= Shot.Hold)
 	{
 		Place(Shot); // the player may have been moved by physics or an enemy meanwhile
-		FScreenshotRequest::RequestScreenshot(Folder / (Shot.Name + TEXT(".png")), /*bShowUI*/ true, /*bAddFilenameSuffix*/ false);
+		// -KochShotsNoUI: scene only (loading-screen stills), else with the HUD (hand-in shots)
+		static const bool bNoUI = FParse::Param(FCommandLine::Get(), TEXT("KochShotsNoUI"));
+		FScreenshotRequest::RequestScreenshot(Folder / (Shot.Name + TEXT(".png")), /*bShowUI*/ !bNoUI, /*bAddFilenameSuffix*/ false);
 		bRequested = true;
 		UE_LOG(LogKochSimulator, Log, TEXT("KochShots: requested %s"), *Shot.Name);
 		return;

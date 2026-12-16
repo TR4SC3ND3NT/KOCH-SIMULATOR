@@ -88,6 +88,10 @@ protected:
 	UPROPERTY()
 	TObjectPtr<UKochPauseMenuWidget> PauseMenu;
 
+	/** Marker over the next route checkpoint */
+	UPROPERTY()
+	TObjectPtr<class UKochWaypointWidget> WaypointWidget;
+
 	UPROPERTY()
 	TObjectPtr<UKochCardWidget> Card;
 
@@ -194,6 +198,11 @@ protected:
 
 	/** Back to mouse-look play: game-only input, no cursor */
 	void RestoreGameInput();
+
+	/** An in-game cutscene (UKochCinematicSubsystem) started or ended: the HUD hides meanwhile */
+	void OnCinematicStateChanged(bool bPlaying, FName TriggerEvent);
+
+	FDelegateHandle CinematicHandle;
 
 	UFUNCTION()
 	void OnStoryEvent(FName EventName);

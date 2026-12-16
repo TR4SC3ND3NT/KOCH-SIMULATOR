@@ -245,7 +245,7 @@ bool UKochInkDialogue::CollectFallbackLines(const FString& Knot, TArray<FLine>& 
 	{
 		FLine Line;
 		Line.Speaker = LOCTEXT("PaSpeaker", "KOCH PA");
-		Line.Text = LOCTEXT("PaAlarm", "TODO_LORE: KOCH PA alarm announcement.");
+		Line.Text = LOCTEXT("PaAlarm", "Attention. Security breach on campus. All staff remain inside the buildings until further notice.");
 		Line.PreSfx = TEXT("pa_chime");
 		OutLines.Add(MoveTemp(Line));
 		return true;

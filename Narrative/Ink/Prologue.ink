@@ -5,7 +5,7 @@
 // Tags per line: #speaker:NAME, #dur:SECONDS (else reading time), #event:Story.Event (fired when the line shows),
 // #pre:<sound> (plays first, e.g. pa_chime / radio_on), #sfx:<sound> (plays with the line),
 // #voice:<asset> (recorded line in /Game/KochSimulator/Audio/VO; skipped while it does not exist).
-// Every line is a TODO_LORE placeholder until the lore author writes it (docs/lore/open_questions.md #4).
+// Draft lines (docs/lore/proposals/2026-12-15_full_game_draft.md) until the lore author replaces them (open_questions #4).
 // Import into the editor: py "<repo>/Scripts/Unreal/story/import_ink.py"
 
 -> DONE
@@ -15,39 +15,39 @@
 === pa_ambient ===
 {~ -> one | -> two | -> three}
 = one
-TODO_LORE: PA announcement, routine corporate notice. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_01
+Good morning, KOCH. Productivity targets for this quarter are posted on every floor. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_01
 -> DONE
 = two
-TODO_LORE: PA announcement, staff reminder. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_02
+Reminder: badges must be visible at all times. Unbadged persons will be reported. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_02
 -> DONE
 = three
-TODO_LORE: PA announcement, KOCH slogan or productivity message. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_03
+KOCH. Efficiency is loyalty. Loyalty is efficiency. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Ambient_03
 -> DONE
 
 === pa_alarm ===
-TODO_LORE: PA alarm, intruder on the campus, staff stay inside. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Alarm_01
+Attention. Security breach on campus. All staff remain inside the buildings until further notice. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_Alarm_01
 -> DONE
 
 === pa_all_clear ===
-TODO_LORE: PA all clear, back to work. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_AllClear_01
+The situation is under control. Please return to work. #speaker:KOCH PA #pre:pa_chime #voice:VO_PA_AllClear_01
 -> DONE
 
 // --- security radio (heard through the guards' handsets)
 
 === radio_suspicious ===
-TODO_LORE: radio, a guard reports something odd. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Suspicious_01
-TODO_LORE: radio, control tells him to check it out. #speaker:RADIO #voice:VO_Radio_Suspicious_02
+Control, alley post. Heard something by the gate. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Suspicious_01
+Copy. Check it out and report. #speaker:RADIO #voice:VO_Radio_Suspicious_02
 -> DONE
 
 === radio_alarm ===
-TODO_LORE: radio, control sends all units to the intruder. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Alarm_01
+All units, all units: armed intruder on site. Weapons free. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Alarm_01
 -> DONE
 
 === radio_search ===
-TODO_LORE: radio, lost him, sweep the area. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Search_01
+We lost him. Sweep the yard, nobody leaves. #speaker:RADIO #pre:radio_on #voice:VO_Radio_Search_01
 -> DONE
 
 === radio_gate_check ===
-TODO_LORE: radio, control calls the gate guard and gets no answer. #speaker:RADIO #pre:radio_on #voice:VO_Radio_GateCheck_01
-TODO_LORE: radio, control again, more worried. #speaker:RADIO #voice:VO_Radio_GateCheck_02
+Gate, this is control. Gate, respond. #speaker:RADIO #pre:radio_on #voice:VO_Radio_GateCheck_01
+Gate, do you copy? Somebody get eyes on the booth. #speaker:RADIO #voice:VO_Radio_GateCheck_02
 -> DONE

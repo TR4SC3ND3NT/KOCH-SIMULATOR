@@ -14,6 +14,7 @@ class APawn;
 class APlayerController;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FKochPlayerRespawned, APawn* /*NewPawn*/);
+DECLARE_MULTICAST_DELEGATE_OneParam(FKochCheckpointReached, AKochCheckpoint* /*Checkpoint*/);
 
 UCLASS()
 class KOCHSIMULATOR_API UKochCheckpointSubsystem : public UWorldSubsystem
@@ -32,8 +33,20 @@ public:
 
 	AKochCheckpoint* GetActiveCheckpoint() const { return Active.Get(); }
 
+	/** Save restore: marks Checkpoint reached and, if it is later than the active one, active; no event, no autosave. */
+	void RestoreCheckpoint(AKochCheckpoint* Checkpoint);
+
+	/** The loaded checkpoint with this save id (AKochCheckpoint::GetSaveId), or null. */
+	AKochCheckpoint* FindCheckpointById(FName SaveId) const;
+
+	/** Where the HUD waypoint points: the lowest-order unreached waypoint checkpoint after the active one. */
+	bool GetNextWaypoint(FVector& OutLocation);
+
 	/** The player got a new pawn after dying; scripted beats and the population reset themselves. */
 	FKochPlayerRespawned OnPlayerRespawned;
+
+	/** A respawn checkpoint became the active one by the player walking in (not by a restore). The save system listens. */
+	FKochCheckpointReached OnCheckpointReached;
 
 protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
@@ -60,6 +73,8 @@ private:
 
 	TWeakObjectPtr<AKochCheckpoint> Active;
 	TArray<TWeakObjectPtr<AKochCheckpoint>> Reached;
+	TArray<TWeakObjectPtr<AKochCheckpoint>> Waypoints; // by Order, for GetNextWaypoint
+	bool bWaypointsScanned = false;
 	TWeakObjectPtr<APlayerController> BoundController;
 	FTimerHandle BindTimer;
 	bool bHadPawn = false;

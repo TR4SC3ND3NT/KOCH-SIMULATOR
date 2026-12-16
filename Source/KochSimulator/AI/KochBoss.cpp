@@ -23,6 +23,7 @@
 #include "Engine/DamageEvents.h"
 #include "Engine/Scene.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
@@ -50,6 +51,11 @@ AKochBoss::AKochBoss()
 	ShieldMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("ShieldMesh"));
 	ShieldMesh->SetupAttachment(GetCapsuleComponent());
 	ShieldMesh->SetStaticMesh(Slab.Object);
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> Steel(TEXT("/Game/KochSimulator/Greybox/Materials/MI_Steel_Paint_Dark.MI_Steel_Paint_Dark"));
+	if (Steel.Succeeded())
+	{
+		ShieldMesh->SetMaterial(0, Steel.Object); // painted steel (the cube's own material is a grid)
+	}
 	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
 	ShieldMesh->SetCollisionObjectType(ECC_WorldDynamic);
 	ShieldMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
@@ -70,7 +76,7 @@ AKochBoss::AKochBoss()
 	VisorLight->SetAttenuationRadius(250.0f);
 	VisorLight->SetCastShadows(false);
 
-	BossName = NSLOCTEXT("KochBoss", "Name", "TODO_LORE: security chief name");
+	BossName = NSLOCTEXT("KochBoss", "Name", "Security Chief Dorn");
 	K9HealthThresholds = { 0.66f, 0.33f };
 	AIControllerClass = AAIController::StaticClass(); // own fight loop; the BP may keep the shooter controller (its StateTree is stopped)
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
@@ -80,10 +86,6 @@ void AKochBoss::BeginPlay()
 {
 	Super::BeginPlay();
 	VisorLight->SetLightColor(TelegraphColor);
-	if (UMaterialInstanceDynamic* Paint = ShieldMesh->CreateAndSetMaterialInstanceDynamic(0))
-	{
-		Paint->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.02f, 0.02f, 0.025f)); // black riot shield
-	}
 	GetAwareness()->SetPassive(true); // the fight loop below decides everything
 }
 
@@ -204,7 +206,7 @@ void AKochBoss::BeginReposition()
 	VisorLight->SetIntensity(KochBossVisorIdle);
 	bDashed = false;
 	NextMoveTime = 0.0;
-	SetBossState(EKochBossState::Reposition, FMath::FRandRange(RepositionTimeMin, RepositionTimeMax));
+	SetBossState(EKochBossState::Reposition, FMath::FRandRange(RepositionTimeMin, RepositionTimeMax) * Tempo());
 }
 
 void AKochBoss::UpdateReposition(float DeltaSeconds)
@@ -234,7 +236,7 @@ void AKochBoss::UpdateReposition(float DeltaSeconds)
 		Direction = (ToTarget + Side * 0.3f).GetSafeNormal();
 	}
 
-	if (!bDashed && FMath::FRand() < DashChance && GetCharacterMovement()->IsMovingOnGround())
+	if (!bDashed && FMath::FRand() < (bEnraged ? EnragedDashChance : DashChance) && GetCharacterMovement()->IsMovingOnGround())
 	{
 		bDashed = true;
 		LaunchCharacter(Direction * DashSpeed + FVector(0.0, 0.0, 120.0), true, true);
@@ -264,13 +266,13 @@ void AKochBoss::BeginTelegraph()
 	PlayBossSound(TelegraphSound, VisorLight->GetComponentLocation());
 	const APawn* Target = FightTarget.Get();
 	bShotgunAttack = Target && FVector::Dist2D(GetActorLocation(), Target->GetActorLocation()) < ShotgunRange;
-	SetBossState(EKochBossState::Telegraph, TelegraphTime);
+	SetBossState(EKochBossState::Telegraph, TelegraphTime * Tempo());
 }
 
 void AKochBoss::BeginAttack()
 {
 	VisorLight->SetIntensity(KochBossVisorIdle);
-	ShotsLeft = bShotgunAttack ? 1 : CarbineShots;
+	ShotsLeft = bShotgunAttack ? 1 : CarbineShots + (bEnraged ? EnragedExtraCarbineShots : 0);
 	NextShotTime = 0.0;
 	SetBossState(EKochBossState::Attack, 2.0f);
 }
@@ -378,7 +380,7 @@ float AKochBoss::TakeDamage(float Damage, FDamageEvent const& DamageEvent, ACont
 	}
 	const bool bOpen = BossState == EKochBossState::Telegraph || BossState == EKochBossState::Stagger;
 	const bool bHitShield = Hit.GetComponent() == ShieldMesh;
-	if (!bOpen && (bHitShield || (Source && IsFromFront(Source->GetActorLocation()))))
+	if (!bOpen && !bShieldBroken && (bHitShield || (Source && IsFromFront(Source->GetActorLocation()))))
 	{
 		// Blocked: sparks and a clang, no damage.
 		PlayBossSound(ShieldBlockSound, bHitShield ? FVector(Hit.ImpactPoint) : ShieldMesh->GetComponentLocation());
@@ -400,6 +402,10 @@ float AKochBoss::TakeDamage(float Damage, FDamageEvent const& DamageEvent, ACont
 	}
 
 	const bool bWasTelegraph = BossState == EKochBossState::Telegraph;
+	if (bShieldBroken)
+	{
+		Damage *= BrokenShieldDamageScale; // no shield: phase 2 would otherwise melt in seconds
+	}
 	const float Applied = Super::TakeDamage(Damage, DamageEvent, EventInstigator, DamageCauser);
 	if (!IsAlive())
 	{
@@ -421,6 +427,15 @@ float AKochBoss::TakeDamage(float Damage, FDamageEvent const& DamageEvent, ACont
 		return Applied;
 	}
 	UpdateHealthBar();
+	const float HealthShare = CurrentHP / FMath::Max(GetActiveTuning().MaxHealth, 1.0f);
+	if (!bShieldBroken && HealthShare <= ShieldBreakHealth)
+	{
+		BreakShield(ShotDirection);
+	}
+	if (!bEnraged && HealthShare <= EnrageHealth)
+	{
+		Enrage();
+	}
 	if (bWasTelegraph && Applied > 0.0f)
 	{
 		BeginStagger(); // hit in his opening
@@ -462,6 +477,10 @@ void AKochBoss::ReleaseK9()
 
 void AKochBoss::SetShieldUp(bool bUp)
 {
+	if (bShieldBroken)
+	{
+		return; // it lies on the ground
+	}
 	ShieldMesh->SetRelativeTransform(bUp ? ShieldUpTransform : ShieldDownTransform);
 	// Lowered, it must not soak the punish shots.
 	ShieldMesh->SetCollisionEnabled(bUp ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
@@ -503,4 +522,45 @@ FVector AKochBoss::GetMuzzleLocation() const
 		return Gun->GetSocketLocation(KochBossMuzzleSocket);
 	}
 	return GetPawnViewLocation() + GetActorForwardVector() * 60.0f - FVector(0.0, 0.0, 30.0);
+}
+
+////////////////////////////////////////////////////////////////////
+// Phases
+
+void AKochBoss::BreakShield(const FVector& HitDirection)
+{
+	bShieldBroken = true;
+	// the slab drops away as a physics body: the player sees why his shots land now
+	ShieldMesh->DetachFromComponent(FDetachmentTransformRules::KeepWorldTransform);
+	ShieldMesh->SetCollisionEnabled(ECollisionEnabled::PhysicsOnly);
+	ShieldMesh->SetCollisionResponseToAllChannels(ECR_Ignore);
+	ShieldMesh->SetCollisionResponseToChannel(ECC_WorldStatic, ECR_Block);
+	ShieldMesh->SetSimulatePhysics(true);
+	ShieldMesh->AddImpulse((HitDirection.GetSafeNormal2D() * 250.0f + FVector(0.0, 0.0, 150.0)), NAME_None, true);
+	if (ShieldBreakSound)
+	{
+		PlayBossSound(ShieldBreakSound, ShieldMesh->GetComponentLocation());
+	}
+	else if (ShieldBlockSound)
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, ShieldBlockSound, ShieldMesh->GetComponentLocation(), 1.0f, 0.6f, 0.0f, SoundAttenuation);
+	}
+	NotifyBossEvent(TEXT("Boss.Phase2"));
+	UE_LOG(LogKochSimulator, Display, TEXT("Boss: shield broken (phase 2)."));
+}
+
+void AKochBoss::Enrage()
+{
+	bEnraged = true;
+	ReleaseK9(); // one last dog
+	NotifyBossEvent(TEXT("Boss.Enraged"));
+	UE_LOG(LogKochSimulator, Display, TEXT("Boss: enraged."));
+}
+
+void AKochBoss::NotifyBossEvent(FName EventName) const
+{
+	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
+	{
+		Narrative->NotifyStoryEvent(EventName);
+	}
 }

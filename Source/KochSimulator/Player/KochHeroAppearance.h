@@ -69,6 +69,14 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
 	TArray<FKochHeroPart> Outfit;
 
+	/** Per-slot overrides for the body and face (a MetaHuman Blueprint sets its skin on the components, not the meshes);
+	 *  empty keeps the meshes' own. Used by AKochCinematicCharacter. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
+	TArray<TSoftObjectPtr<UMaterialInterface>> BodyMaterials;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Body")
+	TArray<TSoftObjectPtr<UMaterialInterface>> FaceMaterials;
+
 	/** Body anim with no weapon out (weapons bring their own: UKochWeaponData::ThirdPersonAnimClass). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Animation")
 	TSubclassOf<UAnimInstance> UnarmedAnimClass;

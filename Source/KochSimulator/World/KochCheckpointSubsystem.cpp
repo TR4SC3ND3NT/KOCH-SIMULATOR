@@ -94,7 +94,70 @@ void UKochCheckpointSubsystem::ReachCheckpoint(AKochCheckpoint* Checkpoint)
 	{
 		Active = Checkpoint;
 		UE_LOG(LogKochSimulator, Log, TEXT("Checkpoint reached: %s"), *Checkpoint->GetName());
+		OnCheckpointReached.Broadcast(Checkpoint);
 	}
+}
+
+void UKochCheckpointSubsystem::RestoreCheckpoint(AKochCheckpoint* Checkpoint)
+{
+	if (!Checkpoint)
+	{
+		return;
+	}
+	Checkpoint->MarkReached();
+	if (!Checkpoint->IsRespawnPoint())
+	{
+		return;
+	}
+	Reached.AddUnique(Checkpoint);
+	const AKochCheckpoint* Current = Active.Get();
+	if (!Current || Checkpoint->GetOrder() > Current->GetOrder())
+	{
+		Active = Checkpoint;
+	}
+}
+
+AKochCheckpoint* UKochCheckpointSubsystem::FindCheckpointById(FName SaveId) const
+{
+	for (TActorIterator<AKochCheckpoint> It(GetWorld()); It; ++It)
+	{
+		if (It->GetSaveId() == SaveId)
+		{
+			return *It;
+		}
+	}
+	return nullptr;
+}
+
+bool UKochCheckpointSubsystem::GetNextWaypoint(FVector& OutLocation)
+{
+	// checkpoints are not spatially loaded (placed by the AI scripts), so one scan finds them all; cached after it
+	if (!bWaypointsScanned)
+	{
+		bWaypointsScanned = true;
+		for (TActorIterator<AKochCheckpoint> It(GetWorld()); It; ++It)
+		{
+			if (It->IsWaypoint())
+			{
+				Waypoints.Add(*It);
+			}
+		}
+		Waypoints.Sort([](const TWeakObjectPtr<AKochCheckpoint>& A, const TWeakObjectPtr<AKochCheckpoint>& B)
+		{
+			return A.IsValid() && B.IsValid() && A->GetOrder() < B->GetOrder();
+		});
+	}
+	const int32 ActiveOrder = Active.IsValid() ? Active->GetOrder() : 0;
+	for (const TWeakObjectPtr<AKochCheckpoint>& Weak : Waypoints)
+	{
+		const AKochCheckpoint* Checkpoint = Weak.Get();
+		if (Checkpoint && !Checkpoint->IsReached() && Checkpoint->GetOrder() > ActiveOrder)
+		{
+			OutLocation = Checkpoint->GetActorLocation();
+			return true;
+		}
+	}
+	return false;
 }
 
 AKochCheckpoint* UKochCheckpointSubsystem::PickRespawnCheckpoint() const
