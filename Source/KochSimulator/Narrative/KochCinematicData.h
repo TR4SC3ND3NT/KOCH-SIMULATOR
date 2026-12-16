@@ -9,6 +9,7 @@
 #include "KochCinematicData.generated.h"
 
 class ULevelSequence;
+class USoundBase;
 
 /** One subtitle line at a time in the sequence (s from its start). */
 USTRUCT(BlueprintType)
@@ -28,6 +29,25 @@ struct FKochCinematicLine
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Line", meta = (MultiLine = true))
 	FText Line;
+};
+
+/** One sound of the scene (2D: the cameras cut too fast for placed sources). */
+USTRUCT(BlueprintType)
+struct FKochCinematicSound
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound", meta = (ClampMin = 0, Units = "s"))
+	float Time = 0.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound")
+	TObjectPtr<USoundBase> Sound;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound", meta = (ClampMin = 0))
+	float Volume = 1.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Sound", meta = (ClampMin = 0.1))
+	float Pitch = 1.0f;
 };
 
 UCLASS(BlueprintType)
@@ -84,6 +104,10 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cinematic")
 	TArray<FKochCinematicLine> Lines;
+
+	/** Steps, engines, hits: Scripts/Unreal/story/set_cinematic_sounds.py. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cinematic")
+	TArray<FKochCinematicSound> Sounds;
 
 	/** Place / time caption, bottom left (empty = none). */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Cinematic")

@@ -50,6 +50,10 @@ private:
 	UPROPERTY(config)
 	float OnDistance = 2500.0f;
 
+	/** This many of the nearest lamps cast shadows. */
+	UPROPERTY(config)
+	int32 MaxShadowed = 3;
+
 	/** Multiplies the density of every height fog in the map (the blue haze); 1 = untouched. */
 	UPROPERTY(config)
 	float FogDensityScale = 0.35f;

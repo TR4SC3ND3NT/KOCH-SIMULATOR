@@ -131,7 +131,7 @@ void UKochZombieComponent::StartShambling()
 	bStarted = true;
 	const AKochEnemyCharacter* Enemy = Zombie.Get();
 	bShambler = !Enemy->ActorHasTag(ZombieGateGuardTag) && !Enemy->IsA<AKochBoss>() && !Enemy->IsA<AKochSpecialBase>()
-		&& !Enemy->IsA<AKochHunter>() && !Enemy->IsA<AKochHookEnemy>();
+		&& !Enemy->IsA<AKochHunter>() && !Enemy->IsA<AKochHookEnemy>() && !Enemy->IsMarksman();
 	if (!bShambler)
 	{
 		GetWorld()->GetTimerManager().ClearTimer(ThinkTimer); // green only: his own script or fight loop goes on

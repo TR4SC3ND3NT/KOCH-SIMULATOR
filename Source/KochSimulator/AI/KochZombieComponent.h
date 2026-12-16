@@ -1,6 +1,6 @@
 // Zombie mode of the KOCH enemies (koch.Zombies, on by default): every enemy's skin turns green; the regular guards also
 // lose the gun and the squad tactics, shamble at the player once alerted and claw him up close. The boss, the specials, the
-// hunter and the scripted gate guard keep their own fight and only turn green.
+// hunter, the marksman (Donk) and the scripted gate guard keep their own fight and only turn green.
 // Added at run time by AKochEnemyCharacter::BeginPlay. 0.2 s timer, no Tick. Owner: R3 AI; look R2.
 
 #pragma once

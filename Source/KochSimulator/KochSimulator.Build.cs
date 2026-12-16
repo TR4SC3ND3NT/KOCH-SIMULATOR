@@ -38,7 +38,7 @@ public class KochSimulator : ModuleRules
 
 		// ImageWrapper/ImageCore: save-game thumbnails (JPEG in the save, decoded for the menu and the loading screen);
 		// AssetRegistry: cinematics found by class under /Game/KochSimulator/Narrative
-		PrivateDependencyModuleNames.AddRange(new string[] { "ImageWrapper", "ImageCore", "AssetRegistry", "RenderCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ImageWrapper", "ImageCore", "AssetRegistry", "RenderCore", "ApplicationCore" });
 
 		// Ink dialogue (Narrative, R4) uses the Inkpot plugin only where the .uproject enables it and its source is checked
 		// out (git submodule); otherwise KOCH_WITH_INKPOT=0 and the dialogue falls back to plain subtitle lines.

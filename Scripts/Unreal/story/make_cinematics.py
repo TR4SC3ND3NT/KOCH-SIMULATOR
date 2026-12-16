@@ -34,7 +34,7 @@ CASE_TRANSFORM = unreal.Transform(location=unreal.Vector(0.0, -22.0, 126.0),
 STREET_START = (15500.0, 13000.0, -90.0)   # x, y, facing yaw of PlayerStart_Prologue (capsule centre z 789)
 BOSS_MARK = (16300.0, 2550.0, -90.0)       # arena edge, facing the boss's spawn (16300, 900)
 BOSS_SPOT = (16300.0, 900.0)
-GARDEN_EXIT = (10500.0, 2300.0, 180.0)     # AI_CP_GardenExit (setup_campaign.py), walking west out of the garden
+GARDEN_EXIT = (9850.0, 2300.0, 180.0)      # just west of the hedge arch: 650 cm further in, the cameras stood inside the hedges
 # Ground heights (cm) when the editor trace misses unloaded cells: street 697 (PlayerStart 789 - 92 half height),
 # yard and garden 535 (same terrace as A and C; setup_prologue_ai notes yard 535, hall 640).
 GROUND = {"Arrival": 697.0, "BossIntro": 535.0, "BossDefeated": 535.0, "Outro": 535.0}
@@ -65,7 +65,8 @@ SCENES = [
         "lines": [(1.5, 0.0, "", "That was for the badge you took.")],
         "walk_from": -300.0, "walk_seconds": 3.0,
         "shots": [
-            (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (260.0, -110.0, 120.0))], "hero"),
+            # nearly still: 50 cm closer a spruce covers him
+            (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (335.0, -175.0, 100.0))], "hero"),
             (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (0.0, 0.0, EYE))], "eye"),
         ],
     },
@@ -80,8 +81,8 @@ SCENES = [
         "shots": [
             # low, in front of him as he comes through the hedges
             (0.0, 5.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (5.0, (560.0, -90.0, 70.0))], "hero"),
-            # crane up behind him as he walks away into the campus
-            (5.0, 12.0, 24.0, 4.0, [(5.0, (-250.0, 80.0, 180.0)), (12.0, (-500.0, 150.0, 900.0))], "hero"),
+            # crane up behind him as he walks away over the open ground (stays in front of the hedge and the trees)
+            (5.0, 12.0, 28.0, 4.0, [(5.0, (330.0, 110.0, 170.0)), (12.0, (260.0, 170.0, 520.0))], "hero"),
         ],
     },
 
@@ -131,6 +132,12 @@ def ground_z(world, x, y, fallback, top=2500.0):
 
 def remove_marks():
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    # marks outside the loaded cells too: every earlier run left a second set behind
+    res = unreal.WorldPartitionBlueprintLibrary.get_actor_descs()
+    descs = (res[-1] if isinstance(res, tuple) else res) or []
+    guids = [d.get_editor_property("guid") for d in descs if str(d.get_editor_property("label")).startswith("CINE_Mark_")]
+    if guids:
+        unreal.WorldPartitionBlueprintLibrary.load_actors(guids)
     old = [a for a in eas.get_all_level_actors() if MARK_TAG in [str(t) for t in a.get_editor_property("tags")]]
     for a in old:
         eas.destroy_actor(a)

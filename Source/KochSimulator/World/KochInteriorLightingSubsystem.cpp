@@ -80,9 +80,11 @@ void UKochInteriorLightingSubsystem::UpdateVisibility()
 	{
 		return;
 	}
-	// Each lamp is on only near the player (92+ lamps with shadows would not fit the frame budget).
+	// On only near the player and on his own storey; the nearest few cast shadows (every lamp with shadows, over four
+	// floors, would not fit the frame budget).
 	const FVector PlayerLocation = Player->GetActorLocation();
-	const float OnDistSq = FMath::Square(OnDistance);
+	const double OnDistSq = FMath::Square(static_cast<double>(OnDistance));
+	TArray<TPair<double, ULightComponent*>, TInlineAllocator<32>> Lit;
 	for (ARectLight* Fixture : Fixtures)
 	{
 		if (!Fixture)
@@ -90,10 +92,26 @@ void UKochInteriorLightingSubsystem::UpdateVisibility()
 			continue;
 		}
 		ULightComponent* Light = Fixture->GetLightComponent();
-		const bool bOn = FVector::DistSquared(Fixture->GetActorLocation(), PlayerLocation) < OnDistSq;
+		const FVector Offset = Fixture->GetActorLocation() - PlayerLocation;
+		const double DistSq = Offset.SizeSquared();
+		// on the stairs both storeys count
+		const bool bOn = DistSq < OnDistSq && Offset.Z > -160.0 && Offset.Z < 420.0;
 		if (Light->IsVisible() != bOn)
 		{
 			Light->SetVisibility(bOn);
+		}
+		if (bOn)
+		{
+			Lit.Emplace(DistSq, Light);
+		}
+	}
+	Lit.Sort([](const TPair<double, ULightComponent*>& A, const TPair<double, ULightComponent*>& B) { return A.Key < B.Key; });
+	for (int32 Index = 0; Index < Lit.Num(); ++Index)
+	{
+		const bool bShadow = Index < MaxShadowed;
+		if (Lit[Index].Value->CastShadows != bShadow)
+		{
+			Lit[Index].Value->SetCastShadows(bShadow);
 		}
 	}
 }

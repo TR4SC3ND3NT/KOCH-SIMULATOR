@@ -1,6 +1,10 @@
 // See KochHookEnemy.h.
 
 #include "KochHookEnemy.h"
+#include "Sound/SoundBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Combat/KochDamageTypes.h"
+#include "AI/KochPopulationSubsystem.h"
 #include "KochAwarenessComponent.h"
 #include "KochDifficultySubsystem.h"
 #include "KochHookAIController.h"
@@ -207,6 +211,7 @@ void AKochHookEnemy::Tick(float DeltaSeconds)
 	if (IsAlive())
 	{
 		UpdateHook(DeltaSeconds);
+		UpdateCleave();
 	}
 	else
 	{
@@ -285,6 +290,28 @@ void AKochHookEnemy::ThrowHook(const AActor& Target, const FKochHookTuning& Hook
 		ActiveHook = Thrown;
 		ThrowBlend = 1.0f;
 		UE_LOG(LogKochSimulator, Log, TEXT("%s throws the hook (guess: %s)"), *GetName(), Guess);
+	}
+}
+
+void AKochHookEnemy::UpdateCleave()
+{
+	const UKochAwarenessComponent* Senses = GetAwareness();
+	APawn* Target = Senses ? Cast<APawn>(Senses->GetTarget()) : nullptr;
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (!Target || Now < NextCleaveTime || IsHooking() || IsBlinded() || Target->ActorHasTag(FName("Dead")) || !Senses->HasLineOfSight()
+		|| FVector::Dist(GetActorLocation(), Target->GetActorLocation()) > CleaveRange || UKochPopulationSubsystem::IsPlayerShielded(this))
+	{
+		return;
+	}
+	NextCleaveTime = Now + CleaveInterval;
+	ThrowBlend = 1.0f; // the hook arm whips forward and sinks back
+	const int32 Level = FMath::Clamp(static_cast<int32>(UKochDifficultySubsystem::GetCurrent(this)), 0, 2);
+	const FVector Push = (Target->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	const FHitResult Hit(Target, nullptr, Target->GetActorLocation(), -Push);
+	UGameplayStatics::ApplyPointDamage(Target, static_cast<float>(CleaveDamage[Level]), Push, Hit, GetController(), this, UKochMeleeDamageType::StaticClass());
+	if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/KochSimulator/Combat/Audio/A_impactPunch_heavy_004.A_impactPunch_heavy_004")))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, Target->GetActorLocation());
 	}
 }
 

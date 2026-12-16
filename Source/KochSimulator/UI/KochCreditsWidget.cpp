@@ -48,6 +48,7 @@ void UKochCreditsWidget::NativeOnInitialized()
 
 	// team: AGENTS.md roles (R1-R4)
 	AddHeading(LOCTEXT("Team", "TEAM"));
+	AddEntry(LOCTEXT("Lead", "Team leader"), LOCTEXT("LeadName", "Isa"));
 	AddEntry(LOCTEXT("R1", "World and map"), LOCTEXT("R1Name", "Transcendentalism"));
 	AddEntry(LOCTEXT("R2", "Characters and animation"), LOCTEXT("R2Name", "Azamat"));
 	AddEntry(LOCTEXT("R3", "Gameplay and combat"), LOCTEXT("R3Name", "Ulukbek"));

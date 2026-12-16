@@ -207,6 +207,18 @@ void AKochEnemyCharacter::ApplyTuning(EKochDifficulty Difficulty)
 	ApplyMoveSpeed();
 }
 
+void AKochEnemyCharacter::MakeBoss(const FText& Name, float HealthScale)
+{
+	DisplayName = Name;
+	const EKochDifficulty Difficulty = UKochDifficultySubsystem::GetCurrent(this);
+	Tuning.FindOrAdd(Difficulty); // a type without an entry plays on the struct defaults
+	for (TPair<EKochDifficulty, FKochEnemyTuning>& Entry : Tuning)
+	{
+		Entry.Value.MaxHealth *= HealthScale;
+	}
+	ApplyTuning(Difficulty);
+}
+
 void AKochEnemyCharacter::SetStaffMode(UBlendSpace* Locomotion, float WalkSpeed)
 {
 	if (Weapon)

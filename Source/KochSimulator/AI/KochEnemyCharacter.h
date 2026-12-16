@@ -32,6 +32,12 @@ public:
 	UKochAwarenessComponent* GetAwareness() const { return Awareness; }
 	const FText& GetDisplayName() const { return DisplayName; }
 	void SetDisplayName(const FText& Name) { DisplayName = Name; }
+
+	/** After spawning: a named boss with HealthScale times his tuned health on every difficulty (AKochEncounter). */
+	void MakeBoss(const FText& Name, float HealthScale);
+
+	/** Fights as a marksman (Donk): keeps his gun and tactics as a zombie. */
+	bool IsMarksman() const { return bAimAtHead; }
 	USkeletalMeshComponent* GetFaceMesh() const { return FaceMesh; }
 	USoundBase* GetHeadshotKillSound() const { return HeadshotKillSound; }
 	float GetBurstDuration() const { return BurstDuration; }

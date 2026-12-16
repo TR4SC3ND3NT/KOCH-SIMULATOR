@@ -60,6 +60,16 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Hook")
 	float MaxHookRange = 1800.0f;
 
+	/** Swing at arm's length (the hook itself only pulls); damage per difficulty Easy, Medium, Hard. */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave")
+	FVector CleaveDamage = FVector(12.0, 20.0, 30.0);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave", meta = (Units = "cm"))
+	float CleaveRange = 190.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave", meta = (Units = "s"))
+	float CleaveInterval = 1.6f;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -77,6 +87,7 @@ private:
 	void SetUpBody();
 	int32 AddPosedBone(const TCHAR* Prefix, int32 PosedParent = INDEX_NONE);
 	void UpdateHook(float DeltaSeconds);
+	void UpdateCleave();
 	void ThrowHook(const AActor& Target, const FKochHookTuning& Hook);
 	FKochHookTuning CurrentHookTuning() const;
 	void UpdatePose(float DeltaSeconds);
@@ -91,6 +102,7 @@ private:
 
 	float WindupLeft = 0.0f;
 	double NextHookTime = 0.0;
+	double NextCleaveTime = 0.0;
 	float WalkPhase = 0.0f;
 	float ThrowBlend = 0.0f;
 	float DeathBlend = 0.0f;

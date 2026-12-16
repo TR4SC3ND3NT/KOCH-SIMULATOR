@@ -44,6 +44,12 @@ public:
 
 	virtual void SetToDefaults() override;
 
+	/** Mac: the engine always saves "windowed", full screen is KOCH's own switch (see KochMacFullScreen.h). */
+	virtual void SaveSettings() override;
+
+	bool GetMacFullScreen() const { return bMacFullScreen; }
+	void SetMacFullScreen(bool bEnabled) { bMacFullScreen = bEnabled; }
+
 	/** Applies upscaler/render scale and volumes now (audio needs a world for its device). */
 	void ApplyKochSettings(const UObject* WorldContextObject);
 
@@ -119,6 +125,9 @@ protected:
 
 	UPROPERTY(Config)
 	bool bMotionBlur = true;
+
+	UPROPERTY(Config)
+	bool bMacFullScreen = true;
 
 	UPROPERTY(Config)
 	EKochUpscaler Upscaler = EKochUpscaler::TSR;
