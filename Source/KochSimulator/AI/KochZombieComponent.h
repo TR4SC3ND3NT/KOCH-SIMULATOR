@@ -50,6 +50,12 @@ public:
 	/** A boss with the guards' build and clothes (Donk) must stand out from his helpers: soaked in blood, pale skin. */
 	void DressAsBoss();
 
+	/**
+	 * Takes off brows, beard, hair shadows and, with this chance, the hair: grooms are the dearest part of a crowd. The giant is
+	 * shaved too: his hair floated off his head for moments.
+	 */
+	void ThinHair(float BaldShare);
+
 	/** Screamed awake: faster for Seconds. */
 	void Frenzy(float Seconds);
 
@@ -62,9 +68,6 @@ private:
 
 	/** Multiplies the lit outfit by Overlay. */
 	void CoverClothes(class UMaterialInterface* Overlay) const;
-
-	/** Regular zombies lose brows, beards and (most of them) their hair: grooms are the dearest part of a crowd. */
-	void ThinHair();
 	void Think();
 	/** First think step, when the spawner has tagged him: picks the kind, takes the gun away, sets body and speed. */
 	void Turn();

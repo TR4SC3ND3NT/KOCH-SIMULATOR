@@ -64,6 +64,7 @@ void AKochBrute::BeginPlay()
 	if (UKochZombieComponent* Infection = FindComponentByClass<UKochZombieComponent>())
 	{
 		Infection->TintSkin(FLinearColor(0.14f, 0.36f, 0.10f)); // old, dark flesh
+		Infection->ThinHair(1.0f);
 	}
 	if (Anim)
 	{

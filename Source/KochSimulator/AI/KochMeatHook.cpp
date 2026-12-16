@@ -4,6 +4,7 @@
 #include "KochSimulator.h"
 #include "KochSimulatorCharacter.h"
 #include "CollisionQueryParams.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
@@ -15,27 +16,29 @@ namespace
 {
 	constexpr float HookRadius = 35.0f;      // cm; sweep radius of the hook head
 	constexpr float ReturnSpeedScale = 1.5f;
-	constexpr float ChainThickness = 0.05f;  // scale of the 100 cm engine cylinder
+	constexpr float LinkPitch = 11.5f;       // cm between links (SM_ChainLink is 15.6 long, so they interlock)
+	constexpr float HookRing = -42.0f;       // cm along the hook: its ring, where the chain holds it
+	constexpr float HookRingHeight = 14.0f;
+	constexpr float ChainSag = 0.05f;        // middle of the chain hangs this fraction of its length
 }
 
 AKochMeatHook::AKochMeatHook()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cone(TEXT("/Engine/BasicShapes/Cone.Cone"));
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
+	// both made by Scripts/Unreal/ai/setup_meat_hook.py
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> HookMesh(TEXT("/Game/KochSimulator/Characters/Specials/Hook/SM_MeatHook.SM_MeatHook"));
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> LinkMesh(TEXT("/Game/KochSimulator/Characters/Specials/Hook/SM_ChainLink.SM_ChainLink"));
 
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Head = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Head"));
 	Head->SetupAttachment(RootComponent);
-	Head->SetStaticMesh(Cone.Object);
-	Head->SetRelativeRotation(FRotator(-90.0f, 0.0f, 0.0f)); // cone tip along +X
-	Head->SetRelativeScale3D(FVector(0.35f, 0.35f, 0.5f));
+	Head->SetStaticMesh(HookMesh.Object); // flies along +X, the point curling back
 	Head->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
-	Chain = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Chain"));
+	Chain = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Chain"));
 	Chain->SetupAttachment(RootComponent);
-	Chain->SetStaticMesh(Cylinder.Object);
+	Chain->SetStaticMesh(LinkMesh.Object);
 	Chain->SetUsingAbsoluteLocation(true);
 	Chain->SetUsingAbsoluteRotation(true);
 	Chain->SetUsingAbsoluteScale(true);
@@ -181,9 +184,29 @@ void AKochMeatHook::UpdateChain()
 	{
 		return;
 	}
-	const FVector Hand = Puller->GetActorLocation() + HandOffset(*Puller);
-	const FVector Span = GetActorLocation() - Hand;
-	Chain->SetWorldLocation(Hand + Span * 0.5);
-	Chain->SetWorldRotation(FRotationMatrix::MakeFromZ(Span.GetSafeNormal()).Rotator());
-	Chain->SetWorldScale3D(FVector(ChainThickness, ChainThickness, Span.Size() / 100.0));
+	const FVector Ring = GetActorTransform().TransformPosition(FVector(HookRing, 0.0, HookRingHeight));
+	const FVector Span = (bHasChainEnd ? ChainEnd : Puller->GetActorLocation() + HandOffset(*Puller)) - Ring;
+	const double Length = Span.Size();
+	const int32 Count = Length > LinkPitch ? FMath::CeilToInt32(Length / LinkPitch) : 0;
+	const FVector Along = Span.GetSafeNormal();
+	const double Sag = State == EState::Pulling ? 0.0 : Length * ChainSag; // taut while it drags
+
+	// from the hook back to the wrist, every other link turned a quarter; links only grow in number, spare ones have no size
+	const int32 Old = Chain->GetInstanceCount();
+	Links.SetNum(FMath::Max(Count, Old), EAllowShrinking::No);
+	for (int32 Index = 0; Index < Links.Num(); ++Index)
+	{
+		const double At = Count > 0 ? FMath::Min(1.0, Index * LinkPitch / Length) : 0.0;
+		const FVector Slope = Along - FVector::UpVector * (Length > 1.0 ? 4.0 * Sag / Length * (1.0 - 2.0 * At) : 0.0);
+		const FQuat Turn = FRotationMatrix::MakeFromX(Slope).ToQuat() * FQuat(FVector::XAxisVector, Index % 2 ? UE_HALF_PI : 0.0);
+		Links[Index] = FTransform(Turn, Ring + Span * At - FVector::UpVector * (4.0 * Sag * At * (1.0 - At)), Index < Count ? FVector::OneVector : FVector::ZeroVector);
+	}
+	if (Old > 0)
+	{
+		Chain->BatchUpdateInstancesTransforms(0, TArrayView<const FTransform>(Links.GetData(), Old), true, true);
+	}
+	for (int32 Index = Old; Index < Links.Num(); ++Index)
+	{
+		Chain->AddInstance(Links[Index], true);
+	}
 }

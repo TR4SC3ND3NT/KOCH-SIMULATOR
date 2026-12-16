@@ -218,11 +218,11 @@ void UKochZombieComponent::TintSkin(const FLinearColor& Colour)
 	}
 }
 
-void UKochZombieComponent::ThinHair()
+void UKochZombieComponent::ThinHair(float BaldShare)
 {
 	// Seven haired zombies cost about 17 fps on an M5 (33 against 50): most are bald, none keeps brows, beard or hair shadows.
 	// Grooms by class name, as in KochGore.cpp: no module dependency on the hair plugin. Hidden at spawn, never put back.
-	const bool bBald = FMath::FRand() < ZombieBaldShare;
+	const bool bBald = FMath::FRand() < BaldShare;
 	TInlineComponentArray<UPrimitiveComponent*> Parts(Zombie.Get());
 	for (UPrimitiveComponent* Part : Parts)
 	{
@@ -355,7 +355,7 @@ void UKochZombieComponent::Turn()
 	BaseSpeed = ZombieSpeed(Difficulty) * FMath::FRandRange(0.88f, 1.12f);
 	ClawDamage = ZombieClawDamage(Difficulty) * Row.Damage;
 	TintSkin(Row.Skin);
-	ThinHair();
+	ThinHair(ZombieBaldShare);
 	Enemy->SetDisplayName(FText::FromString(FString::Printf(TEXT("Zombie %s"), Row.Name)));
 	Enemy->ScaleHealth(Row.Health);
 	Enemy->OnPawnDeath.AddUniqueDynamic(this, &UKochZombieComponent::HandleDeath);

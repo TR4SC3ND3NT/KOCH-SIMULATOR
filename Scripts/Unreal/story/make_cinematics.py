@@ -60,7 +60,7 @@ SCENES = [
             # close on his visor
             (3.5, 6.0, 85.0, 1.8, [(3.5, (1350.0, 60.0, 180.0)), (6.0, (1380.0, 40.0, 175.0))], "boss_head"),
             # over the hero's shoulder, into his eyes
-            (6.0, 9.0, 30.0, 2.8, [(6.0, (-160.0, 70.0, 175.0)), (9.0, (0.0, 0.0, EYE))], "eye"),
+            (6.0, 9.0, 30.0, 2.8, [(6.0, (-160.0, 70.0, 175.0)), (9.0, (14.0, 38.0, EYE + 2.0))], "eye"),
         ],
     },
     {
@@ -71,7 +71,7 @@ SCENES = [
         "walk_from": -450.0, "walk_seconds": 2.4,
         "shots": [
             (0.0, 4.0, 35.0, 8.0, [(0.0, (440.0, -170.0, 95.0)), (4.0, (400.0, -155.0, 120.0))], "hero"),
-            (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (0.0, 0.0, EYE))], "eye"),
+            (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (14.0, 38.0, EYE + 2.0))], "eye"),
         ],
     },
     {
@@ -87,7 +87,7 @@ SCENES = [
             # under him as he roars
             (3.2, 6.2, 24.0, 4.0, [(3.2, (1230.0, 60.0, 60.0)), (6.2, (1290.0, 40.0, 70.0))], "boss_head"),
             # over the hero's shoulder, into his eyes
-            (6.2, 9.0, 28.0, 4.0, [(6.2, (-190.0, 75.0, 178.0)), (9.0, (0.0, 0.0, EYE))], "eye"),
+            (6.2, 9.0, 28.0, 4.0, [(6.2, (-190.0, 75.0, 178.0)), (9.0, (14.0, 38.0, EYE + 2.0))], "eye"),
         ],
     },
     {
@@ -409,9 +409,9 @@ def build_scene(scene, world):
             pos = local_to_world(feet, yaw, local)
             hero = hero_feet_at(scene, feet, yaw, t)
             if target == "eye":
-                # the last key is the player's own view; earlier keys look where he will look
+                # the last key has the player's own view from beside his head (through it, the lens cuts the face open); earlier keys look where he will look
                 ahead = local_to_world(feet, yaw, (2000.0, 0.0, EYE - 100.0))
-                rot = eye_rot if local == (0.0, 0.0, EYE) else look(pos, ahead)
+                rot = eye_rot if t == cam_keys[-1][0] else look(pos, ahead)
                 focus = 2000.0
             elif target in ("boss", "boss_head") and boss_feet:
                 aim = (boss_feet[0], boss_feet[1], boss_feet[2] + (tall - 15.0 if target == "boss_head" else tall * 0.6))

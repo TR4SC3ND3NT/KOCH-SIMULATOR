@@ -15,6 +15,7 @@
 #include "Components/BoxComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
 #include "GameFramework/PlayerController.h"
 #include "TimerManager.h"
 #include "KochSimulator.h"
@@ -29,6 +30,7 @@ namespace
 	constexpr float EncounterRestartDelay = 4.0f;    // s after a death, for fights that start on an event
 	const FName EncounterDeadTag(TEXT("Dead"));
 	// the director and the music treat these as "a boss fight is on / over" (no hordes meanwhile, boss stem)
+	constexpr double EncounterFloorHeight = 250.0; // cm: closer in height is the same floor
 	const FName EncounterBossOn(TEXT("Boss.Start"));
 	const FName EncounterBossOff(TEXT("Boss.Aborted"));
 }
@@ -320,12 +322,15 @@ void AKochEncounter::CelebrateBoss()
 	ToSpawn = 0;
 	WaveIndex = Waves.Num();
 	WinAt = GetWorld()->GetTimeSeconds() + 3.2;
-	// his helpers fall with him
-	for (const TWeakObjectPtr<AKochEnemyCharacter>& Weak : Alive)
+	// his helpers fall with him, and so does a guard of the campus who walked in: nobody stands beside the hero in the scene after it
+	const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
+	for (TActorIterator<AKochEnemyCharacter> It(GetWorld()); It; ++It)
 	{
-		if (AKochEnemyCharacter* Helper = Weak.Get(); Helper && Helper->IsAlive())
+		const bool bHere = Player && FVector::Dist2D(It->GetActorLocation(), Player->GetActorLocation()) < ClearRadius
+			&& FMath::Abs(It->GetActorLocation().Z - Player->GetActorLocation().Z) < EncounterFloorHeight;
+		if (It->IsAlive() && (bHere || Alive.Contains(*It)))
 		{
-			UGameplayStatics::ApplyDamage(Helper, 100000.0f, nullptr, this, nullptr);
+			UGameplayStatics::ApplyDamage(*It, 100000.0f, nullptr, this, nullptr);
 		}
 	}
 	if (APlayerController* PC = GetWorld()->GetFirstPlayerController())

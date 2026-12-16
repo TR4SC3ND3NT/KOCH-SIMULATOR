@@ -7,6 +7,8 @@
 #      KOCH_REC_CMDS=tick:command;... , KOCH_REC_BOSS (part of a class name to aim at first), KOCH_REC_RANGE=min,max (cm),
 #      KOCH_REC_SHOTS=0 (no frames: a quick test), KOCH_REC_BLEED=tick (from here the boss loses health by himself),
 #      KOCH_REC_BOX=x0,x1,y0,y1 (he stays inside: a corridor, not its classrooms)
+#      KOCH_REC_MEET=x,y,z (the boss and his nearest helpers are brought here when he has spawned: an open place for the camera)
+#      KOCH_REC_ALONE=1 (only the boss: his helpers are taken away)
 #      KOCH_REC_EVERY=n (a frame every n ticks: a cheap look)
 import math
 import os
@@ -21,6 +23,7 @@ WAIT = [float(v) for v in E.get("KOCH_REC_WAIT", E["KOCH_REC_AT"]).split(",")]
 CMDS = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in E.get("KOCH_REC_CMDS", "").split(";") if c]
 BOSS, SHOTS, BLEED = E.get("KOCH_REC_BOSS", ""), E.get("KOCH_REC_SHOTS", "1") != "0", int(E.get("KOCH_REC_BLEED", "999999"))
 BOX = [float(v) for v in E["KOCH_REC_BOX"].split(",")] if "KOCH_REC_BOX" in E else None
+MEET = [float(v) for v in E["KOCH_REC_MEET"].split(",")] if "KOCH_REC_MEET" in E else None
 EVERY = int(E.get("KOCH_REC_EVERY", "1"))
 NEAR, FAR = (float(v) for v in E.get("KOCH_REC_RANGE", "280,430").split(","))
 os.makedirs(OUT, exist_ok=True)
@@ -53,6 +56,17 @@ def pick(pawn, eye):
     return best
 
 
+def meet():
+    """Once, when the boss is there: he and three others stand at MEET."""
+    foes = [f for f in unreal.GameplayStatics.get_all_actors_of_class(S["pc"], unreal.KochEnemyCharacter) if alive(f)]
+    boss = next((f for f in foes if BOSS in f.get_class().get_name()), None)
+    if boss:
+        others = sorted((f for f in foes if f != boss), key=lambda f: unreal.MathLibrary.vector_distance(f.get_actor_location(), boss.get_actor_location()))
+        for i, foe in enumerate([boss] + others[:3]):
+            foe.set_actor_location(unreal.Vector(MEET[0] + 130.0 * (i % 2), MEET[1] + 170.0 * ((i + 1) // 2) * (1 if i % 2 else -1), MEET[2]), False, True)
+        S["met"] = True
+
+
 def tick(_dt):
     pc = S["pc"]
     if pc is None or not unreal.SystemLibrary.is_valid(pc):
@@ -76,13 +90,30 @@ def tick(_dt):
         if n == 250:
             pawn.set_actor_location(unreal.Vector(*AT[:3]), False, True)
             pc.set_control_rotation(unreal.Rotator(roll=0.0, pitch=0.0, yaw=AT[3]))
+        if MEET and n > 262 and not S.get("met"):
+            meet()
+        if E.get("KOCH_REC_ALONE") and n > 250 and n % 5 == 0:
+            for other in unreal.GameplayStatics.get_all_actors_of_class(pc, unreal.KochEnemyCharacter):
+                if BOSS not in other.get_class().get_name():
+                    other.destroy_actor()
         at = pawn.get_actor_location()
         eye = at + unreal.Vector(0.0, 0.0, 64.0)
         if n > 250 and (n % 15 == 0 or (S["foe"] and not alive(S["foe"]))):
             S["foe"] = pick(pawn, eye)
         foe, want, turn = S["foe"], False, 180.0
         scene = pawn.get_editor_property("hidden")      # a cutscene runs
-        if n > 250 and not scene and not (foe and alive(foe) and S["sees"]):      # nobody in sight: watch the way they come, no wall shooting
+        boss = S.get("boss")
+        if boss is None and n > 250 and n % 10 == 0 and BOSS:
+            S["boss"] = next((f for f in unreal.GameplayStatics.get_all_actors_of_class(pc, unreal.KochEnemyCharacter) if alive(f) and BOSS in f.get_class().get_name()), None)
+        if boss and "fell" not in S and not alive(boss):
+            S["fell"] = n
+        if n > 250 and not scene and boss and n - S.get("fell", n + 999) in range(120) and unreal.SystemLibrary.is_valid(boss):      # watch him fall
+            mesh = boss.get_editor_property("mesh")
+            down = mesh.get_socket_location("spine_03") if mesh.does_socket_exist("spine_03") else boss.get_actor_location()
+            look = unreal.MathLibrary.find_look_at_rotation(eye, down)
+            S["yaw"] += ((look.yaw - S["yaw"] + 180.0) % 360.0 - 180.0) * 0.12
+            S["pitch"] += (max(-35.0, min(28.0, look.pitch)) - S["pitch"]) * 0.12
+        elif n > 250 and not scene and not (foe and alive(foe) and S["sees"]):      # nobody in sight: watch the way they come, no wall shooting
             turn = (AT[3] + 25.0 * math.sin(n * 0.02) - S["yaw"] + 180.0) % 360.0 - 180.0
             S["yaw"] += turn * 0.06
             S["pitch"] *= 0.94
