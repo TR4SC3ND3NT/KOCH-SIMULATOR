@@ -7,7 +7,6 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "GenericPlatform/GenericWindow.h"
-#include "HAL/LowLevelMemTracker.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
@@ -18,23 +17,6 @@
 
 namespace
 {
-#if ENABLE_LOW_LEVEL_MEM_TRACKER && !WITH_EDITOR
-	/**
-	 * The memory tracker (Development builds) runs until the engine reads the command line and then clears itself on the game
-	 * thread, while the main thread still allocates for AppKit's first events: about one start in fifty died in
-	 * FLLMTracker::PopTag. So it goes off just before LaunchMac.cpp starts the game thread (applicationDidFinishLaunching).
-	 */
-	const id MacTrackerOff = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil
-		usingBlock:^(NSNotification*)
-		{
-			if (!FCommandLine::IsInitialized())
-			{
-				FCommandLine::Set(TEXT("")); // the tracker's report reads it; the engine sets the real one right after
-			}
-			FLowLevelMemTracker::Get().ProcessCommandLine(TEXT(""));
-		}];
-#endif
-
 	constexpr float MacFullScreenCheck = 0.5f;     // s
 	constexpr double MacFullScreenRetry = 4.0;     // s: the animation takes about one
 	constexpr int32 MacFullScreenAttempts = 6;
