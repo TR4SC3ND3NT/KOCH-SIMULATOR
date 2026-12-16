@@ -57,6 +57,9 @@ public:
 	/** Squad radio: another enemy saw the player. */
 	void ReceiveCallout(AActor* InTarget, const FVector& Location, const FVector& Velocity, double TimeSeen);
 
+	/** A boss on the hunt (AKochEnemyCharacter::MakeBoss): always knows where his target is, comes into the open, no cover, no retreat. */
+	void SetRelentless(bool bNewRelentless) { bRelentless = bNewRelentless; }
+
 	/**
 	 * Passive = scripted (gate guard questioning, incapacitated): still tracks sight, but never changes state on its own
 	 * and ignores squad radio; the player's gunfire broadcasts OnProvoked instead. Turning it on drops to Unaware.
@@ -174,6 +177,7 @@ private:
 	double RushUntil = 0.0;
 
 	bool bPassive = false;
+	bool bRelentless = false;
 	/** Cached each Think from the owner's blinded tag. */
 	bool bBlinded = false;
 	/** bInSight was set by ReportDirectSight, not by perception. */

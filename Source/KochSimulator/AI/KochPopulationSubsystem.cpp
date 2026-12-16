@@ -70,6 +70,8 @@ namespace
 	constexpr double KochPopStuckTime = 6.0;           // s without progress towards his anchor = stuck
 	constexpr int32 KochPopMaxFailedSpawns = 20;       // updates without ground before spawning at the raw hint
 	const FVector KochPopNavProjectExtent(300.0, 300.0, 800.0); // cm; the editor height is only a hint
+	const FVector KochPopNavStoreyExtent(300.0, 300.0, 160.0);  // cm; but a post in a gallery is not on the roof over it
+	constexpr double KochPopMaxAbovePost = 160.0;      // cm; a surface higher than this over the post is a roof (its floor is still loading)
 
 	TAutoConsoleVariable<int32> CVarKochAIDebug(
 		TEXT("koch.AIDebug"), 0,
@@ -360,7 +362,8 @@ bool UKochPopulationSubsystem::ResolveSpawnPoint(const FVector& Hint, float Half
 	UWorld* World = GetWorld();
 	const UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(World);
 	FNavLocation NavPoint;
-	if (Nav && Nav->GetDefaultNavDataInstance() && Nav->ProjectPointToNavigation(Hint, NavPoint, KochPopNavProjectExtent))
+	const bool bHasNav = Nav && Nav->GetDefaultNavDataInstance();
+	if (bHasNav && Nav->ProjectPointToNavigation(Hint, NavPoint, KochPopNavStoreyExtent))
 	{
 		OutFeet = NavPoint.Location;
 		return true;
@@ -389,7 +392,7 @@ bool UKochPopulationSubsystem::ResolveSpawnPoint(const FVector& Hint, float Half
 					break;
 				}
 				const FVector Candidate = Hit.ImpactPoint;
-				if (Hit.ImpactNormal.Z > 0.7f && FMath::Abs(Candidate.Z - Hint.Z) < BestError
+				if (Hit.ImpactNormal.Z > 0.7f && Candidate.Z < Hint.Z + KochPopMaxAbovePost && FMath::Abs(Candidate.Z - Hint.Z) < BestError
 					&& !World->OverlapBlockingTestByChannel(Candidate + FVector(0.0, 0.0, HalfHeight + 5.0), FQuat::Identity, ECC_Pawn, Capsule))
 				{
 					BestError = FMath::Abs(Candidate.Z - Hint.Z);
@@ -403,6 +406,11 @@ bool UKochPopulationSubsystem::ResolveSpawnPoint(const FVector& Hint, float Half
 				return true;
 			}
 		}
+	}
+	if (bHasNav && Nav->ProjectPointToNavigation(Hint, NavPoint, KochPopNavProjectExtent) && NavPoint.Location.Z < Hint.Z + KochPopMaxAbovePost)
+	{
+		OutFeet = NavPoint.Location;
+		return true;
 	}
 	return false;
 }

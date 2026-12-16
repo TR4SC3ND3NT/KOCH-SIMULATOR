@@ -47,6 +47,9 @@ public:
 	/** Multiplies the lit skin of body and face. */
 	void TintSkin(const FLinearColor& Colour);
 
+	/** A boss with the guards' build and clothes (Donk) must stand out from his helpers: soaked in blood, pale skin. */
+	void DressAsBoss();
+
 	/** Screamed awake: faster for Seconds. */
 	void Frenzy(float Seconds);
 
@@ -56,6 +59,9 @@ protected:
 private:
 	/** Dirt and old blood over the outfit. */
 	void SoilClothes();
+
+	/** Multiplies the lit outfit by Overlay. */
+	void CoverClothes(class UMaterialInterface* Overlay) const;
 
 	/** Regular zombies lose brows, beards and (most of them) their hair: grooms are the dearest part of a crowd. */
 	void ThinHair();

@@ -212,6 +212,11 @@ void AKochEnemyCharacter::MakeBoss(const FText& Name, float HealthScale)
 {
 	DisplayName = Name;
 	SetBossBody();
+	GetAwareness()->SetRelentless(true);
+	if (UKochZombieComponent* Infection = IsMarksman() ? FindComponentByClass<UKochZombieComponent>() : nullptr)
+	{
+		Infection->DressAsBoss();
+	}
 	ScaleHealth(HealthScale);
 }
 

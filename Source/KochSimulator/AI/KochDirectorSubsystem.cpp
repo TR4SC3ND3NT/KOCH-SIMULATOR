@@ -451,6 +451,7 @@ bool UKochDirectorSubsystem::FindHiddenPoint(const APawn& Player, const FVector&
 	// no navmesh there yet (it is built only around invokers): walkable ground from a trace; the spawned enemy's own
 	// invoker builds the navmesh under him
 	FCollisionQueryParams GroundParams(SCENE_QUERY_STAT(KochDirectorGround), false, &Player);
+	const double PlayerFeet = Player.GetActorLocation().Z - Player.GetSimpleCollisionHalfHeight();
 	for (int32 Try = 0; Try < 12; ++Try)
 	{
 		const FVector2D Offset = FMath::RandPointInCircle(MaxDistance);
@@ -458,6 +459,7 @@ bool UKochDirectorSubsystem::FindHiddenPoint(const APawn& Player, const FVector&
 		FHitResult Floor;
 		if (GetWorld()->LineTraceSingleByChannel(Floor, Probe + FVector(0.0, 0.0, 600.0), Probe - FVector(0.0, 0.0, 900.0), ECC_Visibility, GroundParams)
 			&& Floor.ImpactNormal.Z > 0.8f && IsGood(Floor.ImpactPoint)
+			&& FMath::Abs(Floor.ImpactPoint.Z - PlayerFeet) < 220.0 // a roof has open sky too, but no way down
 			// open sky above: not inside a building (the trace may start under a roof)
 			&& !GetWorld()->LineTraceTestByChannel(Floor.ImpactPoint + FVector(0.0, 0.0, 100.0), Floor.ImpactPoint + FVector(0.0, 0.0, 2500.0), ECC_Visibility, GroundParams))
 		{

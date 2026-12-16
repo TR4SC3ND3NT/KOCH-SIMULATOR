@@ -246,13 +246,29 @@ void UKochZombieComponent::SoilClothes()
 	}
 	UMaterialInstanceDynamic* Dirt = UMaterialInstanceDynamic::Create(Grime, this);
 	Dirt->SetScalarParameterValue(TEXT("Shift"), FMath::FRand()); // no two stained alike
+	CoverClothes(Dirt);
+}
+
+void UKochZombieComponent::CoverClothes(UMaterialInterface* Overlay) const
+{
 	TInlineComponentArray<USkeletalMeshComponent*> Parts(Zombie.Get());
 	for (USkeletalMeshComponent* Part : Parts)
 	{
 		if (Part != Zombie->GetMesh() && Part != Zombie->GetFaceMesh() && Part->GetAttachParent() == Zombie->GetMesh())
 		{
-			Part->SetOverlayMaterial(Dirt);
+			Part->SetOverlayMaterial(Overlay);
 		}
+	}
+}
+
+void UKochZombieComponent::DressAsBoss()
+{
+	TintSkin(FLinearColor(0.62f, 0.95f, 0.55f));
+	if (UMaterialInterface* Tint = LoadObject<UMaterialInterface>(nullptr, ZombieTintPath))
+	{
+		UMaterialInstanceDynamic* Blood = UMaterialInstanceDynamic::Create(Tint, this);
+		Blood->SetVectorParameterValue(TEXT("Tint"), FLinearColor(0.75f, 0.03f, 0.025f));
+		CoverClothes(Blood);
 	}
 }
 
