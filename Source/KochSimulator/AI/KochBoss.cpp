@@ -85,6 +85,7 @@ AKochBoss::AKochBoss()
 void AKochBoss::BeginPlay()
 {
 	Super::BeginPlay();
+	SetBossBody(); // or one bullet to the head in his opening ends the fight
 	VisorLight->SetLightColor(TelegraphColor);
 	GetAwareness()->SetPassive(true); // the fight loop below decides everything
 }

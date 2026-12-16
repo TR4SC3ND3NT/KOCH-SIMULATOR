@@ -51,10 +51,10 @@ def frame(folder, tick):
 
 
 def between(a, b, f):
-    """The picture f of the way from a to b, by optical flow (a plain blend ghosts in slow motion); cuts are not mixed."""
+    """The picture f of the way from a to b, by optical flow (a plain blend ghosts in slow motion); cuts and flashes are not mixed."""
     x, y = np.asarray(a), np.asarray(b)
     small = [cv2.cvtColor(cv2.resize(i, (W // 3, H // 3), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY) for i in (x, y)]
-    if cv2.absdiff(small[0], small[1]).mean() > 38:
+    if cv2.absdiff(small[0], small[1]).mean() > 15:      # a cut, a muzzle flash, a whip pan: the flow would smear it
         return a if f < 0.5 else b
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     fwd = cv2.resize(dis.calc(small[0], small[1], None), (W, H)) * 3.0

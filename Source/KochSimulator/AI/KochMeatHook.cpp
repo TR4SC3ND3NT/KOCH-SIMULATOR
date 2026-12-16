@@ -34,6 +34,7 @@ AKochMeatHook::AKochMeatHook()
 	Head = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Head"));
 	Head->SetupAttachment(RootComponent);
 	Head->SetStaticMesh(HookMesh.Object); // flies along +X, the point curling back
+	Head->SetRelativeRotation(FRotator(0.0f, 0.0f, 60.0f)); // rolled: the player ahead sees the bend, not its edge
 	Head->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	Chain = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Chain"));
@@ -184,7 +185,7 @@ void AKochMeatHook::UpdateChain()
 	{
 		return;
 	}
-	const FVector Ring = GetActorTransform().TransformPosition(FVector(HookRing, 0.0, HookRingHeight));
+	const FVector Ring = Head->GetComponentTransform().TransformPosition(FVector(HookRing, 0.0, HookRingHeight));
 	const FVector Span = (bHasChainEnd ? ChainEnd : Puller->GetActorLocation() + HandOffset(*Puller)) - Ring;
 	const double Length = Span.Size();
 	const int32 Count = Length > LinkPitch ? FMath::CeilToInt32(Length / LinkPitch) : 0;
