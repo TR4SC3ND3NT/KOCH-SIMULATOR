@@ -35,6 +35,7 @@ CASE_TRANSFORM = unreal.Transform(location=unreal.Vector(0.0, -22.0, 126.0),
 STREET_START = (15500.0, 13000.0, -90.0)   # x, y, facing yaw of PlayerStart_Prologue (capsule centre z 789)
 BOSS_MARK = (16300.0, 2550.0, -90.0)       # arena edge, facing the boss's spawn (16300, 900)
 BOSS_SPOT = (16300.0, 900.0)
+BOSS_WON_MARK = (16300.0, 1500.0, -90.0)   # out on the open paving: at BOSS_MARK the spruces cover him
 GIANT_MARK = (19850.0, -985.0, 178.0)      # fourth-floor corridor of Block C by the east stair, facing the giant's spawn
 GIANT_SPOT = (18250.0, -930.0)             # AI_Enc_Giant's boss point (setup_encounters.py)
 GIANT_WON_MARK = (20150.0, -1000.0, -2.0)  # by the stairs
@@ -63,14 +64,13 @@ SCENES = [
         ],
     },
     {
-        "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_MARK,
+        "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_WON_MARK,
         "length": 7.0,
         "caption": "",
         "lines": [(1.5, 0.0, "", "That was for the badge you took.")],
         "walk_from": -450.0, "walk_seconds": 2.4,
         "shots": [
-            # nearly still: 50 cm closer a spruce covers him
-            (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (335.0, -175.0, 100.0))], "hero"),
+            (0.0, 4.0, 35.0, 8.0, [(0.0, (440.0, -170.0, 95.0)), (4.0, (400.0, -155.0, 120.0))], "hero"),
             (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (0.0, 0.0, EYE))], "eye"),
         ],
     },
@@ -116,9 +116,9 @@ SCENES = [
         "walk_out": 2200.0,
         "shots": [
             # low, in front of him as he comes through the hedges
-            (0.0, 5.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (5.0, (560.0, -90.0, 70.0))], "hero"),
+            (0.0, 4.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (4.0, (1080.0, -120.0, 80.0))], "hero"),
             # crane up behind him as he walks away over the open ground (stays in front of the hedge and the trees)
-            (5.0, 12.0, 28.0, 4.0, [(5.0, (330.0, 110.0, 170.0)), (12.0, (260.0, 170.0, 520.0))], "hero"),
+            (4.0, 12.0, 28.0, 4.0, [(4.0, (330.0, 110.0, 170.0)), (12.0, (260.0, 170.0, 520.0))], "hero"),
         ],
     },
 
