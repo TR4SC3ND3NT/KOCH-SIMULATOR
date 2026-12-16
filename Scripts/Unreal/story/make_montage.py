@@ -200,12 +200,12 @@ def credits(a, u):
         d.rectangle((W / 2 - 130, H / 2 + 118, W / 2 + 130, H / 2 + 121), fill=AMBER + (255,))
 
     def team(d):
-        rows = [("WORLD AND MAP", "Transcendentalism"), ("CHARACTERS AND ANIMATION", "Azamat"), ("GAMEPLAY AND COMBAT", "Ulukbek"),
+        rows = [("TEAM LEADER", "Isa"), ("WORLD AND MAP", "Transcendentalism"), ("CHARACTERS AND ANIMATION", "Azamat"), ("GAMEPLAY AND COMBAT", "Ulukbek"),
                 ("NARRATIVE, UI AND INTEGRATION", "Eldiyar")]
         for i, (role, name) in enumerate(rows):
-            y = H / 2 - 230 + i * 135
+            y = H / 2 - 255 + i * 120
             spaced(d, (W / 2, y), role, font("BoldCondensed", 24), AMBER + (255,), 6)
-            d.text((W / 2, y + 46), name, font=font("Light", 52), fill=TEXT + (255,), anchor="mm")
+            d.text((W / 2, y + 43), name, font=font("Light", 48), fill=TEXT + (255,), anchor="mm")
 
     def built(d):
         spaced(d, (W / 2, 330), "BUILT WITH", font("BoldCondensed", 26), AMBER + (255,), 8)

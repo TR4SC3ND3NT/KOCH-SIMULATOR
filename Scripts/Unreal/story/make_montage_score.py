@@ -1,6 +1,7 @@
 # The sad score of the 2-minute story montage (make_montage.py): 38 bars at 76 BPM = exactly 120 s, D minor, synthesized
-# from scratch with the toolkit of make_music.py (no samples, no AI music). Bars: 0-1 intro, 2 card I, 3-7 the gate,
-# 8 card II, 9-16 the campus, 17 card III, 18-23 the chief, 24 card IV, 25-29 the garden, 30-32 he leaves, 33-37 titles.
+# from scratch with the toolkit of make_music.py (no samples, no AI music). Bars: 0-1 intro, 2 card I, 3-6 the gate,
+# 7 card II, 8-13 the yard and the chief, 14 card III, 15-19 Block C, 20 card IV, 21-25 the giant, 26 card V, 27-29 the garden,
+# 30-32 he leaves, 33-37 titles.
 # Run: python3 (numpy + scipy) Scripts/Unreal/story/make_montage_score.py <out.wav>
 import os
 import sys
@@ -16,7 +17,7 @@ BEAT = 60.0 / BPM
 BAR = 4 * BEAT
 N = int(round(BARS * BAR * SR))
 RNG = np.random.default_rng(38)
-CARDS = (2, 8, 17, 24)
+CARDS = (2, 7, 14, 20, 26)
 PROG = ["Dm", "Bb", "F", "C", "Gm", "Dm", "Eb", "A"]
 CH = {"Dm": (38, [50, 57, 62, 65]), "Bb": (34, [46, 53, 58, 62]), "F": (41, [48, 53, 57, 60]), "C": (36, [48, 52, 55, 60]),
       "Gm": (43, [50, 55, 58, 62]), "Eb": (39, [51, 55, 58, 63]), "A": (33, [45, 52, 57, 61])}
@@ -82,7 +83,7 @@ def main():
         theme = THEME[(bar - 1) % 8] if bar < 30 else [THEME[0], THEME[1], THEME[2], THEME[3], THEME[4], THEME[7],
                                                        [(0, 62, 4)], []][bar - 30]
         card = bar in CARDS
-        level = 0 if bar < 8 or bar >= 30 else 1 if bar < 17 else 2 if bar < 24 else 3
+        level = 0 if bar < 7 or bar >= 30 else 1 if bar < 14 else 2 if bar < 20 else 3
         # piano: broken chord always; the theme sings from bar 3
         if card:
             put(music, piano(bass + 12, 4.5, 0.7), at, 0.9)
