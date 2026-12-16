@@ -20,11 +20,19 @@ namespace
 {
 #if ENABLE_LOW_LEVEL_MEM_TRACKER && !WITH_EDITOR
 	/**
-	 * The memory tracker (Development builds) runs until the command line switches it off, and nothing may allocate on a second
-	 * thread before that; on a Mac AppKit's first events do, and about one start in fifty died in FLLMTracker::PopTag. So it goes
-	 * off here, before main, while there is one thread.
+	 * The memory tracker (Development builds) runs until the engine reads the command line and then clears itself on the game
+	 * thread, while the main thread still allocates for AppKit's first events: about one start in fifty died in
+	 * FLLMTracker::PopTag. So it goes off just before LaunchMac.cpp starts the game thread (applicationDidFinishLaunching).
 	 */
-	const bool bMacTrackerOff = [] { FLowLevelMemTracker::Get().ProcessCommandLine(TEXT("")); return true; }();
+	const id MacTrackerOff = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationWillFinishLaunchingNotification object:nil queue:nil
+		usingBlock:^(NSNotification*)
+		{
+			if (!FCommandLine::IsInitialized())
+			{
+				FCommandLine::Set(TEXT("")); // the tracker's report reads it; the engine sets the real one right after
+			}
+			FLowLevelMemTracker::Get().ProcessCommandLine(TEXT(""));
+		}];
 #endif
 
 	constexpr float MacFullScreenCheck = 0.5f;     // s
