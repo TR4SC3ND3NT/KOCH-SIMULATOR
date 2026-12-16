@@ -67,6 +67,7 @@ namespace
 	const FName ZombieGateGuardTag(TEXT("KochGateGuard"));
 
 	// M_KochZombieTint: Scripts/Unreal/ai/setup_zombies.py (modulates the lit skin, so shading and pores stay)
+	const TCHAR* const ZombieGrimePath = TEXT("/Game/KochSimulator/Combat/M_KochZombieGrime.M_KochZombieGrime");
 	const TCHAR* const ZombieTintPath = TEXT("/Game/KochSimulator/Combat/M_KochZombieTint.M_KochZombieTint");
 	const FString ZombieClips = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/");
 	const FString ZombieCrouchClips = TEXT("/Game/Characters/Heroes/Mannequin/Animations/Locomotion/Rifle/");
@@ -86,18 +87,18 @@ namespace
 
 	// Hunch, HeadHang, HeadTilt, Reach, ReachSplit, Sway, Limp
 	const FZombieKind KochZombieKinds[] = {
-		{ TEXT("Walker"),    16.0f, 1.00f, 1.0f, 1.0f, 1.00f, FLinearColor(0.22f, 0.85f, 0.16f), { 22.0f, 10.0f, 12.0f, 45.0f, 18.0f, 6.0f, 0.16f } },
-		{ TEXT("Runner"),    14.0f, 1.95f, 0.7f, 0.8f, 0.98f, FLinearColor(0.45f, 0.95f, 0.12f), { 26.0f, -14.0f, 6.0f, 22.0f, 10.0f, 4.0f, 0.04f } },
+		{ TEXT("Walker"),    16.0f, 1.00f, 1.0f, 1.0f, 1.00f, FLinearColor(0.20f, 0.85f, 0.16f), { 22.0f, 10.0f, 12.0f, 68.0f, 18.0f, 6.0f, 0.16f } },
+		{ TEXT("Runner"),    14.0f, 1.95f, 0.7f, 0.8f, 0.98f, FLinearColor(0.20f, 0.95f, 0.10f), { 26.0f, -14.0f, 6.0f, 40.0f, 10.0f, 4.0f, 0.04f } },
 		{ TEXT("Leaper"),    12.0f, 1.45f, 0.8f, 1.2f, 0.95f, FLinearColor(0.15f, 0.75f, 0.35f), { 40.0f, -30.0f, 8.0f, 30.0f, 24.0f, 5.0f, 0.06f } },
-		{ TEXT("Screamer"),   7.0f, 1.10f, 0.8f, 0.7f, 1.00f, FLinearColor(0.70f, 1.00f, 0.60f), { 12.0f, 18.0f, 22.0f, 15.0f, 30.0f, 8.0f, 0.12f } },
+		{ TEXT("Screamer"),   7.0f, 1.10f, 0.8f, 0.7f, 1.00f, FLinearColor(0.34f, 1.00f, 0.80f), { 12.0f, 18.0f, 22.0f, 15.0f, 30.0f, 8.0f, 0.12f } },
 		{ TEXT("Bruiser"),    8.0f, 0.95f, 2.6f, 1.9f, 1.18f, FLinearColor(0.12f, 0.50f, 0.10f), { 18.0f, 4.0f, 4.0f, 18.0f, 6.0f, 9.0f, 0.05f } },
 		{ TEXT("Crawler"),    8.0f, 0.95f, 0.7f, 1.0f, 0.95f, FLinearColor(0.20f, 0.70f, 0.14f), { 30.0f, -34.0f, 16.0f, 25.0f, 25.0f, 10.0f, 0.22f } },
 		{ TEXT("Gunner"),     9.0f, 1.00f, 1.0f, 1.0f, 1.00f, FLinearColor(0.25f, 0.80f, 0.20f), {} },
-		{ TEXT("Bomber"),     8.0f, 1.75f, 0.6f, 1.0f, 1.04f, FLinearColor(0.85f, 0.90f, 0.10f), { 16.0f, -6.0f, 10.0f, 60.0f, 8.0f, 11.0f, 0.10f } },
-		{ TEXT("Toxic"),      7.0f, 0.90f, 1.3f, 1.0f, 1.06f, FLinearColor(0.35f, 1.00f, 0.05f), { 30.0f, 14.0f, 18.0f, 35.0f, 12.0f, 9.0f, 0.20f } },
-		{ TEXT("Stalker"),   10.0f, 2.05f, 0.9f, 1.4f, 1.02f, FLinearColor(0.30f, 0.60f, 0.28f), { 8.0f, 20.0f, 28.0f, 6.0f, 4.0f, 1.0f, 0.00f } },
-		{ TEXT("Berserker"),  7.0f, 1.15f, 1.5f, 1.2f, 1.05f, FLinearColor(0.50f, 0.70f, 0.10f), { 20.0f, -8.0f, 8.0f, 38.0f, 20.0f, 7.0f, 0.02f } },
-		{ TEXT("Armoured"),   7.0f, 0.90f, 2.4f, 1.2f, 1.02f, FLinearColor(0.18f, 0.65f, 0.22f), { 14.0f, 6.0f, 6.0f, 28.0f, 12.0f, 5.0f, 0.10f } },
+		{ TEXT("Bomber"),     8.0f, 1.75f, 0.6f, 1.0f, 1.04f, FLinearColor(0.36f, 1.00f, 0.04f), { 16.0f, -6.0f, 10.0f, 75.0f, 8.0f, 11.0f, 0.10f } },
+		{ TEXT("Toxic"),      7.0f, 0.90f, 1.3f, 1.0f, 1.06f, FLinearColor(0.24f, 1.00f, 0.05f), { 30.0f, 14.0f, 18.0f, 55.0f, 12.0f, 9.0f, 0.20f } },
+		{ TEXT("Stalker"),   10.0f, 2.05f, 0.9f, 1.4f, 1.02f, FLinearColor(0.15f, 0.60f, 0.28f), { 8.0f, 20.0f, 28.0f, 6.0f, 4.0f, 1.0f, 0.00f } },
+		{ TEXT("Berserker"),  7.0f, 1.15f, 1.5f, 1.2f, 1.05f, FLinearColor(0.17f, 0.62f, 0.08f), { 20.0f, -8.0f, 8.0f, 50.0f, 20.0f, 7.0f, 0.02f } },
+		{ TEXT("Armoured"),   7.0f, 0.90f, 2.4f, 1.2f, 1.02f, FLinearColor(0.18f, 0.65f, 0.22f), { 14.0f, 6.0f, 6.0f, 48.0f, 12.0f, 5.0f, 0.10f } },
 	};
 	static_assert(UE_ARRAY_COUNT(KochZombieKinds) == static_cast<int32>(EKochZombieKind::Count), "one row per kind");
 
@@ -179,6 +180,7 @@ void UKochZombieComponent::Infect(AKochEnemyCharacter& Enemy)
 	Infection->Zombie = &Enemy;
 	Infection->RegisterComponent();
 	Infection->TintSkin(KochZombieKinds[0].Skin);
+	Infection->SoilClothes();
 	Enemy.SetVoicePitch(ZombieVoicePitch * FMath::FRandRange(0.85f, 1.1f));
 	Enemy.GetWorldTimerManager().SetTimer(Infection->ThinkTimer, Infection, &UKochZombieComponent::Think, ZombieThink, true,
 		FMath::FRandRange(0.5f, 1.0f) * ZombieThink);
@@ -212,6 +214,25 @@ void UKochZombieComponent::TintSkin(const FLinearColor& Colour)
 	if (USkeletalMeshComponent* Face = Zombie->GetFaceMesh())
 	{
 		Face->SetOverlayMaterial(Skin);
+	}
+}
+
+void UKochZombieComponent::SoilClothes()
+{
+	UMaterialInterface* Grime = LoadObject<UMaterialInterface>(nullptr, ZombieGrimePath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+	if (!Grime)
+	{
+		return;
+	}
+	UMaterialInstanceDynamic* Dirt = UMaterialInstanceDynamic::Create(Grime, this);
+	Dirt->SetScalarParameterValue(TEXT("Shift"), FMath::FRand()); // no two stained alike
+	TInlineComponentArray<USkeletalMeshComponent*> Parts(Zombie.Get());
+	for (USkeletalMeshComponent* Part : Parts)
+	{
+		if (Part != Zombie->GetMesh() && Part != Zombie->GetFaceMesh() && Part->GetAttachParent() == Zombie->GetMesh())
+		{
+			Part->SetOverlayMaterial(Dirt);
+		}
 	}
 }
 
@@ -266,7 +287,7 @@ UKochZombieAnimInstance* UKochZombieComponent::SetUpBody(USkeletalMeshComponent&
 	UKochZombieAnimInstance* Instance = Cast<UKochZombieAnimInstance>(Body.GetAnimInstance());
 	if (Instance)
 	{
-		Instance->SetGait(Idle, Walk, Jog, 300.0f, 600.0f);
+		Instance->SetGait(Idle, Walk, Jog, 295.0f, 553.0f); // measured on the planted foot
 	}
 	return Instance;
 }
@@ -331,19 +352,12 @@ void UKochZombieComponent::Turn()
 			UAnimSequenceBase* Creep = ZombieClip(ZombieCrouchClips, TEXT("MM_Rifle_Crouch_Walk_Fwd"));
 			if (Low && Creep)
 			{
-				Anim->SetGait(Low, Creep, Creep, 170.0f, 420.0f);
+				Anim->SetGait(Low, Creep, Creep, 276.0f, 277.0f);
 				Enemy->Crouch();
 			}
 		}
 	}
 	Enemy->OnEnemyDamaged.AddUObject(this, &UKochZombieComponent::HandleDamaged);
-	for (const TCHAR* Name : { TEXT("Attack/MM_Attack_01"), TEXT("Attack/MM_Attack_02"), TEXT("Attack/MM_Attack_03") })
-	{
-		if (UAnimSequenceBase* Clip = ZombieClip(ZombieClips, Name))
-		{
-			ClawClips.Add(Clip);
-		}
-	}
 	// he turns into his walk instead of gliding sideways
 	UCharacterMovementComponent* Move = Enemy->GetCharacterMovement();
 	Move->bOrientRotationToMovement = true;
@@ -432,6 +446,10 @@ void UKochZombieComponent::Think()
 	if (Now < BusyUntil)
 	{
 		return;
+	}
+	if (Anim)
+	{
+		Anim->SetStaring(Distance < 650.0f);
 	}
 	const bool bKnowsHim = State == EKochAwareness::Engage || State == EKochAwareness::Hunt;
 	const bool bSees = Enemy->GetAwareness()->HasLineOfSight();
@@ -708,9 +726,10 @@ void UKochZombieComponent::Claw(APawn& Player)
 	}
 	Enemy->SetActorRotation(FRotator(0.0, (Player.GetActorLocation() - Enemy->GetActorLocation()).Rotation().Yaw, 0.0));
 	const float Rate = Kind == EKochZombieKind::Bruiser ? 0.8f : Kind == EKochZombieKind::Berserker ? 1.45f : 1.15f;
-	if (Anim && !ClawClips.IsEmpty())
+	if (Anim)
 	{
-		Anim->PlayClip(ClawClips[FMath::RandHelper(ClawClips.Num())], Rate, 0.1f, 0.25f, 0.95f / Rate);
+		const int32 Arms = FMath::RandHelper(3); // left, right, both
+		Anim->StartClaw(Arms != 1, Arms != 0, 0.95f / Rate, 0.38f);
 	}
 	BusyUntil = Now + 0.75 / Rate;
 	NextClawTime = Now + ZombieClawInterval / Rate * FMath::FRandRange(0.9, 1.25);

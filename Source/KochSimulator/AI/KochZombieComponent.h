@@ -44,6 +44,9 @@ public:
 
 	EKochZombieKind GetKind() const { return Kind; }
 
+	/** Multiplies the lit skin of body and face. */
+	void TintSkin(const FLinearColor& Colour);
+
 	/** Screamed awake: faster for Seconds. */
 	void Frenzy(float Seconds);
 
@@ -51,7 +54,8 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
-	void TintSkin(const FLinearColor& Colour);
+	/** Dirt and old blood over the outfit. */
+	void SoilClothes();
 	void Think();
 	/** First think step, when the spawner has tagged him: picks the kind, takes the gun away, sets body and speed. */
 	void Turn();
@@ -77,9 +81,6 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UKochZombieAnimInstance> Anim;
-
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UAnimSequenceBase>> ClawClips;
 
 	FTimerHandle ThinkTimer;
 	FTimerHandle ClawTimer;

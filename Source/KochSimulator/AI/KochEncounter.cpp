@@ -133,6 +133,7 @@ void AKochEncounter::TryStart()
 	if (UKochPopulationSubsystem* Population = UKochPopulationSubsystem::Get(this))
 	{
 		Population->ClearGuardsNear(Player->GetActorLocation(), ClearRadius); // its own crowd, not two
+		Population->HoldSpawning(true);
 	}
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{
@@ -365,6 +366,10 @@ void AKochEncounter::Stop()
 	bRunning = false;
 	ToSpawn = 0;
 	GetWorldTimerManager().ClearTimer(UpdateTimer);
+	if (UKochPopulationSubsystem* Population = UKochPopulationSubsystem::Get(this))
+	{
+		Population->HoldSpawning(false);
+	}
 	if (UKochNarrativeSubsystem* Narrative = UKochNarrativeSubsystem::Get(this))
 	{
 		Narrative->HideBossHealth();

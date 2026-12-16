@@ -80,14 +80,12 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UAnimSequenceBase> SweepBackClip;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UAnimSequenceBase> SlamClip;
-
 	EMove Move = EMove::Stalk;
 	double MoveUntil = 0.0;
 	double NextAttack = 0.0;
 	double NextCharge = 0.0;
 	double ChargeStarted = 0.0;
+	double Arrived = 0.0;
 	FVector ChargeDirection = FVector::ForwardVector;
 	FTimerHandle StrikeTimer;
 	FTimerHandle SecondStrikeTimer;

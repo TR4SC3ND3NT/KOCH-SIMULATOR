@@ -5,7 +5,9 @@
 # Env: KOCH_REC_OUT, KOCH_REC_TICKS (stop after), KOCH_REC_SKIP (ticks before the first shot: cells stream in, the rifle
 #      leaves its case), KOCH_REC_WAIT=x,y,z (where he waits until tick 250), KOCH_REC_AT=x,y,z,yaw (where the take starts),
 #      KOCH_REC_CMDS=tick:command;... , KOCH_REC_BOSS (part of a class name to aim at first), KOCH_REC_RANGE=min,max (cm),
-#      KOCH_REC_SHOTS=0 (no frames: a quick test), KOCH_REC_BLEED=tick (from here the boss loses health by himself)
+#      KOCH_REC_SHOTS=0 (no frames: a quick test), KOCH_REC_BLEED=tick (from here the boss loses health by himself),
+#      KOCH_REC_BOX=x0,x1,y0,y1 (he stays inside: a corridor, not its classrooms)
+#      KOCH_REC_EVERY=n (a frame every n ticks: a cheap look)
 import math
 import os
 import time
@@ -18,6 +20,8 @@ AT = [float(v) for v in E["KOCH_REC_AT"].split(",")]
 WAIT = [float(v) for v in E.get("KOCH_REC_WAIT", E["KOCH_REC_AT"]).split(",")]
 CMDS = [(int(c.split(":", 1)[0]), c.split(":", 1)[1]) for c in E.get("KOCH_REC_CMDS", "").split(";") if c]
 BOSS, SHOTS, BLEED = E.get("KOCH_REC_BOSS", ""), E.get("KOCH_REC_SHOTS", "1") != "0", int(E.get("KOCH_REC_BLEED", "999999"))
+BOX = [float(v) for v in E["KOCH_REC_BOX"].split(",")] if "KOCH_REC_BOX" in E else None
+EVERY = int(E.get("KOCH_REC_EVERY", "1"))
 NEAR, FAR = (float(v) for v in E.get("KOCH_REC_RANGE", "280,430").split(","))
 os.makedirs(OUT, exist_ok=True)
 S = {"pc": None, "n": 0, "h": None, "foe": None, "fire": False, "yaw": AT[3], "pitch": 0.0, "kills": 0, "seen": {}}
@@ -76,7 +80,8 @@ def tick(_dt):
         if n > 250 and (n % 15 == 0 or (S["foe"] and not alive(S["foe"]))):
             S["foe"] = pick(pawn, eye)
         foe, want, turn = S["foe"], False, 180.0
-        if n > 250 and foe and alive(foe):
+        scene = pawn.get_editor_property("hidden")      # a cutscene runs
+        if n > 250 and foe and alive(foe) and not scene:
             to = foe.get_actor_location() - at
             look = unreal.MathLibrary.find_look_at_rotation(eye, foe.get_actor_location() + unreal.Vector(0.0, 0.0, 45.0))
             turn = (look.yaw - S["yaw"] + 180.0) % 360.0 - 180.0
@@ -87,13 +92,16 @@ def tick(_dt):
             pawn.add_movement_input(unreal.Vector(-f.y * side, f.x * side, 0.0), 0.6)
             if d > FAR or d < NEAR:
                 pawn.add_movement_input(f, 0.8 if d > FAR else -0.9)
+            if BOX:      # no step beyond the edge
+                out = unreal.Vector((at.x < BOX[0]) - (at.x > BOX[1]), (at.y < BOX[2]) - (at.y > BOX[3]), 0.0)
+                pawn.add_movement_input(out, 2.5)
             cycle = n % 170
             want = n > SKIP - 10 and cycle < 115 and cycle % 22 < 14 and abs(turn) < 14.0
             if cycle == 117:
                 pawn.do_reload()
             if n >= BLEED and n % 12 == 0 and BOSS and BOSS in foe.get_class().get_name():
                 unreal.GameplayStatics.apply_damage(foe, 200.0, pc, pawn, None)
-        if n > 250:
+        if n > 250 and not scene:
             pc.set_control_rotation(unreal.Rotator(roll=0.0, pitch=S["pitch"] + 0.4 * math.sin(n * 0.11), yaw=S["yaw"] + 0.5 * math.sin(n * 0.083)))
         if want != S["fire"]:
             (pawn.do_start_firing if want else pawn.do_stop_firing)()
@@ -108,7 +116,7 @@ def tick(_dt):
                 ok = bool(path) and path.is_valid() and not path.is_partial()
                 state = foe.get_component_by_class(unreal.KochAwarenessComponent).get_state()
                 unreal.log(f"record_fight:   {foe.get_name()} owner {foe.get_owner()} at {a.x:.0f} {a.y:.0f} {a.z:.0f} path {ok} {state} speed {foe.get_velocity().length():.0f}")
-    if n > SKIP and SHOTS:
+    if n > SKIP and SHOTS and n % EVERY == 0:
         run(f"HighResShot filename={OUT}/f_{n:06d}.png 1920x1080")
     if n >= LAST:
         unreal.unregister_slate_post_tick_callback(S["h"])

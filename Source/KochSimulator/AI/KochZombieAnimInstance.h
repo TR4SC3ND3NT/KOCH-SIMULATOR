@@ -48,6 +48,13 @@ struct FKochZombieAnimProxy : public FAnimInstanceProxy
 	float Scream = 0.0f;
 	FVector2f Flinch = FVector2f::ZeroVector;   // degrees: X back, Y to his right
 	float Clock = 0.0f;
+	float Stare = 0.0f;         // 0..1: the head lifted to the player's face
+	float ClawWeight = 0.0f;    // 0..1 over reach and sway
+	float ClawLeft = 0.0f;      // degrees the arms are lifted by the claw
+	float ClawRight = 0.0f;
+	float ClawElbow = 0.0f;
+	float ClawBend = 0.0f;      // of the spine, forward
+	float ClawTwist = 0.0f;     // of the spine, about the vertical
 
 protected:
 	virtual bool Evaluate(FPoseContext& Output) override;
@@ -78,6 +85,12 @@ public:
 	void StartScream(float Seconds);
 
 	void SetReaching(bool bReach) { bReaching = bReach; }
+
+	/** He looks up into the player's face instead of hanging his head. */
+	void SetStaring(bool bStare) { bStaring = bStare; }
+
+	/** A claw: arms torn up and brought down, landing at HitAt of Seconds; the legs keep their walk. Power 1 = a man's. */
+	void StartClaw(bool bLeft, bool bRight, float Seconds, float HitAt, float Power = 1.0f);
 
 	FKochZombiePosture Posture;
 
@@ -115,6 +128,14 @@ private:
 	float ScreamLeft = 0.0f;
 	FVector2f Flinch = FVector2f::ZeroVector;
 	float Clock = 0.0f;
+	float Stare = 0.0f;
+	float ClawTime = 0.0f;
+	float ClawLength = 0.0f;    // s, 0 = none
+	float ClawHit = 0.4f;       // 0..1 of it
+	float ClawPower = 1.0f;
+	bool bClawLeft = false;
+	bool bClawRight = false;
+	bool bStaring = false;
 	bool bReaching = false;
 	bool bStarted = false;
 };

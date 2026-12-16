@@ -29,11 +29,14 @@ namespace
 	constexpr float GiantSlamRange = 620.0f;
 	constexpr float GiantSlamRadius = 400.0f;     // around the fists
 	constexpr float GiantSlamForward = 190.0f;
+	constexpr float GiantSlamLength = 1.9f;       // s at rate 1, the hit at 1.02
 	constexpr float GiantChargeMin = 750.0f;
 	constexpr float GiantChargeMax = 2600.0f;
 	constexpr double GiantChargeTime = 2.6;       // s at most
 	constexpr float GiantStride = 150.0f;         // cm per heavy step
 	constexpr float GiantRageAt = 0.5f;           // health share
+	constexpr float GiantCapsuleHeight = 236.0f;  // cm, standing
+	constexpr double GiantSceneRoar = 3.6;        // s into his introduction scene
 }
 
 AKochBrute::AKochBrute()
@@ -48,7 +51,20 @@ void AKochBrute::BeginPlay()
 	BodyScale = Size;
 	Super::BeginPlay();
 	SetStaffMode(nullptr, WalkSpeed); // bare hands
+	// the corridor's beams hang at 2.66 m: a capsule of his full height would catch on them, the bent head passes
+	UCapsuleComponent* Capsule = GetCapsuleComponent();
+	const float Low = GiantCapsuleHeight * 0.5f / FMath::Max(0.1f, static_cast<float>(GetActorScale3D().Z));
+	if (const float Cut = Capsule->GetUnscaledCapsuleHalfHeight() - Low; Cut > 0.0f)
+	{
+		Capsule->SetCapsuleHalfHeight(Low);
+		GetMesh()->AddRelativeLocation(FVector(0.0, 0.0, Cut));
+		AddActorWorldOffset(FVector(0.0, 0.0, -Cut * GetActorScale3D().Z + 2.0));
+	}
 	Anim = UKochZombieComponent::SetUpBody(*GetMesh());
+	if (UKochZombieComponent* Infection = FindComponentByClass<UKochZombieComponent>())
+	{
+		Infection->TintSkin(FLinearColor(0.14f, 0.36f, 0.10f)); // old, dark flesh
+	}
 	if (Anim)
 	{
 		FKochZombiePosture Posture;
@@ -64,7 +80,6 @@ void AKochBrute::BeginPlay()
 	const FString Folder = TEXT("/Game/Characters/Mannequins/Anims/Unarmed/Attack/");
 	SweepClip = LoadObject<UAnimSequenceBase>(nullptr, *(Folder + TEXT("MM_Attack_01.MM_Attack_01")));
 	SweepBackClip = LoadObject<UAnimSequenceBase>(nullptr, *(Folder + TEXT("MM_Attack_02.MM_Attack_02")));
-	SlamClip = LoadObject<UAnimSequenceBase>(nullptr, *(Folder + TEXT("MM_ChargedAttack.MM_ChargedAttack")));
 	GetAwareness()->SetPassive(true); // the loop below decides
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
 	Movement->bOrientRotationToMovement = true;
@@ -73,6 +88,7 @@ void AKochBrute::BeginPlay()
 	Movement->Mass = 400.0f;
 	bUseControllerRotationYaw = false;
 	const double Now = GetWorld()->GetTimeSeconds();
+	Arrived = Now;
 	NextAttack = Now + 1.0;
 	NextCharge = Now + 7.0;
 }
@@ -138,6 +154,11 @@ void AKochBrute::Think()
 		if (Brain)
 		{
 			Brain->StopMovement();
+		}
+		if (!bMet && Player && Now - Arrived > GiantSceneRoar)
+		{
+			bMet = true;
+			StartRoar(); // in his introduction, for the camera
 		}
 		return;
 	}
@@ -272,11 +293,11 @@ void AKochBrute::StartSlam(const APawn& Player)
 	const float Rate = bRaging ? 0.95f : 0.72f;
 	if (Anim)
 	{
-		Anim->PlayClip(SlamClip, Rate, 0.2f, 0.4f);
+		Anim->StartClaw(true, true, GiantSlamLength / Rate, 1.02f / GiantSlamLength, 1.5f); // both fists, from over his head
 	}
 	PlayGiantSound(TEXT("A_Brute_Grunt"), 1.0f, 0.85f);
 	GetWorldTimerManager().SetTimer(StrikeTimer, this, &AKochBrute::LandSlam, 1.02f / Rate, false);
-	const float Length = (SlamClip ? SlamClip->GetPlayLength() : 1.8f) / Rate;
+	const float Length = GiantSlamLength / Rate;
 	NextAttack = GetWorld()->GetTimeSeconds() + Length + (bRaging ? 0.9 : 1.7);
 	Begin(EMove::Slam, Length + (bRaging ? 0.3f : 0.8f)); // open afterwards
 }
@@ -366,6 +387,10 @@ void AKochBrute::EndCharge(bool bWall)
 void AKochBrute::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	if (const APawn* Player = Anim ? GetPlayer() : nullptr)
+	{
+		Anim->SetStaring(FVector::Dist2D(Player->GetActorLocation(), GetActorLocation()) < 1500.0);
+	}
 	if (!IsAlive())
 	{
 		GetWorldTimerManager().ClearTimer(StrikeTimer);

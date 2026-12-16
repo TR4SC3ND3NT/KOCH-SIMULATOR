@@ -272,9 +272,14 @@ void UKochCinematicSubsystem::MovePlayerToMark(APawn& Pawn, FName MarkTag) const
 	FVector Feet = Mark->GetActorLocation();
 	FHitResult Floor;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochCinematicMark), false, &Pawn);
-	if (GetWorld()->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, 300.0), Feet - FVector(0.0, 0.0, 400.0), ECC_Visibility, Params))
+	// from below a ceiling first: a storey is 3.3 m, and a trace from higher up finds the floor above
+	for (const double Above : { 120.0, 300.0 })
 	{
-		Feet = Floor.ImpactPoint;
+		if (GetWorld()->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, Above), Feet - FVector(0.0, 0.0, 400.0), ECC_Visibility, Params))
+		{
+			Feet = Floor.ImpactPoint;
+			break;
+		}
 	}
 	Pawn.TeleportTo(Feet + FVector(0.0, 0.0, HalfHeight + 2.0), Facing, false, true);
 	if (AController* Controller = Pawn.GetController())

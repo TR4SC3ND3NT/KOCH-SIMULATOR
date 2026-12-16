@@ -278,6 +278,10 @@ void UKochPopulationSubsystem::UpdateSpawning(APawn& Player)
 		}
 	}
 
+	if (bSpawningHeld || UKochCinematicSubsystem::IsCinematicPlaying(this))
+	{
+		return;
+	}
 	// Nearest first, within the active budget.
 	Candidates.Sort([&PlayerLocation](const AKochGuardSpawner& A, const AKochGuardSpawner& B)
 	{
@@ -990,7 +994,8 @@ void UKochPopulationSubsystem::ClearGuardsNear(const FVector& Location, float Ra
 	for (const TWeakObjectPtr<AKochGuardSpawner>& Weak : Spawners)
 	{
 		AKochGuardSpawner* Spawner = Weak.Get();
-		if (Spawner && FVector::Dist(Spawner->GetActorLocation(), Location) < Radius)
+		const AKochEnemyCharacter* Guard = Spawner ? Spawner->Guard.Get() : nullptr; // he may have walked here from afar
+		if (Spawner && (FVector::Dist(Spawner->GetActorLocation(), Location) < Radius || (Guard && FVector::Dist(Guard->GetActorLocation(), Location) < Radius)))
 		{
 			DespawnGuard(*Spawner);
 			Spawner->bKilled = true; // stays away for this run

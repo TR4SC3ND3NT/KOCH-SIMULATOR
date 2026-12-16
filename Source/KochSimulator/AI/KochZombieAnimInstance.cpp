@@ -102,22 +102,24 @@ void FKochZombieAnimProxy::ApplyPosture(FCompactPose& Pose) const
 	const float Breath = FMath::Sin(Clock * 1.7f);
 	const float Twitch = FMath::Sin(Clock * 13.0f) * FMath::Max(0.0f, FMath::Sin(Clock * 0.9f) - 0.82f) * 45.0f;   // now and then
 	const float Shake = Scream * FMath::Sin(Clock * 48.0f) * 2.2f;
-	const float Body = (1.0f - 0.65f * ClipWeight) * (1.0f - Scream);      // a claw keeps its own lines, a scream overrides the hunch
-	const float Bend = Posture.Hunch * Body + Breath * 1.5f - Flinch.X - 16.0f * Scream;
+	const float Body = (1.0f - 0.65f * ClipWeight) * (1.0f - Scream);      // a clip keeps its own lines, a scream overrides the hunch
+	const float Hang = FMath::Lerp(Posture.HeadHang, -0.95f * Posture.Hunch, Stare);
+	const float Bend = Posture.Hunch * Body + Breath * 1.5f - Flinch.X - 16.0f * Scream + ClawBend;
 	const float Side = Posture.Sway * Step * Body + Flinch.Y + Shake;
 	for (const TCHAR* Name : { TEXT("spine_01"), TEXT("spine_02"), TEXT("spine_03"), TEXT("spine_04") })
 	{
-		Turn(Name, Bend * 0.25f, Side * 0.25f, Step * 2.0f);
+		Turn(Name, Bend * 0.25f, Side * 0.25f, Step * 2.0f + ClawTwist * 0.25f);
 	}
-	Turn(TEXT("neck_01"), Posture.HeadHang * 0.5f * Body - 14.0f * Scream - Flinch.X * 0.3f, Posture.HeadTilt * 0.4f + Shake, 0.0f);
-	Turn(TEXT("head"), Posture.HeadHang * 0.5f * Body - 18.0f * Scream, Posture.HeadTilt * 0.6f + Twitch + Shake, Twitch * 0.6f);
-	const float Lift = Posture.Reach * ReachWeight * (1.0f - ClipWeight) * (1.0f - Scream);
+	Turn(TEXT("neck_01"), Hang * 0.5f * Body - 14.0f * Scream - Flinch.X * 0.3f - ClawBend * 0.4f, Posture.HeadTilt * 0.4f + Shake, 0.0f);
+	Turn(TEXT("head"), Hang * 0.5f * Body - 18.0f * Scream - ClawBend * 0.4f, Posture.HeadTilt * 0.6f + Twitch + Shake, Twitch * 0.6f);
+	const float Free = ReachWeight * (1.0f - ClipWeight) * (1.0f - ClawWeight);
+	const float Lift = Posture.Reach * Free * (1.0f - Scream);
 	const float Out = 34.0f * Scream;
 	// hanging arms swing up against the bend of what stands: the opposite sign
-	Turn(TEXT("upperarm_l"), -(Lift + Posture.ReachSplit * ReachWeight * (1.0f - ClipWeight) + Breath * 2.5f + Out * 0.4f), -Out, 0.0f);
-	Turn(TEXT("upperarm_r"), -(Lift - Posture.ReachSplit * 0.5f * ReachWeight * (1.0f - ClipWeight) - Breath * 2.5f + Out * 0.4f), Out, 0.0f);
-	Turn(TEXT("lowerarm_l"), -Lift * 0.35f, 0.0f, 0.0f);
-	Turn(TEXT("lowerarm_r"), -Lift * 0.45f, 0.0f, 0.0f);
+	Turn(TEXT("upperarm_l"), -(Lift + Posture.ReachSplit * Free + Breath * 2.5f + Out * 0.4f + ClawLeft), -Out, 0.0f);
+	Turn(TEXT("upperarm_r"), -(Lift - Posture.ReachSplit * 0.5f * Free - Breath * 2.5f + Out * 0.4f + ClawRight), Out, 0.0f);
+	Turn(TEXT("lowerarm_l"), -(Lift * 0.35f + (ClawLeft > 0.0f ? ClawElbow : 0.0f)), 0.0f, 0.0f);
+	Turn(TEXT("lowerarm_r"), -(Lift * 0.45f + (ClawRight > 0.0f ? ClawElbow : 0.0f)), 0.0f, 0.0f);
 	for (const FTurn& One : Turns)
 	{
 		FTransform& Bone = Pose[One.Bone];
@@ -184,6 +186,16 @@ void UKochZombieAnimInstance::StartScream(float Seconds)
 	ScreamLeft = Seconds;
 }
 
+void UKochZombieAnimInstance::StartClaw(bool bLeft, bool bRight, float Seconds, float HitAt, float Power)
+{
+	bClawLeft = bLeft;
+	bClawRight = bRight;
+	ClawLength = FMath::Max(Seconds, 0.1f);
+	ClawHit = FMath::Clamp(HitAt, 0.1f, 0.9f);
+	ClawPower = Power;
+	ClawTime = 0.0f;
+}
+
 void UKochZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 {
 	Super::NativeUpdateAnimation(DeltaSeconds);
@@ -226,6 +238,46 @@ void UKochZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	ReachWeight = FMath::FInterpTo(ReachWeight, bReaching ? 1.0f : 0.0f, DeltaSeconds, 3.0f);
 	ScreamLeft = FMath::Max(0.0f, ScreamLeft - DeltaSeconds);
 	Scream = FMath::FInterpTo(Scream, ScreamLeft > 0.0f ? 1.0f : 0.0f, DeltaSeconds, 9.0f);
+	Stare = FMath::FInterpTo(Stare, bStaring ? 1.0f : 0.0f, DeltaSeconds, 4.0f);
+	float Weight = 0.0f, Arm = 0.0f, Elbow = 0.0f, Bend = 0.0f, Twist = 0.0f;
+	if (ClawLength > 0.0f)
+	{
+		// torn up and back, brought down hard (the second half of the way to the hit), then slowly let go
+		ClawTime += DeltaSeconds;
+		const float At = ClawTime / ClawLength;
+		const float Up = ClawHit * 0.62f;
+		if (At < Up)
+		{
+			const float K = FMath::SmoothStep(0.0f, 1.0f, At / Up);
+			Weight = K;
+			Arm = 148.0f * K;
+			Elbow = 62.0f * K;
+			Bend = -13.0f * K;
+			Twist = 20.0f * K;
+		}
+		else if (At < ClawHit)
+		{
+			const float K = FMath::Square((At - Up) / (ClawHit - Up));
+			Weight = 1.0f;
+			Arm = FMath::Lerp(148.0f, 42.0f, K);
+			Elbow = FMath::Lerp(62.0f, 8.0f, K);
+			Bend = FMath::Lerp(-13.0f, 26.0f * ClawPower, K);
+			Twist = FMath::Lerp(20.0f, -26.0f, K);
+		}
+		else
+		{
+			const float K = FMath::SmoothStep(0.0f, 1.0f, (At - ClawHit) / (1.0f - ClawHit));
+			Weight = 1.0f - K;
+			Arm = 42.0f * (1.0f - K);
+			Elbow = 8.0f * (1.0f - K);
+			Bend = 26.0f * ClawPower * (1.0f - K);
+			Twist = -26.0f * (1.0f - K);
+		}
+		if (At >= 1.0f)
+		{
+			ClawLength = 0.0f;
+		}
+	}
 	Flinch *= FMath::Exp(-ZombieFlinchDecay * DeltaSeconds);
 
 	FKochZombieAnimProxy& Proxy = GetProxyOnGameThread<FKochZombieAnimProxy>();
@@ -244,4 +296,11 @@ void UKochZombieAnimInstance::NativeUpdateAnimation(float DeltaSeconds)
 	Proxy.Scream = Scream;
 	Proxy.Flinch = Flinch;
 	Proxy.Clock = Clock;
+	Proxy.Stare = Stare;
+	Proxy.ClawWeight = Weight;
+	Proxy.ClawLeft = bClawLeft ? Arm : 0.0f;
+	Proxy.ClawRight = bClawRight ? Arm : 0.0f;
+	Proxy.ClawElbow = Elbow;
+	Proxy.ClawBend = Bend;
+	Proxy.ClawTwist = bClawLeft == bClawRight ? 0.0f : bClawRight ? Twist : -Twist;
 }
