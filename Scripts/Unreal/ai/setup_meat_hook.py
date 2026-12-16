@@ -73,11 +73,19 @@ def link_parts():
     return [sweep(pts, [0.85] * len(pts), True)]
 
 
+def usable(mat):
+    for usage in ("used_with_instanced_static_meshes", "used_with_nanite"):        # a cooked game can't add them itself: grey steel
+        mat.set_editor_property(usage, True)
+    MEL.recompile_material(mat)
+    unreal.log_warning("setup_meat_hook: steel saved %s" % unreal.EditorAssetLibrary.save_loaded_asset(mat, False))
+    return mat
+
+
 def steel():
     path = ROOT + "/M_MeatHook_Steel"
-    mat = unreal.load_asset(path) if unreal.EditorAssetLibrary.does_asset_exist(path) else \
-        unreal.AssetToolsHelpers.get_asset_tools().create_asset("M_MeatHook_Steel", ROOT, unreal.Material, unreal.MaterialFactoryNew())
-    MEL.delete_all_material_expressions(mat)
+    if unreal.EditorAssetLibrary.does_asset_exist(path):      # clearing a loaded graph asserts (!IsRooted): delete the asset to redo it
+        return usable(unreal.load_asset(path))
+    mat = unreal.AssetToolsHelpers.get_asset_tools().create_asset("M_MeatHook_Steel", ROOT, unreal.Material, unreal.MaterialFactoryNew())
     noise = MEL.create_material_expression(mat, unreal.MaterialExpressionNoise, -700, 0)
     for k, v in dict(scale=0.16, levels=3, output_min=0.0, output_max=1.0).items():
         noise.set_editor_property(k, v)
@@ -96,10 +104,7 @@ def steel():
     blend((0.30, 0.28, 0.26, 1.0), (0.075, 0.028, 0.016, 1.0), 0, unreal.MaterialProperty.MP_BASE_COLOR)       # bare steel to rust and old blood
     blend(0.95, 0.35, 250, unreal.MaterialProperty.MP_METALLIC)
     blend(0.36, 0.72, 500, unreal.MaterialProperty.MP_ROUGHNESS)
-    mat.set_editor_property("used_with_instanced_static_meshes", True)
-    MEL.recompile_material(mat)
-    unreal.EditorAssetLibrary.save_loaded_asset(mat, False)
-    return mat
+    return usable(mat)
 
 
 def main():

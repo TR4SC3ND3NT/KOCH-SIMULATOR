@@ -7,6 +7,7 @@
 #include "Engine/Engine.h"
 #include "Engine/GameViewportClient.h"
 #include "GenericPlatform/GenericWindow.h"
+#include "HAL/LowLevelMemTracker.h"
 #include "HAL/PlatformApplicationMisc.h"
 #include "Misc/App.h"
 #include "Misc/CommandLine.h"
@@ -17,6 +18,15 @@
 
 namespace
 {
+#if ENABLE_LOW_LEVEL_MEM_TRACKER && !WITH_EDITOR
+	/**
+	 * The memory tracker (Development builds) runs until the command line switches it off, and nothing may allocate on a second
+	 * thread before that; on a Mac AppKit's first events do, and about one start in fifty died in FLLMTracker::PopTag. So it goes
+	 * off here, before main, while there is one thread.
+	 */
+	const bool bMacTrackerOff = [] { FLowLevelMemTracker::Get().ProcessCommandLine(TEXT("")); return true; }();
+#endif
+
 	constexpr float MacFullScreenCheck = 0.5f;     // s
 	constexpr double MacFullScreenRetry = 4.0;     // s: the animation takes about one
 	constexpr int32 MacFullScreenAttempts = 6;
