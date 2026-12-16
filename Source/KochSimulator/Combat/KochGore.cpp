@@ -594,6 +594,7 @@ bool AKochSeveredPart::Build(USkeletalMeshComponent& Body, TConstArrayView<USkin
 	{
 		Pose->SetMaterial(Slot, Body.GetMaterial(Slot));
 	}
+	Pose->SetOverlayMaterial(Body.GetOverlayMaterial()); // zombie skin
 	Pose->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Pose->SetWorldTransform(BodyWorld);
 	Pose->RegisterComponent();
@@ -616,6 +617,7 @@ bool AKochSeveredPart::Build(USkeletalMeshComponent& Body, TConstArrayView<USkin
 		{
 			Copy->SetMaterial(Slot, Source->GetMaterial(Slot));
 		}
+		Copy->SetOverlayMaterial(Source->GetOverlayMaterial());
 		Copy->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Copy->SetWorldTransform(Source->GetComponentTransform());
 		Copy->RegisterComponent();

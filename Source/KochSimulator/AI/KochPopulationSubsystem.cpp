@@ -1,6 +1,7 @@
 // See KochPopulationSubsystem.h.
 
 #include "AI/KochPopulationSubsystem.h"
+#include "AI/KochZombieComponent.h"
 #include "Narrative/KochCinematicSubsystem.h"
 #include "AI/KochGuardSpawner.h"
 #include "AI/KochPatrolRoute.h"
@@ -810,6 +811,10 @@ void UKochPopulationSubsystem::HandleGuardStateChanged(UKochAwarenessComponent* 
 
 void UKochPopulationSubsystem::Bark(uint8 Line, const AActor& Speaker)
 {
+	if (UKochZombieComponent::IsEnabled())
+	{
+		return; // zombies groan, they do not call out
+	}
 	const UWorld* World = GetWorld();
 	const APawn* Player = UGameplayStatics::GetPlayerPawn(this, 0);
 	const double Now = World ? World->GetTimeSeconds() : 0.0;

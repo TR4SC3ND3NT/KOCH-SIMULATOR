@@ -4,6 +4,7 @@
 #include "KochDifficultySubsystem.h"
 #include "KochSquadSubsystem.h"
 #include "KochAwarenessComponent.h"
+#include "KochZombieComponent.h"
 #include "KochKillFeedSubsystem.h"
 #include "AIController.h"
 #include "GameFramework/CharacterMovementComponent.h"
@@ -138,6 +139,7 @@ void AKochEnemyCharacter::BeginPlay()
 		GetWorldTimerManager().SetTimer(FootstepTimer, this, &AKochEnemyCharacter::UpdateFootsteps, FootstepTickInterval, true);
 	}
 	Awareness->OnStateChanged.AddUObject(this, &AKochEnemyCharacter::HandleAwarenessStateChanged);
+	UKochZombieComponent::Infect(*this);
 }
 
 void AKochEnemyCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
