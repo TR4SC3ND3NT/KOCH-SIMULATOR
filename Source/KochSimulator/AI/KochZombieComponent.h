@@ -56,6 +56,9 @@ protected:
 private:
 	/** Dirt and old blood over the outfit. */
 	void SoilClothes();
+
+	/** Regular zombies lose brows, beards and (most of them) their hair: grooms are the dearest part of a crowd. */
+	void ThinHair();
 	void Think();
 	/** First think step, when the spawner has tagged him: picks the kind, takes the gun away, sets body and speed. */
 	void Turn();
