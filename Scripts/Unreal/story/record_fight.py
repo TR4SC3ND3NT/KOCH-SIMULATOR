@@ -24,7 +24,7 @@ BOX = [float(v) for v in E["KOCH_REC_BOX"].split(",")] if "KOCH_REC_BOX" in E el
 EVERY = int(E.get("KOCH_REC_EVERY", "1"))
 NEAR, FAR = (float(v) for v in E.get("KOCH_REC_RANGE", "280,430").split(","))
 os.makedirs(OUT, exist_ok=True)
-S = {"pc": None, "n": 0, "h": None, "foe": None, "fire": False, "yaw": AT[3], "pitch": 0.0, "kills": 0, "seen": {}}
+S = {"pc": None, "n": 0, "h": None, "foe": None, "fire": False, "yaw": AT[3], "pitch": 0.0, "sees": False}
 
 
 def run(cmd):
@@ -36,19 +36,20 @@ def alive(foe):
 
 
 def pick(pawn, eye):
-    best, score = None, 1e9
+    best, score, S["sees"] = None, 1e9, False
     for foe in unreal.GameplayStatics.get_all_actors_of_class(S["pc"], unreal.KochEnemyCharacter):
         if not alive(foe) or foe.actor_has_tag("KochGateGuard"):
             continue
         at = foe.get_actor_location()
         d = unreal.MathLibrary.vector_distance(at, eye)
         hit = unreal.SystemLibrary.line_trace_single(S["pc"], eye, at, unreal.TraceTypeQuery.TRACE_TYPE_QUERY1, False, [pawn, foe], unreal.DrawDebugTrace.NONE, True)
-        if hit is not None and hit.to_tuple()[0]:
+        hidden = hit is not None and hit.to_tuple()[0]
+        if hidden:
             d += 5000.0
         if BOSS and BOSS in foe.get_class().get_name() and d > 250.0:
             d *= 0.45
         if d < score:
-            best, score = foe, d
+            best, score, S["sees"] = foe, d, not hidden
     return best
 
 
@@ -81,12 +82,19 @@ def tick(_dt):
             S["foe"] = pick(pawn, eye)
         foe, want, turn = S["foe"], False, 180.0
         scene = pawn.get_editor_property("hidden")      # a cutscene runs
-        if n > 250 and foe and alive(foe) and not scene:
+        if n > 250 and not scene and not (foe and alive(foe) and S["sees"]):      # nobody in sight: watch the way they come, no wall shooting
+            turn = (AT[3] + 25.0 * math.sin(n * 0.02) - S["yaw"] + 180.0) % 360.0 - 180.0
+            S["yaw"] += turn * 0.06
+            S["pitch"] *= 0.94
+            mid = unreal.Vector((BOX[0] + BOX[1]) / 2 - at.x, (BOX[2] + BOX[3]) / 2 - at.y, 0.0) if BOX else unreal.Vector(AT[0] - at.x, AT[1] - at.y, 0.0)
+            if mid.length() > 80.0:
+                pawn.add_movement_input(mid.normal(), 0.5)
+        elif n > 250 and foe and alive(foe) and not scene:
             to = foe.get_actor_location() - at
             look = unreal.MathLibrary.find_look_at_rotation(eye, foe.get_actor_location() + unreal.Vector(0.0, 0.0, 45.0))
             turn = (look.yaw - S["yaw"] + 180.0) % 360.0 - 180.0
             S["yaw"] += turn * 0.2
-            S["pitch"] += (look.pitch - S["pitch"]) * 0.2
+            S["pitch"] += (max(-28.0, min(28.0, look.pitch)) - S["pitch"]) * 0.2
             d = max(1.0, math.hypot(to.x, to.y))
             f, side = unreal.Vector(to.x / d, to.y / d, 0.0), 1.0 if (n // 60) % 2 == 0 else -1.0
             pawn.add_movement_input(unreal.Vector(-f.y * side, f.x * side, 0.0), 0.6)
