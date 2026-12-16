@@ -27,11 +27,21 @@ public:
 
 	void Construct(const FArguments& InArgs);
 
+	/** Seconds since the screen appeared. Video capture sets CaptureClock per rendered frame (>= 0); else real time. */
+	static double CaptureClock;
+
 private:
+	double Elapsed() const;
+	TOptional<FSlateRenderTransform> GetPhotoTransform() const;
+	FSlateColor GetDotColor(int32 Index) const;
+	FMargin GetSweepPadding() const;
+
+	double StartTime = 0.0;
 	FSlateColorBrush BackBrush = FSlateColorBrush(FLinearColor(FColor(12, 12, 14)));
 	FSlateColorBrush AmberBrush = FSlateColorBrush(FLinearColor(FColor(255, 176, 0)));
 	FSlateColorBrush DimBrush = FSlateColorBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.35f));
 	FSlateColorBrush BandBrush = FSlateColorBrush(FLinearColor(0.0f, 0.0f, 0.0f, 0.5f));
+	FSlateColorBrush RailBrush = FSlateColorBrush(FLinearColor(1.0f, 0.69f, 0.0f, 0.22f));
 	FSlateBrush ImageBrush;
 };
 

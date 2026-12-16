@@ -400,7 +400,11 @@ void UKochCinematicSubsystem::TakeOver(const TArray<AActor*>& Actors)
 				Logic->PauseLogic(TEXT("Cinematic"));
 			}
 		}
-		// the sequence keys his transform and plays his clips: no gravity or anim graph fighting it
+		// the sequence keys his transform and plays his clips: no gravity, anim graph or controller yaw fighting it
+		// (the AI controller turns a pawn with bUseControllerRotationYaw every tick, after the sequence set its yaw)
+		Character->bUseControllerRotationYaw = false;
+		Character->GetCharacterMovement()->bOrientRotationToMovement = false;
+		Character->GetCharacterMovement()->bUseControllerDesiredRotation = false;
 		Character->GetCharacterMovement()->DisableMovement();
 		Character->GetMesh()->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 	}
@@ -425,6 +429,14 @@ void UKochCinematicSubsystem::Release(bool bKill)
 			continue;
 		}
 		Character->GetMesh()->SetAnimationMode(EAnimationMode::AnimationBlueprint);
+		// back to the class's own turning settings
+		const ACharacter* Defaults = Character->GetClass()->GetDefaultObject<ACharacter>();
+		Character->bUseControllerRotationYaw = Defaults->bUseControllerRotationYaw;
+		if (const UCharacterMovementComponent* DefaultMove = Defaults->GetCharacterMovement())
+		{
+			Character->GetCharacterMovement()->bOrientRotationToMovement = DefaultMove->bOrientRotationToMovement;
+			Character->GetCharacterMovement()->bUseControllerDesiredRotation = DefaultMove->bUseControllerDesiredRotation;
+		}
 		Character->GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		if (AAIController* Brain = Cast<AAIController>(Character->GetController()))
 		{

@@ -2,7 +2,7 @@
 # video time through the capture frames' write times, cuts the segments in order with short crossfades and lays the
 # game's own score under them (the stems from make_music.py, chosen per segment: calm, tension, combat, boss, resolve).
 # Run with any Python 3 (no packages):
-#   python Scripts/Unreal/story/make_showcase_cut.py <run.mp4> <frames dir> <RunVideo.log> <music wav dir> <out.mp4>
+#   python Scripts/Unreal/story/make_showcase_cut.py <run.mp4> <frames dir> <RunVideo.log> <music wav dir> <out.mp4> [playtest csv] [game audio wav]
 import datetime
 import glob
 import os
@@ -16,19 +16,20 @@ LOG_TIME = re.compile(r"^\[(\d{4})\.(\d{2})\.(\d{2})-(\d{2})\.(\d{2})\.(\d{2}):(
 
 # beat -> (log pattern, seconds before, seconds after, music stem)
 BEATS = [
-    ("menu", None, 0.0, 14.0, "S_Music_Ambient"),                                   # from the first frame
-    ("opening", r"Cinematics: Prologue\.Start plays", 0.0, 37.0, "S_Music_Ambient"),
-    ("first fight", r"CSV Alarm\.Raised|Director: horde|CSV Horde\.Incoming", 2.0, 34.0, "S_Music_Combat"),
-    ("hunter", r"CSV Hunter\.Seen|hunter released", 1.0, 16.0, "S_Music_Tension"),
-    ("boss intro", r"Cinematics: Boss\.Intro plays", 0.0, 10.0, "S_Music_Boss"),
-    ("boss fight", r"Boss: fight started", 0.0, 38.0, "S_Music_Boss"),
-    ("boss down", r"Cinematics: Boss\.Defeated plays|Boss: defeated", 0.0, 8.0, "S_Sting_Resolve"),
-    ("block c", r"CSV BlockC\.Reached", 1.0, 10.0, "S_Music_Tension"),
-    ("garden", r"CSV Garden\.Reached", 0.0, 22.0, "S_Music_Combat"),
-    ("hold-out", r"CSV Finale\.Start", 0.0, 34.0, "S_Music_Combat"),
-    ("outro", r"Cinematics: Prologue\.End plays|CSV Prologue\.End", 0.0, 13.0, "S_Music_Ambient"),
-    ("end and credits", r"CSV Cinematic\.(End|Skipped)\.Prologue\.End", 0.0, 40.0, "S_Music_Ambient"),
+    ("menu, settings, loading", None, 0.0, 60.0, "S_Music_Ambient"),               # from the first frame up to the opening
+    ("opening", r"Cinematics: Prologue\.Start plays", 0.0, 40.0, "S_Music_Ambient"),
+    ("gate and alley", r"CSV Gate\.Won|Gate\.Won", 0.0, 22.0, "S_Music_Tension"),
+    ("first fight", r"CSV Alarm\.Raised|Director: horde", 1.0, 34.0, "S_Music_Combat"),
+    ("to the boss", r"showcase cut to the boss", 0.0, 12.0, "S_Music_Tension"),
+    ("boss intro", r"Cinematics: Boss\.Intro plays", 0.0, 14.0, "S_Music_Boss"),
+    ("boss fight", r"Boss: fight started", 0.0, 45.0, "S_Music_Boss"),
+    ("boss down", r"Cinematics: Boss\.Defeated plays|Boss: defeated", 0.0, 10.0, "S_Sting_Resolve"),
+    ("garden", r"showcase on to the garden|CSV Garden\.Reached", 0.0, 16.0, "S_Music_Tension"),
+    ("hold-out", r"CSV Finale\.Start|Finale\.Start", 0.0, 32.0, "S_Music_Combat"),
+    ("outro", r"Cinematics: Prologue\.End plays|CSV Prologue\.End", 0.0, 25.0, "S_Music_Ambient"),
+    ("end and credits", r"CSV Cinematic\.(End|Skipped)\.Prologue\.End|EndCard|Credits", 0.0, 75.0, "S_Music_Ambient"),
 ]
+MUSIC_UNDER_GAME = 0.35   # music level while the game's own sound plays (steps, shots, hits, voices)
 
 
 def log_events(path):
@@ -81,9 +82,13 @@ def video_time_for(real_t, times):
 def main():
     video, frames_dir, log_path, music_dir, out = sys.argv[1:6]
     events = sorted(log_events(log_path) + csv_events(sys.argv[6] if len(sys.argv) > 6 else ""))
+    game_wav = sys.argv[7] if len(sys.argv) > 7 and os.path.exists(sys.argv[7]) else ""
     times = frame_times(frames_dir)
     total = len(times) / FPS
-    segments = []
+    # the game audio (autoplay's output recording, frame clock with -deterministicaudio) starts at this log line
+    audio_hit = next((t for t, l in events if "Autoplay: recording audio" in l), None)
+    audio_start = video_time_for(audio_hit, times) if (game_wav and audio_hit) else None
+    starts = []
     cursor_real = 0.0
     for name, pattern, before, length, stem in BEATS:
         if pattern is None:
@@ -94,15 +99,20 @@ def main():
                 print("beat not found, skipped:", name)
                 continue
             cursor_real = hit[0]
-            start = max(0.0, video_time_for(hit[0], times) - before) if before >= 0 else 0.0
+            start = max(0.0, video_time_for(hit[0], times) - before)
+        starts.append((name, start, length, stem))
+    segments = []
+    for i, (name, start, length, stem) in enumerate(starts):
         end = min(total, start + length)
+        if i + 1 < len(starts):
+            end = min(end, starts[i + 1][1])  # never past the next beat: no repeats, nothing skipped at a cut
         if segments and start < segments[-1][2]:
-            start = segments[-1][2]          # no repeats: continue after the previous cut
+            start = segments[-1][2]
         if end - start < 3.0:
             print("beat too short, skipped:", name)
             continue
         segments.append((name, start, end, stem))
-        print("%-16s %7.1f -> %7.1f  (%s)" % (name, start, end, stem))
+        print("%-24s %7.1f -> %7.1f  (%s)" % (name, start, end, stem))
 
     tmp = os.path.join(os.path.dirname(out), "cut_parts")
     os.makedirs(tmp, exist_ok=True)
@@ -118,7 +128,16 @@ def main():
         vf = "fade=t=in:st=0:d=%.2f,fade=t=out:st=%.2f:d=%.2f" % (fade, dur - fade, fade)
         af = "afade=t=in:st=0:d=%.2f,afade=t=out:st=%.2f:d=%.2f,volume=0.8" % (fade, dur - fade, fade)
         cmd = [FFMPEG, "-loglevel", "error", "-y", "-ss", "%.3f" % start, "-t", "%.3f" % dur, "-i", video]
-        if os.path.exists(wav):
+        game_off = (start - audio_start) if audio_start is not None else -1.0
+        if os.path.exists(wav) and game_off >= 0.0:
+            # the game's sound on top, the score under it
+            cmd += ["-stream_loop", "-1", "-ss", "%.3f" % off, "-t", "%.3f" % dur, "-i", wav,
+                    "-ss", "%.3f" % game_off, "-t", "%.3f" % dur, "-i", game_wav,
+                    "-filter_complex",
+                    "[1:a]volume=%.2f,aresample=48000[m];[2:a]aresample=48000,apad[g];[g][m]amix=inputs=2:duration=shortest:normalize=0,%s[a]"
+                    % (MUSIC_UNDER_GAME, af.replace(",volume=0.8", "")),
+                    "-map", "0:v", "-map", "[a]"]
+        elif os.path.exists(wav):
             cmd += ["-stream_loop", "-1", "-ss", "%.3f" % off, "-t", "%.3f" % dur, "-i", wav,
                     "-map", "0:v", "-map", "1:a", "-af", af]
         else:

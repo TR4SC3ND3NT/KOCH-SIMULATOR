@@ -1,6 +1,7 @@
 // See KochFrameCapture.h. One FScreenshotRequest per tick (bShowUI = true): the viewport writes it when it draws.
 
 #include "UI/KochFrameCapture.h"
+#include "UI/KochLoadingScreen.h"
 #include "HAL/FileManager.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -83,24 +84,35 @@ void UKochFrameCaptureSubsystem::CaptureWidget(const TSharedRef<SWidget>& Widget
 		Renderer.DrawWidget(Target, Widget, Size, 0.016f);
 		FlushRenderingCommands();
 	}
-	TArray<FColor> Pixels;
 	FTextureRenderTargetResource* Resource = Target->GameThread_GetRenderTargetResource();
-	if (!Resource || !Resource->ReadPixels(Pixels) || Pixels.Num() == 0)
+	if (!Resource)
 	{
 		return;
 	}
-	for (FColor& Pixel : Pixels)
-	{
-		Pixel.A = 255;
-	}
-	TArray64<uint8> Png;
-	FImageUtils::PNGCompressImageArray(static_cast<int32>(Size.X), static_cast<int32>(Size.Y), TArrayView64<const FColor>(Pixels.GetData(), Pixels.Num()), Png);
-	const FString First = FString::Printf(TEXT("%s/Frame_%06d.png"), *Folder, FrameIndex++);
-	FFileHelper::SaveArrayToFile(Png, *First);
+	// every frame drawn on its own clock (photo push-in, pulsing dots, sweeping bar), 30 fps like the run
 	const int32 Count = FMath::Max(1, FMath::RoundToInt(Seconds * 30.0f));
-	for (int32 i = 1; i < Count; ++i)
+	TArray<FColor> Pixels;
+	TArray64<uint8> Png;
+	int32 Written = 0;
+	for (int32 i = 0; i < Count; ++i)
 	{
-		IFileManager::Get().Copy(*FString::Printf(TEXT("%s/Frame_%06d.png"), *Folder, FrameIndex++), *First);
+		SKochLoadingScreen::CaptureClock = i / 30.0;
+		Renderer.DrawWidget(Target, Widget, Size, 1.0f / 30.0f);
+		FlushRenderingCommands();
+		Pixels.Reset();
+		if (!Resource->ReadPixels(Pixels) || Pixels.Num() == 0)
+		{
+			continue;
+		}
+		for (FColor& Pixel : Pixels)
+		{
+			Pixel.A = 255;
+		}
+		Png.Reset();
+		FImageUtils::PNGCompressImageArray(static_cast<int32>(Size.X), static_cast<int32>(Size.Y), TArrayView64<const FColor>(Pixels.GetData(), Pixels.Num()), Png);
+		FFileHelper::SaveArrayToFile(Png, *FString::Printf(TEXT("%s/Frame_%06d.png"), *Folder, FrameIndex++));
+		++Written;
 	}
-	UE_LOG(LogKochSimulator, Display, TEXT("Frame capture: loading screen, %d frames."), Count);
+	SKochLoadingScreen::CaptureClock = -1.0;
+	UE_LOG(LogKochSimulator, Display, TEXT("Frame capture: loading screen, %d frames."), Written);
 }

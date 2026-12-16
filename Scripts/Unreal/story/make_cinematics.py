@@ -264,6 +264,30 @@ def hero_feet_at(scene, feet, yaw, t):
     return tuple(start[i] + (feet[i] - start[i]) * a for i in range(3))
 
 
+def fresh_sequence(name):
+    """LS_<name>, empty: an existing one is cleared in place (deleting a referenced asset needs a confirmation dialog,
+    which an unattended editor cannot show, and the create then fails)."""
+    path = "%s/LS_%s" % (FOLDER, name)
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        seq = unreal.load_asset(path)
+        for b in list(seq.get_bindings()):
+            b.remove()
+        for tr in list(seq.get_tracks()):
+            seq.remove_track(tr)
+        return seq
+    return unreal.AssetToolsHelpers.get_asset_tools().create_asset("LS_" + name, FOLDER, unreal.LevelSequence,
+                                                                   unreal.LevelSequenceFactoryNew())
+
+
+def fresh_data(name):
+    path = "%s/CIN_%s" % (FOLDER, name)
+    if unreal.EditorAssetLibrary.does_asset_exist(path):
+        return unreal.load_asset(path)
+    factory = unreal.DataAssetFactory()
+    factory.set_editor_property("data_asset_class", unreal.KochCinematicData)
+    return unreal.AssetToolsHelpers.get_asset_tools().create_asset("CIN_" + name, FOLDER, unreal.KochCinematicData, factory)
+
+
 def clean_sequence(seq):
     """Spawning a MetaHuman (or any actor) into a sequence adds automatic tracks: an empty transform track beside ours
     (absolute transforms blend, so it halves every keyed height) and an empty Control Rig track on body and face (it
@@ -303,10 +327,7 @@ def build_scene(scene, world):
 
     path = "%s/LS_%s" % (FOLDER, name)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
-    if unreal.EditorAssetLibrary.does_asset_exist(path):
-        unreal.EditorAssetLibrary.delete_asset(path)
-    seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset("LS_" + name, FOLDER, unreal.LevelSequence,
-                                                                   unreal.LevelSequenceFactoryNew())
+    seq = fresh_sequence(name)
     length = int(scene["length"] * FPS)
     seq.set_display_rate(unreal.FrameRate(FPS, 1))
     seq.set_playback_start(0)
@@ -350,12 +371,7 @@ def build_scene(scene, world):
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
 
     # data asset
-    data_path = "%s/CIN_%s" % (FOLDER, name)
-    if unreal.EditorAssetLibrary.does_asset_exist(data_path):
-        unreal.EditorAssetLibrary.delete_asset(data_path)
-    factory = unreal.DataAssetFactory()
-    factory.set_editor_property("data_asset_class", unreal.KochCinematicData)
-    data = unreal.AssetToolsHelpers.get_asset_tools().create_asset("CIN_" + name, FOLDER, unreal.KochCinematicData, factory)
+    data = fresh_data(name)
     data.set_editor_property("sequence", seq)
     data.set_editor_property("trigger_event", scene["trigger"])
     data.set_editor_property("finished_event", scene["finished"])
@@ -387,7 +403,7 @@ CLIP_DEATH = "/Game/Characters/Mannequins/Anims/Death/MM_Death_Front_01"
 STREET_Z, ROAD_Z, GATE_Z = 697.0, 682.0, 690.0
 OPENING_MARK = (15625.0, 9250.0, -90.0)        # AI_CP_InsideGate: play starts here, looking north up the alley
 GUARD_POST = (16055.0, 10127.0)               # AKochGateEncounter GuardPost (turnstile + local (430, 400))
-GUARD_STOP = (15420.0, 9965.0)                # west of the hero at the turnstile lane (the booth fills the east side)
+GUARD_STOP = (15515.0, 9945.0)                # 110 cm west of the hero at the turnstile lane: arm's reach for the spray and the knife
 GUARD_CORNER = (15700.0, 10200.0)             # he walks round the booth's south-west corner
 
 
@@ -532,12 +548,26 @@ def key_actor_path(binding, keys, length_frames, yaw_offset):
     track = binding.add_track(unreal.MovieScene3DTransformTrack)
     sec = track.add_section()
     sec.set_range(0, length_frames)
-    key_transform(sec, [(int(t * FPS), p, unreal.Rotator(roll=0.0, pitch=0.0, yaw=y + yaw_offset)) for t, p, y in keys], linear=True)
+    # linear yaw keys interpolate numerically: unwind each to within 180 deg of the previous so every turn takes the short way
+    keys = sorted(keys, key=lambda k: k[0])
+    unwound, prev = [], None
+    for t, p, y in keys:
+        if prev is not None:
+            while y - prev > 180.0:
+                y -= 360.0
+            while y - prev < -180.0:
+                y += 360.0
+        unwound.append((t, p, y))
+        prev = y
+    key_transform(sec, [(int(t * FPS), p, unreal.Rotator(roll=0.0, pitch=0.0, yaw=y + yaw_offset)) for t, p, y in unwound], linear=True)
 
 
 def spawn_from(binding, t_frame, length_frames):
     """The spawnable appears only from t_frame (the hero inside the bus until the door)."""
     try:
+        # a spawnable comes with its own spawn track ("spawned" for the whole range); a second track would lose to it
+        for old in list(binding.find_tracks_by_exact_type(unreal.MovieSceneSpawnTrack)):
+            binding.remove_track(old)
         track = binding.add_track(unreal.MovieSceneSpawnTrack)
         sec = track.add_section()
         sec.set_range(0, length_frames)
@@ -555,9 +585,6 @@ def build_opening(world):
     v = measure_walk_speed(walk) if walk else WALK_SPEED
     # old assets first (data -> sequence -> look reference each other in that order)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
-    for old in (FOLDER + "/CIN_Opening", FOLDER + "/LS_Opening", FOLDER + "/CIN_Arrival", FOLDER + "/LS_Arrival"):
-        if unreal.EditorAssetLibrary.does_asset_exist(old):
-            unreal.EditorAssetLibrary.delete_asset(old)
 
     # hero route (feet): off the bus, along the curb, over the zebra, to the turnstile lane, then through after the kill
     door_t = 6.8
@@ -578,7 +605,9 @@ def build_opening(world):
     t_stab = t_attack + 1.3
     t_free = t_stab + 2.2
     # turn to the guard while he talks, then through the turnstile
+    keys.append((t_guard_go, route[-1][:3], keys[-1][2]))   # stands facing the turnstile until the guard comes out
     keys.append((t_guard_go + 0.6, route[-1][:3], 180.0))   # turns to face the guard coming round the booth
+    keys.append((t_free - 0.4, route[-1][:3], 180.0))       # holds on him through the talk, the spray and the stab
     idles.append((t_lane, t_free))
     rest = [(15625.0, 9930.0, GATE_Z, 0.0, None), (15625.0, 9250.0, GATE_Z, 0.0, None)]
     k2, w2, _, t_end_walk = path_keys(rest, v, t_free)
@@ -594,11 +623,7 @@ def build_opening(world):
 
     path = "%s/LS_%s" % (FOLDER, name)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
-    for old in (path, FOLDER + "/LS_Arrival", FOLDER + "/CIN_Arrival"):
-        if unreal.EditorAssetLibrary.does_asset_exist(old):
-            unreal.EditorAssetLibrary.delete_asset(old)
-    seq = unreal.AssetToolsHelpers.get_asset_tools().create_asset("LS_" + name, FOLDER, unreal.LevelSequence,
-                                                                   unreal.LevelSequenceFactoryNew())
+    seq = fresh_sequence(name)
     seq.set_display_rate(unreal.FrameRate(FPS, 1))
     seq.set_playback_start(0)
     seq.set_playback_end(length)
@@ -718,8 +743,8 @@ def build_opening(world):
         (t_talk, t_attack, 50.0, 4.0, lambda t: plus(mid, (-60.0 - (t - t_talk) * 8.0, 470.0 - (t - t_talk) * 12.0, 172.0)),
          lambda t: plus(mid, (0.0, 0.0, 150.0))),
         # spray and knife: low and close on the guard, from the hero's side
-        (t_attack, t_free, 35.0, 4.0, lambda t: plus(mid, (-260.0, 300.0, 140.0)),
-         lambda t: plus((GUARD_STOP[0], GUARD_STOP[1], GATE_Z), (0.0, 0.0, 135.0 if t < t_stab + 0.6 else 50.0))),
+        (t_attack, t_free, 32.0, 4.0, lambda t: plus(mid, (-40.0 + (t - t_attack) * 12.0, 340.0, 150.0)),
+         lambda t: plus(mid, (0.0, 0.0, 135.0 if t < t_stab + 0.6 else 80.0))),
         # through the turnstile: from behind him into his eyes
         # through the turnstile, away from us; the cut back to play is a short fade (CIN FadeOutSeconds)
         (t_free, length_s, 32.0, 4.0, lambda t: plus(lane, (-90.0 + (t - t_free) * 10.0, 520.0, 175.0)), lambda t: plus(hero_at(t), (0.0, 0.0, 140.0))),
@@ -767,12 +792,7 @@ def build_opening(world):
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
 
-    data_path = "%s/CIN_%s" % (FOLDER, name)
-    if unreal.EditorAssetLibrary.does_asset_exist(data_path):
-        unreal.EditorAssetLibrary.delete_asset(data_path)
-    factory = unreal.DataAssetFactory()
-    factory.set_editor_property("data_asset_class", unreal.KochCinematicData)
-    data = unreal.AssetToolsHelpers.get_asset_tools().create_asset("CIN_" + name, FOLDER, unreal.KochCinematicData, factory)
+    data = fresh_data(name)
     data.set_editor_property("sequence", seq)
     data.set_editor_property("trigger_event", "Prologue.Start")
     data.set_editor_property("finished_event", "Cinematic.Opening.Done")

@@ -57,8 +57,47 @@ namespace
 	}
 }
 
+double SKochLoadingScreen::CaptureClock = -1.0;
+
+namespace
+{
+	constexpr double LoadingZoomSeconds = 12.0;   // the still drifts in over this long (Ken Burns)
+	constexpr float LoadingZoomAmount = 0.07f;    // final extra scale
+	constexpr float LoadingSweepWidth = 150.0f;   // px, the bar under LOADING
+	constexpr float LoadingSweepBlock = 40.0f;    // px, the moving block
+}
+
+double SKochLoadingScreen::Elapsed() const
+{
+	return CaptureClock >= 0.0 ? CaptureClock : FPlatformTime::Seconds() - StartTime;
+}
+
+TOptional<FSlateRenderTransform> SKochLoadingScreen::GetPhotoTransform() const
+{
+	// eased slow push-in with a slight drift right: the still reads as a camera, not a wallpaper
+	const float A = static_cast<float>(FMath::Clamp(Elapsed() / LoadingZoomSeconds, 0.0, 1.0));
+	const float Ease = A * (2.0f - A);
+	return FSlateRenderTransform(FScale2D(1.0f + LoadingZoomAmount * Ease), FVector2D(-18.0f * Ease, -6.0f * Ease));
+}
+
+FSlateColor SKochLoadingScreen::GetDotColor(int32 Index) const
+{
+	// three dots pulse one after another (0.9 s cycle)
+	const double Phase = FMath::Fmod(Elapsed() * 1.1 - Index * 0.22, 1.0);
+	const float Pulse = 0.25f + 0.75f * FMath::Max(0.0f, FMath::Sin(static_cast<float>(Phase) * PI));
+	return FSlateColor(FLinearColor(1.0f, 1.0f, 1.0f, Pulse)); // tints AmberBrush
+}
+
+FMargin SKochLoadingScreen::GetSweepPadding() const
+{
+	const float A = static_cast<float>(FMath::Fmod(Elapsed() / 1.4, 1.0));
+	const float Ease = 0.5f - 0.5f * FMath::Cos(A * PI);
+	return FMargin((LoadingSweepWidth - LoadingSweepBlock) * Ease, 0.0f, 0.0f, 0.0f);
+}
+
 void SKochLoadingScreen::Construct(const FArguments& InArgs)
 {
+	StartTime = FPlatformTime::Seconds();
 	const FLinearColor Text(FColor(232, 228, 218));
 	const FLinearColor TextDim(FColor(150, 146, 138));
 	const FLinearColor Amber(FColor(255, 176, 0));
@@ -111,6 +150,8 @@ void SKochLoadingScreen::Construct(const FArguments& InArgs)
 		+ SOverlay::Slot()
 		[
 			SNew(SScaleBox).Stretch(EStretch::ScaleToFill).Visibility(ImageVisibility)
+			.RenderTransformPivot(FVector2D(0.5f, 0.5f))
+			.RenderTransform_Lambda([this]() { return GetPhotoTransform(); })
 			[
 				SNew(SImage).Image(&ImageBrush)
 			]
@@ -139,7 +180,28 @@ void SKochLoadingScreen::Construct(const FArguments& InArgs)
 			]
 			+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
 			[
-				SNew(SThrobber).NumPieces(3)
+				SNew(SHorizontalBox)
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+				[
+					SNew(SBox).WidthOverride(7.0f).HeightOverride(7.0f)
+					[
+						SNew(SBorder).BorderImage(&AmberBrush).BorderBackgroundColor_Lambda([this]() { return GetDotColor(0); })
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(FMargin(0.0f, 0.0f, 6.0f, 0.0f))
+				[
+					SNew(SBox).WidthOverride(7.0f).HeightOverride(7.0f)
+					[
+						SNew(SBorder).BorderImage(&AmberBrush).BorderBackgroundColor_Lambda([this]() { return GetDotColor(1); })
+					]
+				]
+				+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
+				[
+					SNew(SBox).WidthOverride(7.0f).HeightOverride(7.0f)
+					[
+						SNew(SBorder).BorderImage(&AmberBrush).BorderBackgroundColor_Lambda([this]() { return GetDotColor(2); })
+					]
+				]
 			]
 		]
 	];
@@ -221,7 +283,7 @@ void UKochLoadingScreenSubsystem::HandlePreLoadMap(const FString& MapName)
 	// video capture (-capturevideo): the same screen into the frame sequence, which the movie player never reaches
 	if (UKochFrameCaptureSubsystem* Capture = GetGameInstance()->GetSubsystem<UKochFrameCaptureSubsystem>())
 	{
-		Capture->CaptureWidget(SNew(SKochLoadingScreen).Tip(Tip).Caption(Caption).Image(ShownImage.Get()), LoadingMinSeconds + 0.5f);
+		Capture->CaptureWidget(SNew(SKochLoadingScreen).Tip(Tip).Caption(Caption).Image(ShownImage.Get()), LoadingMinSeconds + 2.0f);
 	}
 }
 

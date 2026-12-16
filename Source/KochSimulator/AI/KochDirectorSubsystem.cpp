@@ -101,7 +101,9 @@ namespace
 	constexpr float KochHordeMaxDistance = 3800.0f; // the player's navmesh reaches 40 m
 	constexpr float KochStragglerDistance = 6000.0f;
 	constexpr double KochStragglerAge = 40.0;       // s
-	constexpr double KochFinaleSeconds = 90.0;
+	constexpr double KochFinaleSeconds = 90.0;      // default hold-out; koch.FinaleSeconds shortens it (showcase video)
+	TAutoConsoleVariable<float> CVarKochFinaleSeconds(TEXT("koch.FinaleSeconds"), 0.0f, TEXT("> 0: the finale hold-out lasts this many seconds instead of 90 (showcase video)."), ECVF_Default);
+	double KochFinaleLength() { const float S = CVarKochFinaleSeconds.GetValueOnGameThread(); return S > 0.0f ? S : KochFinaleSeconds; }
 	constexpr double KochFinaleWaveInterval = 16.0;
 	constexpr double KochFinaleSpecialInterval = 24.0;
 }
@@ -260,10 +262,10 @@ void UKochDirectorSubsystem::HandleStoryEvent(FName EventName)
 	else if (EventName == FinaleStart && !IsFinaleRunning())
 	{
 		// the crescendo: waves until the doors open, whatever the pacing says
-		FinaleUntil = Now + KochFinaleSeconds;
+		FinaleUntil = Now + KochFinaleLength();
 		NextFinaleWave = Now + 2.0;
 		NextFinaleSpecial = Now + 10.0;
-		BeginRetreat(Now, KochFinaleSeconds + 30.0f, KochFinaleSeconds + 30.0f); // the hunter is not part of it
+		BeginRetreat(Now, KochFinaleLength() + 30.0f, KochFinaleLength() + 30.0f); // the hunter is not part of it
 	}
 	else if (const APawn* Player = BoundPawn.Get())
 	{
@@ -285,7 +287,7 @@ void UKochDirectorSubsystem::HandlePlayerRespawned(APawn* NewPawn)
 	const double Now = GetWorld()->GetTimeSeconds();
 	SetPacing(EKochPacing::Relax, Now);
 	bRetreating = false; // re-pick the spot: the old one was chosen around where he died
-	BeginRetreat(Now, IsFinaleRunning() ? KochFinaleSeconds + 30.0f : 45.0f, IsFinaleRunning() ? KochFinaleSeconds + 30.0f : 60.0f); // never the first thing he sees after a death
+	BeginRetreat(Now, IsFinaleRunning() ? KochFinaleLength() + 30.0f : 45.0f, IsFinaleRunning() ? KochFinaleLength() + 30.0f : 60.0f); // never the first thing he sees after a death
 	// the director's enemies go with the death (the placed guards reset in the population); a finale starts over
 	for (const FDirectorSpawn& Entry : Spawned)
 	{
@@ -302,7 +304,7 @@ void UKochDirectorSubsystem::HandlePlayerRespawned(APawn* NewPawn)
 	NextHordeTime = 0.0;
 	if (IsFinaleRunning())
 	{
-		FinaleUntil = Now + KochFinaleSeconds;
+		FinaleUntil = Now + KochFinaleLength();
 		NextFinaleWave = Now + 6.0;
 		NextFinaleSpecial = Now + 15.0;
 	}
@@ -820,10 +822,10 @@ void UKochDirectorSubsystem::HandleRestored()
 	// saved at the gazebos during the hold-out: it starts over (the exit only opens on "Finale.Won")
 	if (Save->HasFiredEvent(TEXT("Finale.Start")) && !Save->HasFiredEvent(TEXT("Finale.Won")))
 	{
-		FinaleUntil = Now + KochFinaleSeconds;
+		FinaleUntil = Now + KochFinaleLength();
 		NextFinaleWave = Now + 6.0;
 		NextFinaleSpecial = Now + 15.0;
-		BeginRetreat(Now, KochFinaleSeconds + 30.0f, KochFinaleSeconds + 30.0f);
+		BeginRetreat(Now, KochFinaleLength() + 30.0f, KochFinaleLength() + 30.0f);
 	}
 	SetPacing(EKochPacing::Relax, Now);
 	UE_LOG(LogKochSimulator, Display, TEXT("Director: state rebuilt from the save (campaign %d, finale %d)."), bCampaign ? 1 : 0, IsFinaleRunning() ? 1 : 0);

@@ -204,7 +204,7 @@ void UKochMainMenuWidget::TickShowcase(float DeltaSeconds)
 		GKochShowcaseDone = true;
 		if (APlayerController* PC = GetOwningPlayer())
 		{
-			PC->ConsoleCommand(TEXT("koch.AutoplayGod 1"));
+			PC->ConsoleCommand(TEXT("koch.AutoplayGod 2"));
 			PC->ConsoleCommand(TEXT("koch.Autoplay 1")); // starts when the prologue map is in
 		}
 		HandlePlay();

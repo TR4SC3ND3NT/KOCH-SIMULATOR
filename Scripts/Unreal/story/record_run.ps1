@@ -1,7 +1,7 @@
 # Records a full-run video of the game (cutscenes + autoplayed gameplay) the way Scripts/Unreal/Combat/record_kill.sh
 # does: the engine dumps every frame (-dumpmovie) on a fixed 30 fps clock (-benchmark -fps=30), so the video timing is
-# exact and nothing on screen can leak into it; ffmpeg joins the frames. The editor must be closed. No audio (the audio
-# clock is real time, the frame clock is not). Windows PowerShell:
+# exact and nothing on screen can leak into it; ffmpeg joins the frames. The editor must be closed. Game audio: -deterministicaudio renders sound on the frame clock;
+# autoplay records it (koch.AutoplayRecordAudio) to Saved/BouncedWavFiles/KochAutoplay.wav. Windows PowerShell:
 #   Scripts/Unreal/story/record_run.ps1 [-Out Saved/Video/run.mp4] [-Width 1280] [-Height 720] [-MaxMinutes 7]
 param(
     [switch]$Offscreen,
@@ -23,7 +23,8 @@ if (Test-Path $Frames) { Remove-Item -Recurse -Force $Frames }
 # after the outro, end card and credits it is back on the menu and quits
 $Args = @("`"$Root\KochSimulator.uproject`"", "-game", "-windowed", "-ResX=$Width", "-ResY=$Height",
           "-unattended", "-benchmark", "-fps=30", "-capturevideo", "-capturefolder=$Frames", "-showcase", "-NoVerifyGC", "-log=RunVideo.log",
-          "-ExecCmds=`"koch.AutoplayGod 1, koch.DirectorDebug 1, t.MaxFPS 0, r.MotionBlurQuality 0`"")
+          "-deterministicaudio",   # audio rendered on the frame clock, so the recorded WAV stays in sync with the frames
+          "-ExecCmds=`"koch.AutoplayGod 2, koch.AuthoredArms 0, koch.AutoplayShowcase 1, koch.FinaleSeconds 20, sg.ShadowQuality 2, sg.GlobalIlluminationQuality 2, sg.ReflectionQuality 2, sg.EffectsQuality 2, koch.AutoplayRecordAudio 1, koch.DirectorDebug 0, t.MaxFPS 0, r.MotionBlurQuality 0`"")
 if ($Offscreen) { $Args += "-RenderOffscreen" }
 $p = Start-Process -FilePath "$UE\Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $Args -PassThru
 # frames come at whatever speed the PC renders; stop at the end of the run or after MaxMinutes of game time
