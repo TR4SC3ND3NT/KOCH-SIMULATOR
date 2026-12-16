@@ -219,6 +219,7 @@ void UKochAutoplaySubsystem::StartAutoplay()
 		FMath::SRandInit(20261210);
 	}
 #endif
+	bRunning = true; // before the recording starts: StartAudioRecording only records a running autoplay
 #if !UE_BUILD_SHIPPING
 	if (CVarKochAutoplayRecordAudio.GetValueOnGameThread() != 0)
 	{
