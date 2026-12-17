@@ -401,7 +401,7 @@ EKochTakedownKind AKochKnife::FindTakedown(const ACharacter& Viewer, const FVect
 	}
 
 	AShooterNPC* Victim = Cast<AShooterNPC>(Hit.GetActor());
-	if (!Victim || Victim->IsDead())
+	if (!Victim || Victim->IsDead() || Victim->IsBossBody())
 	{
 		return EKochTakedownKind::None;
 	}

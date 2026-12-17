@@ -8,6 +8,7 @@
 #include "KochMeatHook.generated.h"
 
 class ACharacter;
+class UInstancedStaticMeshComponent;
 class UStaticMeshComponent;
 
 UCLASS()
@@ -23,8 +24,11 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
-	/** Where the chain leaves the thrower's hand, relative to the thrower (cm). */
+	/** Where the hook leaves the thrower, relative to the thrower (cm). */
 	static FVector HandOffset(const AActor& Thrower);
+
+	/** The thrower's wrist in world space: the chain ends there. Updated by the thrower each tick. */
+	void SetChainEnd(const FVector& Wrist) { ChainEnd = Wrist; bHasChainEnd = true; }
 
 	/** Player speed while dragged (cm/s) and the longest drag (s). */
 	UPROPERTY(EditAnywhere, Category = "Koch|Hook")
@@ -59,7 +63,7 @@ private:
 	TObjectPtr<UStaticMeshComponent> Head;
 
 	UPROPERTY(VisibleAnywhere, Category = "Koch|Hook")
-	TObjectPtr<UStaticMeshComponent> Chain;
+	TObjectPtr<UInstancedStaticMeshComponent> Chain; // one instance per link, the unused ones shrunk away
 
 	TWeakObjectPtr<ACharacter> Thrower;
 	TWeakObjectPtr<ACharacter> Victim;
@@ -69,4 +73,7 @@ private:
 	float Range = 1800.0f;
 	float Travelled = 0.0f;
 	float PullTime = 0.0f;
+	FVector ChainEnd = FVector::ZeroVector;
+	bool bHasChainEnd = false;
+	TArray<FTransform> Links; // reused every tick
 };

@@ -10,6 +10,7 @@
 #include "KochCinematicSubsystem.generated.h"
 
 class ALevelSequenceActor;
+class UAudioComponent;
 class APawn;
 class ULevelSequencePlayer;
 class UKochCinematicData;
@@ -86,6 +87,14 @@ private:
 	/** Real actors bound into the playing scene (their AI paused, bodies on the sequence's clips). */
 	void TakeOver(const TArray<AActor*>& Actors);
 	void Release(bool bKill);
+
+	void ScheduleSounds(const UKochCinematicData& Data);
+
+	TArray<FTimerHandle> SoundTimers;
+
+	/** Still sounding when the scene ends or is skipped: faded out. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UAudioComponent>> PlayingSounds;
 
 	TArray<TWeakObjectPtr<AActor>> TakenOver;
 

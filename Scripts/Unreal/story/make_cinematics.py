@@ -11,6 +11,7 @@
 # Idempotent (rebuilds every asset and mark). Save the open level first; not during PIE. Run (Output Log, Cmd = Python):
 #   py "<repo>/Scripts/Unreal/story/make_cinematics.py"
 import math
+import os
 
 import unreal
 
@@ -22,7 +23,7 @@ EYE = 160.0                    # cm above the feet: the hero's eye height in fir
 CAPSULE_LIFT = 2.0
 CLIP_WALK = "/Game/Characters/Mannequins/Anims/Unarmed/Walk/MF_Unarmed_Walk_Fwd"
 CLIP_IDLE = "/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle"
-WALK_SPEED = 150.0             # cm/s of the walk clip (in place); the path is keyed at this pace so feet do not slide
+WALK_SPEED = 295.0             # cm/s of the walk clip, measured on the planted foot; slower paths slow the clip to match
 CASE_MESH = "/Game/KochSimulator/Weapons/GuitarCase/SM_KochGuitarCase"
 # guitar case on his back in MetaHuman mesh space (+Y forward): the gameplay case's BackTransform (actor space,
 # (-22, 0, 34) above the capsule centre, roll -12) turned into the mesh's frame, feet at 0 (capsule half height 92)
@@ -34,10 +35,14 @@ CASE_TRANSFORM = unreal.Transform(location=unreal.Vector(0.0, -22.0, 126.0),
 STREET_START = (15500.0, 13000.0, -90.0)   # x, y, facing yaw of PlayerStart_Prologue (capsule centre z 789)
 BOSS_MARK = (16300.0, 2550.0, -90.0)       # arena edge, facing the boss's spawn (16300, 900)
 BOSS_SPOT = (16300.0, 900.0)
-GARDEN_EXIT = (10500.0, 2300.0, 180.0)     # AI_CP_GardenExit (setup_campaign.py), walking west out of the garden
+BOSS_WON_MARK = (16300.0, 1500.0, -90.0)   # out on the open paving: at BOSS_MARK the spruces cover him
+GIANT_MARK = (19850.0, -985.0, 178.0)      # fourth-floor corridor of Block C by the east stair, facing the giant's spawn
+GIANT_SPOT = (18250.0, -930.0)             # AI_Enc_Giant's boss point (setup_encounters.py)
+GIANT_WON_MARK = (20150.0, -1000.0, -2.0)  # by the stairs
+GARDEN_EXIT = (9850.0, 2300.0, 180.0)      # just west of the hedge arch: 650 cm further in, the cameras stood inside the hedges
 # Ground heights (cm) when the editor trace misses unloaded cells: street 697 (PlayerStart 789 - 92 half height),
 # yard and garden 535 (same terrace as A and C; setup_prologue_ai notes yard 535, hall 640).
-GROUND = {"Arrival": 697.0, "BossIntro": 535.0, "BossDefeated": 535.0, "Outro": 535.0}
+GROUND = {"Arrival": 697.0, "BossIntro": 535.0, "BossDefeated": 535.0, "Outro": 535.0, "GiantIntro": 1631.0, "GiantDefeated": 1631.0}
 BOSS_GROUND = 535.0
 
 # Scenes. Shots: (start s, end s, focal mm, aperture, [(t, cam_from_feet_local), ...], look_at "hero"|"eye"|(x,y,z_off))
@@ -55,18 +60,50 @@ SCENES = [
             # close on his visor
             (3.5, 6.0, 85.0, 1.8, [(3.5, (1350.0, 60.0, 180.0)), (6.0, (1380.0, 40.0, 175.0))], "boss_head"),
             # over the hero's shoulder, into his eyes
-            (6.0, 9.0, 30.0, 2.8, [(6.0, (-160.0, 70.0, 175.0)), (9.0, (0.0, 0.0, EYE))], "eye"),
+            (6.0, 9.0, 30.0, 2.8, [(6.0, (-160.0, 70.0, 175.0)), (9.0, (14.0, 38.0, EYE + 2.0))], "eye"),
         ],
     },
     {
-        "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_MARK,
+        "name": "BossDefeated", "trigger": "Boss.Defeated", "finished": "Cinematic.BossDefeated.Done", "mark": BOSS_WON_MARK,
         "length": 7.0,
         "caption": "",
         "lines": [(1.5, 0.0, "", "That was for the badge you took.")],
-        "walk_from": -300.0, "walk_seconds": 3.0,
+        "walk_from": -450.0, "walk_seconds": 2.4,
         "shots": [
-            (0.0, 4.0, 40.0, 2.0, [(0.0, (320.0, -150.0, 90.0)), (4.0, (260.0, -110.0, 120.0))], "hero"),
-            (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (0.0, 0.0, EYE))], "eye"),
+            (0.0, 4.0, 35.0, 8.0, [(0.0, (440.0, -170.0, 95.0)), (4.0, (400.0, -155.0, 120.0))], "hero"),
+            (4.0, 7.0, 28.0, 2.8, [(4.0, (-200.0, 90.0, 185.0)), (7.0, (14.0, 38.0, EYE + 2.0))], "eye"),
+        ],
+    },
+    {
+        # the fourth floor: the real giant stands at the far end (AKochBrute roars 3.6 s in)
+        "name": "GiantIntro", "trigger": "Giant.Intro", "finished": "Cinematic.GiantIntro.Done", "mark": GIANT_MARK, "boss": GIANT_SPOT, "boss_height": 250.0,
+        "length": 9.0, "top": 1880.0,
+        "caption": "",
+        "lines": [(6.4, 0.0, "", "That is not a guard.")],
+        "walk_from": -300.0, "walk_seconds": 1.5,
+        "shots": [
+            # low on the floor, down the whole corridor: something stands under the last lamp
+            (0.0, 3.2, 35.0, 4.0, [(0.0, (500.0, 60.0, 35.0)), (3.2, (760.0, 40.0, 45.0))], "boss"),
+            # under him as he roars
+            (3.2, 6.2, 24.0, 4.0, [(3.2, (1230.0, 60.0, 60.0)), (6.2, (1290.0, 40.0, 70.0))], "boss_head"),
+            # over the hero's shoulder, into his eyes
+            (6.2, 9.0, 28.0, 4.0, [(6.2, (-190.0, 75.0, 178.0)), (9.0, (14.0, 38.0, EYE + 2.0))], "eye"),
+        ],
+    },
+    {
+        # the giant is down: the quiet after it. He walks the corridor back to the stairs; play goes on there
+        "name": "GiantDefeated", "trigger": "BlockC.Won", "finished": "Cinematic.GiantDefeated.Done", "mark": GIANT_WON_MARK,
+        "length": 9.0, "top": 1880.0,
+        "caption": "BLOCK C  -  CLEARED",
+        "lines": [(4.2, 0.0, "", "Big. Slow. Just like the company.")],
+        "walk_from": -1750.0, "walk_seconds": 9.0,
+        "shots": [
+            # out of the dust towards us
+            (0.0, 3.5, 50.0, 2.8, [(0.0, (-800.0, -60.0, 95.0)), (3.5, (-700.0, -50.0, 105.0))], "hero"),
+            # his face, walking
+            (3.5, 6.5, 50.0, 8.0, [(3.5, (-839.0, 50.0, 150.0)), (6.5, (-256.0, 50.0, 150.0))], "hero_head"),
+            # from behind, the stairs ahead of him
+            (6.5, 9.0, 28.0, 4.0, [(6.5, (-800.0, 80.0, 90.0)), (9.0, (-640.0, 70.0, 150.0))], "hero"),
         ],
     },
     {
@@ -76,12 +113,12 @@ SCENES = [
         "caption": "KOCH HEADQUARTERS  -  WEST GARDEN",
         "lines": [(4.0, 0.0, "", "One department down. The rest of you are next.")],
         "walk_from": -100.0, "walk_seconds": 0.0,
-        "walk_out": 1800.0,   # 12 s at the walk clip's 150 cm/s
+        "walk_out": 2200.0,
         "shots": [
             # low, in front of him as he comes through the hedges
-            (0.0, 5.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (5.0, (560.0, -90.0, 70.0))], "hero"),
-            # crane up behind him as he walks away into the campus
-            (5.0, 12.0, 24.0, 4.0, [(5.0, (-250.0, 80.0, 180.0)), (12.0, (-500.0, 150.0, 900.0))], "hero"),
+            (0.0, 4.0, 35.0, 2.8, [(0.0, (650.0, -120.0, 60.0)), (4.0, (1080.0, -120.0, 80.0))], "hero"),
+            # crane up behind him as he walks away over the open ground (stays in front of the hedge and the trees)
+            (4.0, 12.0, 28.0, 4.0, [(4.0, (330.0, 110.0, 170.0)), (12.0, (260.0, 170.0, 520.0))], "hero"),
         ],
     },
 
@@ -131,9 +168,20 @@ def ground_z(world, x, y, fallback, top=2500.0):
 
 def remove_marks():
     eas = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    # marks outside the loaded cells too: every earlier run left a second set behind
+    res = unreal.WorldPartitionBlueprintLibrary.get_actor_descs()
+    descs = (res[-1] if isinstance(res, tuple) else res) or []
+    guids = [d.get_editor_property("guid") for d in descs if str(d.get_editor_property("label")).startswith("CINE_Mark_")]
+    if guids:
+        unreal.WorldPartitionBlueprintLibrary.load_actors(guids)
     old = [a for a in eas.get_all_level_actors() if MARK_TAG in [str(t) for t in a.get_editor_property("tags")]]
     for a in old:
+        name = a.get_package().get_name()
         eas.destroy_actor(a)
+        path = unreal.Paths.convert_relative_path_to_full(unreal.Paths.project_content_dir()) + name[len("/Game/"):] + ".uasset"
+        if "/__ExternalActors__/" in name and os.path.exists(path):     # the save leaves the file of a deleted actor behind
+            os.chmod(path, 0o644)
+            os.remove(path)
     log("removed %d old marks" % len(old))
 
 
@@ -184,7 +232,32 @@ def key_transform(section, keys, linear=False):
 
 # ---------------------------------------------------------------- sequence pieces
 
-def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_cm):
+def key_lens(binding, aperture, focus_keys, linear):
+    """Spawning a cine camera adds lens tracks keyed at 35 mm, f/2.8, focus 1 km, and they win over the component: subjects came
+    out blurred. Key the real focus (cm) and aperture there. The 35 mm stays: every shot was placed and checked on screen with it."""
+    values = {"ManualFocusDistance": focus_keys, "CurrentAperture": [(focus_keys[0][0], aperture)]}
+    done = set()
+    for child in binding.get_child_possessables():
+        for track in child.get_tracks():
+            name = str(track.get_display_name())
+            if name not in values:
+                continue
+            for section in track.get_sections():
+                for ch in section.get_all_channels():
+                    for key in ch.get_keys():
+                        ch.remove_key(key)
+                    for frame, value in values[name]:
+                        if linear:
+                            ch.add_key(unreal.FrameNumber(int(frame)), value, interpolation=unreal.MovieSceneKeyInterpolation.LINEAR)
+                        else:
+                            ch.add_key(unreal.FrameNumber(int(frame)), value)
+                    done.add(name)
+    if done and len(done) < len(values):
+        warn("lens tracks failed: only %s keyed" % sorted(done))
+
+
+def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_keys, linear=False):
+    """focus_keys: [(frame, cm)], one per camera key"""
     binding = sub.add_spawnable_from_class(seq, unreal.CineCameraActor)
     template = binding.get_object_template()
     if template:
@@ -193,12 +266,13 @@ def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_cm
         cam.set_editor_property("current_aperture", aperture)
         focus = cam.get_editor_property("focus_settings")
         focus.set_editor_property("focus_method", unreal.CameraFocusMethod.MANUAL)
-        focus.set_editor_property("manual_focus_distance", max(50.0, focus_cm))
+        focus.set_editor_property("manual_focus_distance", max(50.0, focus_keys[0][1]))
         cam.set_editor_property("focus_settings", focus)
+    key_lens(binding, aperture, [(f, max(50.0, d)) for f, d in focus_keys], linear)
     track = binding.add_track(unreal.MovieScene3DTransformTrack)
     section = track.add_section()
     section.set_range(first, last)
-    key_transform(section, keys)
+    key_transform(section, keys, linear)
     cut = cut_track.add_section()
     cut.set_range(first, last)
     cut.set_camera_binding_id(seq.get_binding_id(binding))
@@ -246,6 +320,11 @@ def add_hero(seq, sub, scene, feet, yaw, length_frames):
         anim.set_range(first, last)
         params = anim.get_editor_property("params")
         params.set_editor_property("animation", clip)
+        if clip == walk:
+            distance = walk_out if walk_out > 0.0 else abs(scene["walk_from"])
+            rate = params.get_editor_property("play_rate")
+            rate.set_fixed_play_rate(distance * FPS / (last - first) / WALK_SPEED)
+            params.set_editor_property("play_rate", rate)
         anim.set_editor_property("params", params)
     return binding
 
@@ -322,7 +401,7 @@ def build_scene(scene, world):
     name = scene["name"]
     x, y, yaw = scene["mark"]
     load_area(x, y)
-    feet = (x, y, ground_z(world, x, y, fallback=GROUND.get(name, 600.0)) + CAPSULE_LIFT)
+    feet = (x, y, ground_z(world, x, y, fallback=GROUND.get(name, 600.0), top=scene.get("top", 2500.0)) + CAPSULE_LIFT)
     place_mark(name, feet, yaw)
 
     path = "%s/LS_%s" % (FOLDER, name)
@@ -339,24 +418,29 @@ def build_scene(scene, world):
     add_hero(seq, sub, scene, feet, yaw, length)
 
     boss_feet = None
-    if name.startswith("Boss"):
-        load_area(*BOSS_SPOT)
-        boss_feet = (BOSS_SPOT[0], BOSS_SPOT[1], ground_z(world, BOSS_SPOT[0], BOSS_SPOT[1], fallback=BOSS_GROUND))
+    spot, tall = scene.get("boss", BOSS_SPOT if name.startswith("Boss") else None), scene.get("boss_height", 185.0)
+    if spot:
+        load_area(*spot)
+        boss_feet = (spot[0], spot[1], ground_z(world, spot[0], spot[1], fallback=GROUND.get(name, BOSS_GROUND), top=scene.get("top", 2500.0)))
 
     eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
     for first_s, last_s, focal, aperture, cam_keys, target in scene["shots"]:
-        keys = []
+        keys, focus_keys = [], []
+        riding = target == "hero_head" and len(cam_keys) == 2       # rides at his pace: eased keys would let him run out of focus
+        if riding:
+            (t0, p0), (t1, p1) = cam_keys
+            cam_keys = [(t0 + (t1 - t0) * i / 8.0, tuple(a + (b - a) * i / 8.0 for a, b in zip(p0, p1))) for i in range(9)]
         focus = 500.0
         for t, local in cam_keys:
             pos = local_to_world(feet, yaw, local)
             hero = hero_feet_at(scene, feet, yaw, t)
             if target == "eye":
-                # the last key is the player's own view; earlier keys look where he will look
+                # the last key has the player's own view from beside his head (through it, the lens cuts the face open); earlier keys look where he will look
                 ahead = local_to_world(feet, yaw, (2000.0, 0.0, EYE - 100.0))
-                rot = eye_rot if local == (0.0, 0.0, EYE) else look(pos, ahead)
+                rot = eye_rot if t == cam_keys[-1][0] else look(pos, ahead)
                 focus = 2000.0
             elif target in ("boss", "boss_head") and boss_feet:
-                aim = (boss_feet[0], boss_feet[1], boss_feet[2] + (170.0 if target == "boss_head" else 110.0))
+                aim = (boss_feet[0], boss_feet[1], boss_feet[2] + (tall - 15.0 if target == "boss_head" else tall * 0.6))
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
             else:
@@ -364,7 +448,8 @@ def build_scene(scene, world):
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
             keys.append((int(t * FPS), pos, rot))
-        add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus)
+            focus_keys.append((int(t * FPS), focus))
+        add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus_keys, riding)
 
     clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
@@ -769,7 +854,7 @@ def build_opening(world):
     eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
     eye_pos = (x, y, GATE_Z + EYE)
     for s0, s1, focal, aperture, cam_at, target in shots:
-        kk = []
+        kk, focus_keys = [], []
         focus = 600.0
         steps = max(2, int((s1 - s0) / 0.5) + 1)   # a key every half second: tracking shots follow their subject
         for i in range(steps):
@@ -787,7 +872,8 @@ def build_opening(world):
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
             kk.append((int(round(t * FPS)), pos, rot))
-        add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus)
+            focus_keys.append((int(round(t * FPS)), focus))
+        add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus_keys)
     clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()

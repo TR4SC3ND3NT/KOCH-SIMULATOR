@@ -391,7 +391,7 @@ private:
 
 /**
  * Bodies left in the world. Caps simulating ragdolls (oldest are frozen early), freezes settled ones (bodies asleep, mesh tick off,
- * so a corpse costs almost nothing), wakes them when shot, and past MaxCorpses removes the oldest one not on screen.
+ * so a corpse costs almost nothing), wakes them when shot, and past koch.MaxCorpses removes the oldest one not on screen.
  */
 UCLASS()
 class KOCHSIMULATOR_API UKochCorpseSubsystem : public UWorldSubsystem
@@ -443,9 +443,6 @@ private:
 	TArray<FCorpse> Corpses;
 
 	FTimerHandle CheckTimer;
-
-	/** Sleeping corpses cost almost nothing; the cap bounds skinned-mesh draw cost and memory. */
-	static constexpr int32 MaxCorpses = 24;
 
 	/** Ragdolls simulating at once; the oldest beyond this are frozen early. */
 	static constexpr int32 MaxActiveRagdolls = 6;

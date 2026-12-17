@@ -23,6 +23,8 @@ namespace
 	constexpr float GoalChangeThreshold = 100.0f;  // cm; smaller goal changes don't re-path
 	constexpr float ArriveRadius = 200.0f;         // cm; "reached" for hunt / search points
 	constexpr float AlertNoticeScale = 0.35f;      // already-alert enemies notice ~3x faster
+	constexpr float BossRangeMin = 500.0f;         // cm; a relentless boss fights this close, where he is seen
+	constexpr float BossRangeMax = 1000.0f;
 	constexpr float TargetEyeOffset = 60.0f;       // cm above the target's actor location (chest/head)
 	constexpr float KochAwarenessForcedExposure = 100.0f;       // s; "has seen him for ages" when a scripted beat forces a fight
 
@@ -446,6 +448,15 @@ void UKochAwarenessComponent::Think()
 		return;
 	}
 
+	if (bRelentless && TargetActor && !bShielded)
+	{
+		LastKnownLocation = TargetActor->GetActorLocation();
+		if (State != EKochAwareness::Engage && State != EKochAwareness::Hunt)
+		{
+			SetState(EKochAwareness::Hunt);
+		}
+	}
+
 	const bool bAlert = State == EKochAwareness::Hunt || State == EKochAwareness::Search || State == EKochAwareness::Suspicious;
 	const float NoticeNeeded = Tuning.NoticeTime * (bAlert ? AlertNoticeScale : (State == EKochAwareness::Unaware ? CalmNoticeScale : 1.0f));
 	const float StateAge = static_cast<float>(Now - StateEnterTime);
@@ -477,7 +488,7 @@ void UKochAwarenessComponent::Think()
 		else if (State == EKochAwareness::Hunt)
 		{
 			const bool bReachedLastKnown = FVector::Dist2D(Enemy->GetActorLocation(), LastKnownLocation) < ArriveRadius;
-			if (KnowledgeAge > Tuning.MemoryTime || bReachedLastKnown)
+			if (!bRelentless && (KnowledgeAge > Tuning.MemoryTime || bReachedLastKnown))
 			{
 				SetState(EKochAwareness::Search);
 			}
@@ -493,7 +504,7 @@ void UKochAwarenessComponent::Think()
 		{
 			SetState(EKochAwareness::Hunt);
 		}
-		else if (!bRetreated && Enemy->CurrentHP < RetreatHealthFraction * Tuning.MaxHealth)
+		else if (!bRetreated && !bRelentless && Enemy->CurrentHP < RetreatHealthFraction * Tuning.MaxHealth)
 		{
 			// Hurt: fall back out of the line of fire for a few seconds and call the others in.
 			bRetreated = true;
@@ -557,7 +568,7 @@ void UKochAwarenessComponent::UpdateGoal(double Now)
 	case EKochAwareness::Hunt:
 	{
 		FVector Goal = LastKnownLocation;
-		if (const UKochSquadSubsystem* Squad = GetWorld()->GetSubsystem<UKochSquadSubsystem>())
+		if (const UKochSquadSubsystem* Squad = bRelentless ? nullptr : GetWorld()->GetSubsystem<UKochSquadSubsystem>())
 		{
 			Squad->ComputeMoveTarget(*Enemy, MakeBelief(Now), Goal);
 		}
@@ -597,6 +608,19 @@ void UKochAwarenessComponent::UpdateGoal(double Now)
 		{
 			NextEngageEvalTime = Now + EngagePositionInterval;
 			FVector Goal;
+			if (const AActor* TargetActor = bRelentless ? Target.Get() : nullptr)
+			{
+				// Only his head shows over a hedge, or he is far off: he comes on round it.
+				const FVector Hips = Enemy->GetActorLocation() - FVector(0.0, 0.0, 20.0);
+				FCollisionQueryParams Params(SCENE_QUERY_STAT(KochBossInTheOpen), false, Enemy);
+				Params.AddIgnoredActor(TargetActor);
+				if (FVector::Dist(Hips, TargetActor->GetActorLocation()) > BossRangeMax
+					|| GetWorld()->LineTraceTestByChannel(TargetActor->GetActorLocation() + FVector(0.0, 0.0, TargetEyeOffset), Hips, ECC_Visibility, Params))
+				{
+					SetGoal(TargetActor->GetActorLocation());
+					break;
+				}
+			}
 			if (const AActor* TargetActor = Target.Get(); TargetActor && FindEngagePosition(*TargetActor, Goal))
 			{
 				SetGoal(Goal);
@@ -667,7 +691,8 @@ bool UKochAwarenessComponent::FindEngagePosition(const AActor& InTarget, FVector
 
 	constexpr int32 NumAngles = 8;
 	constexpr float Radii[] = { 0.0f, 350.0f, 700.0f };
-	const float MidRange = 0.5f * (Tuning.EngageRangeMin + Tuning.EngageRangeMax);
+	const float RangeMin = bRelentless ? BossRangeMin : Tuning.EngageRangeMin;
+	const float MidRange = 0.5f * (RangeMin + (bRelentless ? BossRangeMax : Tuning.EngageRangeMax));
 
 	float BestScore = -TNumericLimits<float>::Max();
 	bool bFound = false;
@@ -693,16 +718,16 @@ bool UKochAwarenessComponent::FindEngagePosition(const AActor& InTarget, FVector
 
 			const float Dist = FVector::Dist2D(Point, TargetEye);
 			float Score = -FMath::Abs(Dist - MidRange) * 0.01f;
-			if (Dist < Tuning.EngageRangeMin)
+			if (Dist < RangeMin)
 			{
-				Score -= (Tuning.EngageRangeMin - Dist) * 0.03f; // too close: very bad
+				Score -= (RangeMin - Dist) * 0.03f; // too close: very bad
 			}
 			Score -= FVector::Dist2D(Point, Self) * 0.004f;    // prefer short moves
 
 			// Low cover: target cannot see our crouched body from here.
 			if (GetWorld()->LineTraceTestByChannel(TargetEye, Point + FVector(0.0, 0.0, CrouchHeight), ECC_Visibility, Params))
 			{
-				Score += 4.0f;
+				Score += bRelentless ? -4.0f : 4.0f;
 			}
 			if (Squad && Squad->IsSpotTaken(Point, Enemy, 250.0f))
 			{

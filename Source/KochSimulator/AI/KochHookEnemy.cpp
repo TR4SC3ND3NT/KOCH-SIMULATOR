@@ -1,6 +1,10 @@
 // See KochHookEnemy.h.
 
 #include "KochHookEnemy.h"
+#include "Sound/SoundBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Combat/KochDamageTypes.h"
+#include "AI/KochPopulationSubsystem.h"
 #include "KochAwarenessComponent.h"
 #include "KochDifficultySubsystem.h"
 #include "KochHookAIController.h"
@@ -15,6 +19,14 @@
 
 namespace
 {
+	// the chop (AKochHookEnemy::UpdateCleave): seconds, degrees, cm
+	constexpr float CleaveDown = 0.14f;
+	constexpr float CleaveRecover = 0.55f;
+	constexpr float CleaveRaise = 115.0f;      // higher, the blade goes through the corridor ceiling
+	constexpr float CleaveLow = 25.0f;
+	constexpr float CleaveLean = 13.0f;
+	constexpr float CleaveLungeReach = 35.0f;
+
 	constexpr float StrideLength = 160.0f;   // cm per full leg cycle
 	constexpr float LegSwing = 28.0f;        // degrees
 	constexpr float KneeBend = 35.0f;
@@ -130,6 +142,10 @@ void AKochHookEnemy::SetUpBody()
 	// The import may leave the model lying down and at any size, so read its axes from the skeleton:
 	// up is ankles to head, forward is where the toes point.
 	const FReferenceSkeleton& Skeleton = BodyMesh->GetRefSkeleton();
+	const int32 HookBone = FindBone(Skeleton, TEXT("weapon_rt"));
+	const int32 WristBone = FindBone(Skeleton, TEXT("wrist_R"));
+	HandHook = HookBone != INDEX_NONE ? Skeleton.GetBoneName(HookBone) : NAME_None;
+	HookWrist = WristBone != INDEX_NONE ? Skeleton.GetBoneName(WristBone) : NAME_None;
 	const int32 Ankle = FindBone(Skeleton, TEXT("ankle_L"));
 	const int32 OtherAnkle = FindBone(Skeleton, TEXT("ankle_R"));
 	const int32 Toe = FindBone(Skeleton, TEXT("toeBase_L"));
@@ -207,6 +223,7 @@ void AKochHookEnemy::Tick(float DeltaSeconds)
 	if (IsAlive())
 	{
 		UpdateHook(DeltaSeconds);
+		UpdateCleave(DeltaSeconds);
 	}
 	else
 	{
@@ -214,6 +231,11 @@ void AKochHookEnemy::Tick(float DeltaSeconds)
 		if (AKochMeatHook* Hook = ActiveHook.Get())
 		{
 			Hook->Destroy();
+		}
+		if (bHandHookHidden)
+		{
+			bHandHookHidden = false;
+			Body->UnHideBoneByName(HandHook); // he fell mid-throw: the hook is back in his hand
 		}
 	}
 	UpdatePose(DeltaSeconds);
@@ -288,6 +310,71 @@ void AKochHookEnemy::ThrowHook(const AActor& Target, const FKochHookTuning& Hook
 	}
 }
 
+void AKochHookEnemy::UpdateCleave(float DeltaSeconds)
+{
+	const UKochAwarenessComponent* Senses = GetAwareness();
+	APawn* Target = Senses ? Cast<APawn>(Senses->GetTarget()) : nullptr;
+	if (CleaveTime >= 0.0f)
+	{
+		const bool bWasUp = CleaveTime < CleaveWindup + CleaveDown;
+		CleaveTime += DeltaSeconds;
+		if (bWasUp && CleaveTime >= CleaveWindup + CleaveDown && Target && CanReach(*Target, CleaveRange + CleaveLungeReach))
+		{
+			LandCleave(*Target);
+		}
+		if (CleaveTime >= CleaveWindup + CleaveDown + CleaveRecover)
+		{
+			CleaveTime = -1.0f;
+		}
+		return;
+	}
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (Target && Now >= NextCleaveTime && !IsHooking() && !IsBlinded() && CanReach(*Target, CleaveRange))
+	{
+		NextCleaveTime = Now + CleaveInterval;
+		CleaveTime = 0.0f;
+		bCleaveLeft = !bCleaveLeft;
+	}
+}
+
+bool AKochHookEnemy::CanReach(const AActor& Target, float Range) const
+{
+	// chest to chest, not his sight: up close his eyes look over the player's head
+	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochCleave), false, this);
+	Params.AddIgnoredActor(&Target);
+	return !Target.ActorHasTag(FName("Dead")) && !UKochPopulationSubsystem::IsPlayerShielded(this)
+		&& FVector::Dist2D(GetActorLocation(), Target.GetActorLocation()) <= Range
+		&& FMath::Abs(GetActorLocation().Z - Target.GetActorLocation().Z) < 150.0
+		&& !GetWorld()->LineTraceTestByObjectType(GetActorLocation(), Target.GetActorLocation(), FCollisionObjectQueryParams(ECC_WorldStatic), Params);
+}
+
+void AKochHookEnemy::LandCleave(APawn& Target)
+{
+	const int32 Level = FMath::Clamp(static_cast<int32>(UKochDifficultySubsystem::GetCurrent(this)), 0, 2);
+	const FVector Push = (Target.GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	const FHitResult Hit(&Target, nullptr, Target.GetActorLocation(), -Push);
+	UGameplayStatics::ApplyPointDamage(&Target, static_cast<float>(CleaveDamage[Level]), Push, Hit, GetController(), this, UKochMeleeDamageType::StaticClass());
+	if (USoundBase* Sound = LoadObject<USoundBase>(nullptr, TEXT("/Game/KochSimulator/Combat/Audio/A_impactPunch_heavy_004.A_impactPunch_heavy_004")))
+	{
+		UGameplayStatics::PlaySoundAtLocation(this, Sound, Target.GetActorLocation());
+	}
+}
+
+float AKochHookEnemy::CleaveAngle() const
+{
+	if (CleaveTime < 0.0f)
+	{
+		return 0.0f;
+	}
+	if (CleaveTime < CleaveWindup)
+	{
+		return CleaveRaise * FMath::InterpEaseOut(0.0f, 1.0f, CleaveTime / CleaveWindup, 2.0f);
+	}
+	const float Down = CleaveTime - CleaveWindup;
+	return Down < CleaveDown ? FMath::Lerp(CleaveRaise, CleaveLow, FMath::Square(Down / CleaveDown))
+		: FMath::InterpEaseInOut(CleaveLow, 0.0f, FMath::Min(1.0f, (Down - CleaveDown) / CleaveRecover), 2.0f);
+}
+
 void AKochHookEnemy::UpdatePose(float DeltaSeconds)
 {
 	if (Bones.IsEmpty())
@@ -324,6 +411,17 @@ void AKochHookEnemy::UpdatePose(float DeltaSeconds)
 	// Hook arm: winds up behind, then whips forward and holds the chain.
 	Set(ArmR, Windup > 0.0f ? -WindupArm * Windup : FMath::Lerp(ArmSwing * Swing, 80.0f, ThrowBlend));
 	Set(ElbowR, 40.0f * Windup);
+	float Lean = 0.0f;
+	if (CleaveTime >= 0.0f)
+	{
+		Set(bCleaveLeft ? ArmL : ArmR, CleaveAngle());
+		const float Strike = FMath::Clamp((CleaveTime - CleaveWindup) / CleaveDown, 0.0f, 1.0f);
+		const float Back = FMath::Clamp((CleaveTime - CleaveWindup - CleaveDown) / CleaveRecover, 0.0f, 1.0f);
+		Lean = Strike * (1.0f - Back) - 0.35f * FMath::Min(1.0f, CleaveTime / CleaveWindup) * (1.0f - Strike); // back a little, then into it
+	}
+	// leans about his feet, into the chop
+	const float Foot = GetCapsuleComponent()->GetUnscaledCapsuleHalfHeight();
+	Body->SetRelativeTransform(BodyBase * FTransform(FVector(0.0, 0.0, Foot)) * FTransform(FRotator(-CleaveLean * Lean, 0.0, 0.0)) * FTransform(FVector(0.0, 0.0, -Foot)));
 
 	// Parents first (they were added first), refreshing before children read them.
 	for (int32 Pass = 0; Pass < 2; ++Pass)
@@ -353,5 +451,16 @@ void AKochHookEnemy::UpdatePose(float DeltaSeconds)
 			}
 		}
 		Body->RefreshBoneTransforms();
+	}
+
+	AKochMeatHook* Thrown = ActiveHook.Get();
+	if (Thrown && !HookWrist.IsNone())
+	{
+		Thrown->SetChainEnd(Body->GetBoneLocation(HookWrist));
+	}
+	if (!HandHook.IsNone() && bHandHookHidden != (Thrown != nullptr))
+	{
+		bHandHookHidden = !bHandHookHidden;
+		bHandHookHidden ? Body->HideBoneByName(HandHook, PBO_None) : Body->UnHideBoneByName(HandHook);
 	}
 }

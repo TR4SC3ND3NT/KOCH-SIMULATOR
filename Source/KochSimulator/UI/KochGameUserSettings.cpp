@@ -2,6 +2,7 @@
 
 #include "UI/KochGameUserSettings.h"
 #include "UI/KochUISettings.h"
+#include "UI/KochMacFullScreen.h"
 #include "AudioDevice.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -44,12 +45,28 @@ void UKochGameUserSettings::SetToDefaults()
 	SubtitleSize = 1;
 	Brightness = 100.0f;
 	bMotionBlur = true;
+	bMacFullScreen = true;
 	Upscaler = EKochUpscaler::TSR;
 	RenderScale = DefaultRenderScale;
 	MasterVolume = 1.0f;
 	MusicVolume = 0.8f;
 	EffectsVolume = 1.0f;
 	VoiceVolume = 1.0f;
+}
+
+void UKochGameUserSettings::SaveSettings()
+{
+#if PLATFORM_MAC
+	// a saved full-screen mode would make the next start switch inside the engine's blocking loop
+	const EWindowMode::Type Mode = GetFullscreenMode();
+	const int32 Confirmed = LastConfirmedFullscreenMode;
+	FullscreenMode = LastConfirmedFullscreenMode = EWindowMode::Windowed;
+	Super::SaveSettings();
+	FullscreenMode = Mode;
+	LastConfirmedFullscreenMode = Confirmed;
+#else
+	Super::SaveSettings();
+#endif
 }
 
 void UKochGameUserSettings::SaveAll()
@@ -121,6 +138,7 @@ void UKochGameUserSettings::ApplyKochSettings(const UObject* WorldContextObject)
 	{
 		ApplyAudio(World);
 	}
+	KochMacFullScreen::Request(bMacFullScreen);
 	OnApplied.Broadcast();
 }
 

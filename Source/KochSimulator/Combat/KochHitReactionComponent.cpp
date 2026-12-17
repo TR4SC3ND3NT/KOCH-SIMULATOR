@@ -25,6 +25,11 @@
 
 namespace
 {
+	TAutoConsoleVariable<int32> CVarKochMaxCorpses(
+		TEXT("koch.MaxCorpses"), 24,
+		TEXT("Bodies left in the world; past this the oldest one not on screen goes (each is five skinned meshes to draw)."),
+		ECVF_Default);
+
 	template <typename T>
 	T* PickRandomReaction(const TArray<TObjectPtr<T>>& Pool)
 	{
@@ -923,7 +928,7 @@ void UKochCorpseSubsystem::AddCorpse(AActor* Corpse, USkeletalMeshComponent* Bod
 	}
 
 	// too many bodies: remove the oldest one nobody is looking at (else the oldest); never a man still dying
-	while (Corpses.Num() > MaxCorpses)
+	while (Corpses.Num() > FMath::Max(1, CVarKochMaxCorpses.GetValueOnGameThread()))
 	{
 		int32 Victim = Corpses.IndexOfByPredicate([](const FCorpse& Entry) { return !Entry.bDying; });
 		if (Victim == INDEX_NONE)
@@ -973,17 +978,7 @@ void UKochCorpseSubsystem::CheckCorpses()
 			continue;
 		}
 
-		if (Entry.bFrozen)
-		{
-			// something (a falling body, an explosion) woke it: show the motion again
-			if (Body->RigidBodyIsAwake())
-			{
-				Unfreeze(Entry);
-			}
-			continue;
-		}
-
-		if (Entry.bDying || Now - Entry.SettleStart < MinSimulateTime)
+		if (Entry.bFrozen || Entry.bDying || Now - Entry.SettleStart < MinSimulateTime)
 		{
 			continue;
 		}
@@ -1010,12 +1005,21 @@ void UKochCorpseSubsystem::Freeze(FCorpse& Corpse)
 		return;
 	}
 
-	// asleep: no solver cost. Tick off: no bone update or skinning refresh; the last pose stays on screen.
-	Body->PutAllRigidBodiesToSleep();
-	TInlineComponentArray<USkeletalMeshComponent*> Meshes(Actor);
-	for (USkeletalMeshComponent* Part : Meshes)
+	// Not simulating: no solver cost, and the next body falling on it does not wake the whole heap (a shot does, WakeCorpse).
+	// Ticks off: no bone update or skinning refresh; the last pose stays on screen. The body alone casts the shadow.
+	Body->SetAllBodiesSimulatePhysics(false);
+	TInlineComponentArray<UMeshComponent*> Parts(Actor);   // face, outfit and hair too
+	for (UMeshComponent* Part : Parts)
 	{
 		Part->SetComponentTickEnabled(false);
+		if (USkeletalMeshComponent* Skinned = Cast<USkeletalMeshComponent>(Part))
+		{
+			Skinned->bNoSkeletonUpdate = true;
+		}
+		if (Part != Body && Part->CastShadow)
+		{
+			Part->SetCastShadow(false);
+		}
 	}
 	Corpse.bFrozen = true;
 }
@@ -1029,11 +1033,16 @@ void UKochCorpseSubsystem::Unfreeze(FCorpse& Corpse)
 		return;
 	}
 
-	TInlineComponentArray<USkeletalMeshComponent*> Meshes(Actor);
-	for (USkeletalMeshComponent* Part : Meshes)
+	TInlineComponentArray<UMeshComponent*> Parts(Actor);
+	for (UMeshComponent* Part : Parts)
 	{
 		Part->SetComponentTickEnabled(true);
+		if (USkeletalMeshComponent* Skinned = Cast<USkeletalMeshComponent>(Part))
+		{
+			Skinned->bNoSkeletonUpdate = false;
+		}
 	}
+	Body->SetAllBodiesSimulatePhysics(true);
 	Body->WakeAllRigidBodies();
 	Corpse.bFrozen = false;
 	Corpse.SlowChecks = 0;

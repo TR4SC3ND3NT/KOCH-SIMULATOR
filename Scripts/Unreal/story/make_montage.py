@@ -51,10 +51,10 @@ def frame(folder, tick):
 
 
 def between(a, b, f):
-    """The picture f of the way from a to b, by optical flow (a plain blend ghosts in slow motion); cuts are not mixed."""
+    """The picture f of the way from a to b, by optical flow (a plain blend ghosts in slow motion); cuts and flashes are not mixed."""
     x, y = np.asarray(a), np.asarray(b)
     small = [cv2.cvtColor(cv2.resize(i, (W // 3, H // 3), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY) for i in (x, y)]
-    if cv2.absdiff(small[0], small[1]).mean() > 38:
+    if cv2.absdiff(small[0], small[1]).mean() > 15:      # a cut, a muzzle flash, a whip pan: the flow would smear it
         return a if f < 0.5 else b
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
     fwd = cv2.resize(dis.calc(small[0], small[1], None), (W, H)) * 3.0
@@ -200,12 +200,12 @@ def credits(a, u):
         d.rectangle((W / 2 - 130, H / 2 + 118, W / 2 + 130, H / 2 + 121), fill=AMBER + (255,))
 
     def team(d):
-        rows = [("WORLD AND MAP", "Transcendentalism"), ("CHARACTERS AND ANIMATION", "Azamat"), ("GAMEPLAY AND COMBAT", "Ulukbek"),
+        rows = [("TEAM LEADER", "Isa"), ("WORLD AND MAP", "Transcendentalism"), ("CHARACTERS AND ANIMATION", "Azamat"), ("GAMEPLAY AND COMBAT", "Ulukbek"),
                 ("NARRATIVE, UI AND INTEGRATION", "Eldiyar")]
         for i, (role, name) in enumerate(rows):
-            y = H / 2 - 230 + i * 135
+            y = H / 2 - 255 + i * 120
             spaced(d, (W / 2, y), role, font("BoldCondensed", 24), AMBER + (255,), 6)
-            d.text((W / 2, y + 46), name, font=font("Light", 52), fill=TEXT + (255,), anchor="mm")
+            d.text((W / 2, y + 43), name, font=font("Light", 48), fill=TEXT + (255,), anchor="mm")
 
     def built(d):
         spaced(d, (W / 2, 330), "BUILT WITH", font("BoldCondensed", 26), AMBER + (255,), 8)

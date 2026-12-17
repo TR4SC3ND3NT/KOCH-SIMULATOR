@@ -11,6 +11,7 @@
 #include "AssetRegistry/AssetData.h"
 #include "AssetRegistry/IAssetRegistry.h"
 #include "Camera/PlayerCameraManager.h"
+#include "Components/AudioComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "AIController.h"
@@ -243,6 +244,7 @@ bool UKochCinematicSubsystem::PlayForEvent(FName Event, FSimpleDelegate OnDone)
 
 	OnStateChanged.Broadcast(true, Event);
 	SequencePlayer->Play();
+	ScheduleSounds(*Data);
 	if (UKochPlaytestLog* Log = UKochPlaytestLog::Get(this))
 	{
 		Log->LogEvent(FString::Printf(TEXT("Cinematic.Start.%s"), *Event.ToString()));
@@ -270,14 +272,38 @@ void UKochCinematicSubsystem::MovePlayerToMark(APawn& Pawn, FName MarkTag) const
 	FVector Feet = Mark->GetActorLocation();
 	FHitResult Floor;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(KochCinematicMark), false, &Pawn);
-	if (GetWorld()->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, 300.0), Feet - FVector(0.0, 0.0, 400.0), ECC_Visibility, Params))
+	// from below a ceiling first: a storey is 3.3 m, and a trace from higher up finds the floor above
+	for (const double Above : { 120.0, 300.0 })
 	{
-		Feet = Floor.ImpactPoint;
+		if (GetWorld()->LineTraceSingleByChannel(Floor, Feet + FVector(0.0, 0.0, Above), Feet - FVector(0.0, 0.0, 400.0), ECC_Visibility, Params))
+		{
+			Feet = Floor.ImpactPoint;
+			break;
+		}
 	}
 	Pawn.TeleportTo(Feet + FVector(0.0, 0.0, HalfHeight + 2.0), Facing, false, true);
 	if (AController* Controller = Pawn.GetController())
 	{
 		Controller->SetControlRotation(Facing);
+	}
+}
+
+void UKochCinematicSubsystem::ScheduleSounds(const UKochCinematicData& Data)
+{
+	for (const FKochCinematicSound& Cue : Data.Sounds)
+	{
+		if (!Cue.Sound)
+		{
+			continue;
+		}
+		FTimerHandle& Timer = SoundTimers.AddDefaulted_GetRef();
+		GetWorld()->GetTimerManager().SetTimer(Timer, FTimerDelegate::CreateWeakLambda(this, [this, Cue]()
+		{
+			if (UAudioComponent* Playing = UGameplayStatics::SpawnSound2D(this, Cue.Sound, Cue.Volume, Cue.Pitch))
+			{
+				PlayingSounds.Add(Playing);
+			}
+		}), FMath::Max(0.01f, Cue.Time), false);
 	}
 }
 
@@ -333,6 +359,19 @@ void UKochCinematicSubsystem::Finish(bool bSkipped)
 			Character->SetActorHiddenInGame(false);
 		}
 	}
+	for (FTimerHandle& Timer : SoundTimers)
+	{
+		GetWorld()->GetTimerManager().ClearTimer(Timer);
+	}
+	SoundTimers.Reset();
+	for (UAudioComponent* Sound : PlayingSounds)
+	{
+		if (IsValid(Sound) && Sound->IsPlaying())
+		{
+			Sound->FadeOut(0.4f, 0.0f);
+		}
+	}
+	PlayingSounds.Reset();
 	Release(Data->bKillBoundAtEnd);
 	if (SequenceActor)
 	{

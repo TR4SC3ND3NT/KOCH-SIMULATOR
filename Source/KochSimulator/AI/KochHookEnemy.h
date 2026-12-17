@@ -60,6 +60,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Hook")
 	float MaxHookRange = 1800.0f;
 
+	/**
+	 * Chop at arm's length (the hook itself only pulls), cleaver and hook arm in turn: the arm goes up for CleaveWindup, then comes
+	 * down on whoever still stands there. Damage per difficulty Easy, Medium, Hard.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave")
+	FVector CleaveDamage = FVector(12.0, 20.0, 30.0);
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave", meta = (Units = "cm"))
+	float CleaveRange = 190.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave", meta = (Units = "s"))
+	float CleaveInterval = 1.7f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Koch|Cleave", meta = (Units = "s"))
+	float CleaveWindup = 0.5f;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -77,6 +93,12 @@ private:
 	void SetUpBody();
 	int32 AddPosedBone(const TCHAR* Prefix, int32 PosedParent = INDEX_NONE);
 	void UpdateHook(float DeltaSeconds);
+	void UpdateCleave(float DeltaSeconds);
+	bool CanReach(const AActor& Target, float Range) const;
+	void LandCleave(APawn& Target);
+
+	/** Degrees the chopping arm is raised forward now. */
+	float CleaveAngle() const;
 	void ThrowHook(const AActor& Target, const FKochHookTuning& Hook);
 	FKochHookTuning CurrentHookTuning() const;
 	void UpdatePose(float DeltaSeconds);
@@ -86,11 +108,17 @@ private:
 
 	TWeakObjectPtr<AKochMeatHook> ActiveHook;
 	TArray<FPosedBone> Bones;
+	FName HandHook;  // the hook in his hand, hidden while the thrown one is out
+	FName HookWrist;
+	bool bHandHookHidden = false;
 	FVector SideAxis = FVector::RightVector; // component space; limbs swing around it
 	FTransform BodyBase;                     // relative transform of Body when standing
 
 	float WindupLeft = 0.0f;
 	double NextHookTime = 0.0;
+	double NextCleaveTime = 0.0;
+	float CleaveTime = -1.0f; // s into the chop, below zero: none
+	bool bCleaveLeft = true;
 	float WalkPhase = 0.0f;
 	float ThrowBlend = 0.0f;
 	float DeathBlend = 0.0f;

@@ -133,6 +133,8 @@ protected:
 	/** If true, this character has already died */
 	bool bIsDead = false;
 
+	bool bBossBody = false;
+
 public:
 
 	/** Delegate called when this NPC dies */
@@ -164,6 +166,11 @@ public:
 
 	/** Voices Cue from his voice set (pain, death, call for help...), within the world's voice cap. */
 	void Speak(EKochVoiceCue Cue) const;
+
+	/** A boss: no one-shot kills through the head or a lost limb, no surrender, no stagger from every bullet; a knife takedown
+	 *  costs him a share of his health instead of his life. */
+	void SetBossBody();
+	bool IsBossBody() const { return bBossBody; }
 
 	/** After BeginPlay: overrides the random pitch of his voice set (zombies groan low). */
 	void SetVoicePitch(float Pitch);

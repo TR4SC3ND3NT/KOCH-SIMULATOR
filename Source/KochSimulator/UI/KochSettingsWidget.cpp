@@ -56,6 +56,15 @@ namespace
 		return Level < 0 ? 3 : FMath::Min(Level, 3);
 	}
 
+	int32 SettingsWindowIndex(const UGameUserSettings* Settings)
+	{
+#if PLATFORM_MAC
+		return UKochGameUserSettings::Get()->GetMacFullScreen() ? int32(EWindowMode::WindowedFullscreen) : int32(EWindowMode::Windowed);
+#else
+		return Settings ? int32(Settings->GetFullscreenMode()) : int32(EWindowMode::WindowedFullscreen);
+#endif
+	}
+
 	FText SettingsPercent(float Value)
 	{
 		return FText::Format(LOCTEXT("PercentFmt", "{0}%"), FText::AsNumber(FMath::RoundToInt(Value)));
@@ -129,15 +138,21 @@ void UKochSettingsWidget::NativeOnInitialized()
 	WindowRow = AddRow();
 	WindowRow->InitChoice(LOCTEXT("WindowMode", "Window mode"),
 		{ LOCTEXT("Fullscreen", "Fullscreen"), LOCTEXT("Borderless", "Borderless window"), LOCTEXT("Windowed", "Windowed") },
-		Engine ? int32(Engine->GetFullscreenMode()) : 1,
+		SettingsWindowIndex(Engine),
 		[this](int32 Index)
 		{
+#if PLATFORM_MAC
+			// both full-screen choices are the same macOS full screen; never through the engine's blocking switch
+			UKochGameUserSettings::Get()->SetMacFullScreen(Index != int32(EWindowMode::Windowed));
+			ApplyKoch();
+#else
 			if (UGameUserSettings* Settings = SettingsEngine())
 			{
 				Settings->SetFullscreenMode(EWindowMode::ConvertIntToWindowMode(Index));
 				RefreshResolutions();
 				ApplyResolution();
 			}
+#endif
 		});
 
 	ResolutionRow = AddRow();
@@ -371,6 +386,12 @@ void UKochSettingsWidget::RefreshResolutions()
 
 void UKochSettingsWidget::ApplyResolution()
 {
+#if PLATFORM_MAC
+	if (UKochGameUserSettings::Get()->GetMacFullScreen())
+	{
+		return; // full screen is always the desktop size
+	}
+#endif
 	if (UGameUserSettings* Settings = SettingsEngine())
 	{
 		Settings->ApplyResolutionSettings(false);
@@ -453,7 +474,7 @@ void UKochSettingsWidget::RefreshAll()
 	if (const UGameUserSettings* Engine = SettingsEngine())
 	{
 		QualityRow->SetIndex(SettingsQualityIndex(Engine));
-		WindowRow->SetIndex(int32(Engine->GetFullscreenMode()));
+		WindowRow->SetIndex(SettingsWindowIndex(Engine));
 		VSyncRow->SetIndex(Engine->IsVSyncEnabled() ? 1 : 0);
 		FrameCapRow->SetIndex(SettingsNearestIndex(SettingsFrameCaps, Engine->GetFrameRateLimit()));
 	}

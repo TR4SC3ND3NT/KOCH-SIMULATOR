@@ -42,6 +42,9 @@ public:
 	/** Removes spawned guards near Location for the rest of the run (boss arena: a duel, not a crowd). */
 	void ClearGuardsNear(const FVector& Location, float Radius);
 
+	/** While true nobody new is spawned: a staged fight brings its own crowd (frame budget, readable fight). */
+	void HoldSpawning(bool bHold) { bSpawningHeld = bHold; }
+
 	/** "Falling back" bark (hurt enemy), throttled like the others. */
 	void BarkFallBack(const AActor& Speaker);
 
@@ -116,4 +119,5 @@ private:
 	mutable TWeakObjectPtr<class AKochGateEncounter> GateEncounter;
 	mutable bool bGateSearched = false;
 	bool bWarnedNoNavMesh = false;
+	bool bSpawningHeld = false;
 };

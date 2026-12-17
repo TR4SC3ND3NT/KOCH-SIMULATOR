@@ -41,6 +41,9 @@ class KOCHSIMULATOR_API AKochThrowable : public AActor
 
 public:
 
+	/** Before FinishSpawning: goes off this soon (the bomber zombie uses a frag as his blast). */
+	void SetFuse(float Seconds) { FuseTime = Seconds; }
+
 	AKochThrowable();
 
 	/** Starts the flight: velocity (cm/s) and spin. Called right after spawning. */

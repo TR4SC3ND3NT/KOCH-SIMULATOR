@@ -14,6 +14,7 @@ namespace
 {
 	constexpr float ThinkInterval = 0.1f;  // s
 	constexpr float RepathInterval = 2.0f; // s; retries a move that failed or got blocked
+	constexpr float BossRepathInterval = 0.5f;
 	constexpr float AcceptanceRadius = 80.0f;
 	constexpr float QuietSpeedScale = 0.55f; // walking while suspicious or searching
 }
@@ -78,12 +79,14 @@ void AKochHookAIController::Think()
 
 	Enemy->SetMoveSpeedScale(State == EKochAwareness::Suspicious || State == EKochAwareness::Search ? QuietSpeedScale : 1.0f);
 	const double Now = GetWorld()->GetTimeSeconds();
-	if (bStopped || Senses->GetGoalSerial() != LastGoalSerial || Now - LastMoveTime > RepathInterval)
+	// a boss does not lie in wait round the corner: he comes
+	const bool bStraight = Enemy->IsBossBody() && Target && (State == EKochAwareness::Engage || State == EKochAwareness::Hunt);
+	if (bStopped || Senses->GetGoalSerial() != LastGoalSerial || Now - LastMoveTime > (bStraight ? BossRepathInterval : RepathInterval))
 	{
 		bStopped = false;
 		LastGoalSerial = Senses->GetGoalSerial();
 		LastMoveTime = Now;
-		MoveToLocation(Senses->GetMoveGoal(), AcceptanceRadius, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ true,
+		MoveToLocation(bStraight ? Target->GetActorLocation() : Senses->GetMoveGoal(), AcceptanceRadius, /*bStopOnOverlap*/ true, /*bUsePathfinding*/ true,
 			/*bProjectDestinationToNavigation*/ true, /*bCanStrafe*/ true);
 	}
 }
