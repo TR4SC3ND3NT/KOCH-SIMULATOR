@@ -232,6 +232,11 @@ void AKochHookEnemy::Tick(float DeltaSeconds)
 		{
 			Hook->Destroy();
 		}
+		if (bHandHookHidden)
+		{
+			bHandHookHidden = false;
+			Body->UnHideBoneByName(HandHook); // he fell mid-throw: the hook is back in his hand
+		}
 	}
 	UpdatePose(DeltaSeconds);
 }

@@ -232,7 +232,32 @@ def key_transform(section, keys, linear=False):
 
 # ---------------------------------------------------------------- sequence pieces
 
-def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_cm, linear=False):
+def key_lens(binding, aperture, focus_keys, linear):
+    """Spawning a cine camera adds lens tracks keyed at 35 mm, f/2.8, focus 1 km, and they win over the component: subjects came
+    out blurred. Key the real focus (cm) and aperture there. The 35 mm stays: every shot was placed and checked on screen with it."""
+    values = {"ManualFocusDistance": focus_keys, "CurrentAperture": [(focus_keys[0][0], aperture)]}
+    done = set()
+    for child in binding.get_child_possessables():
+        for track in child.get_tracks():
+            name = str(track.get_display_name())
+            if name not in values:
+                continue
+            for section in track.get_sections():
+                for ch in section.get_all_channels():
+                    for key in ch.get_keys():
+                        ch.remove_key(key)
+                    for frame, value in values[name]:
+                        if linear:
+                            ch.add_key(unreal.FrameNumber(int(frame)), value, interpolation=unreal.MovieSceneKeyInterpolation.LINEAR)
+                        else:
+                            ch.add_key(unreal.FrameNumber(int(frame)), value)
+                    done.add(name)
+    if done and len(done) < len(values):
+        warn("lens tracks failed: only %s keyed" % sorted(done))
+
+
+def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_keys, linear=False):
+    """focus_keys: [(frame, cm)], one per camera key"""
     binding = sub.add_spawnable_from_class(seq, unreal.CineCameraActor)
     template = binding.get_object_template()
     if template:
@@ -241,8 +266,9 @@ def add_camera(seq, sub, cut_track, first, last, focal, aperture, keys, focus_cm
         cam.set_editor_property("current_aperture", aperture)
         focus = cam.get_editor_property("focus_settings")
         focus.set_editor_property("focus_method", unreal.CameraFocusMethod.MANUAL)
-        focus.set_editor_property("manual_focus_distance", max(50.0, focus_cm))
+        focus.set_editor_property("manual_focus_distance", max(50.0, focus_keys[0][1]))
         cam.set_editor_property("focus_settings", focus)
+    key_lens(binding, aperture, [(f, max(50.0, d)) for f, d in focus_keys], linear)
     track = binding.add_track(unreal.MovieScene3DTransformTrack)
     section = track.add_section()
     section.set_range(first, last)
@@ -399,7 +425,7 @@ def build_scene(scene, world):
 
     eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
     for first_s, last_s, focal, aperture, cam_keys, target in scene["shots"]:
-        keys = []
+        keys, focus_keys = [], []
         riding = target == "hero_head" and len(cam_keys) == 2       # rides at his pace: eased keys would let him run out of focus
         if riding:
             (t0, p0), (t1, p1) = cam_keys
@@ -422,7 +448,8 @@ def build_scene(scene, world):
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
             keys.append((int(t * FPS), pos, rot))
-        add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus, riding)
+            focus_keys.append((int(t * FPS), focus))
+        add_camera(seq, sub, cut_track, int(first_s * FPS), int(last_s * FPS), focal, aperture, keys, focus_keys, riding)
 
     clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
@@ -827,7 +854,7 @@ def build_opening(world):
     eye_rot = unreal.Rotator(roll=0.0, pitch=-3.0, yaw=yaw)
     eye_pos = (x, y, GATE_Z + EYE)
     for s0, s1, focal, aperture, cam_at, target in shots:
-        kk = []
+        kk, focus_keys = [], []
         focus = 600.0
         steps = max(2, int((s1 - s0) / 0.5) + 1)   # a key every half second: tracking shots follow their subject
         for i in range(steps):
@@ -845,7 +872,8 @@ def build_opening(world):
                 rot = look(pos, aim)
                 focus = math.dist(pos, aim)
             kk.append((int(round(t * FPS)), pos, rot))
-        add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus)
+            focus_keys.append((int(round(t * FPS)), focus))
+        add_camera(seq, sub, cut_track, int(s0 * FPS), int(s1 * FPS), focal, aperture, kk, focus_keys)
     clean_sequence(seq)
     unreal.EditorAssetLibrary.save_loaded_asset(seq, False)
     unreal.LevelSequenceEditorBlueprintLibrary.close_level_sequence()
